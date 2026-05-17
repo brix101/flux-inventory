@@ -4,10 +4,10 @@ import { mutationOptions, queryOptions } from "@tanstack/react-query";
 
 import { HttpApiService } from "~/lib/api-client";
 
-export const productListQueryOptions = (searchParams: SearchParams) =>
+export const productListQueryOptions = (params: SearchParams) =>
   queryOptions({
-    queryKey: ["products", searchParams],
-    queryFn: async () => HttpApiService.query("products", "list", { query: searchParams }),
+    queryKey: ["products", params],
+    queryFn: async () => HttpApiService.query("products", "list", { query: params }),
   });
 
 export const createProductMutationOptions = mutationOptions({

@@ -1,6 +1,7 @@
 import { HttpApiEndpoint, HttpApiGroup } from "effect/unstable/httpapi";
 import * as HttpApi from "effect/unstable/httpapi/HttpApi";
 
+import { Category, CategoryList, CreateCategoryInput } from "./category.ts";
 import { AuthMiddleware } from "./middleware/auth.ts";
 import { SearchParamsSchema } from "./pagination.ts";
 import { ProductList, CreateProductInput, ProductVariantWithProduct } from "./product.ts";
@@ -12,8 +13,6 @@ export class ProductApi extends HttpApiGroup.make("products")
       query: SearchParamsSchema,
       success: ProductList,
     }),
-  )
-  .add(
     HttpApiEndpoint.post("create", "/", {
       payload: CreateProductInput,
       success: ProductVariantWithProduct,
@@ -30,8 +29,20 @@ export class PurchaseOrderApi extends HttpApiGroup.make("purchaseOrders")
   )
   .prefix("/purchase-orders") {}
 
+export class CategoryApi extends HttpApiGroup.make("categories")
+  .add(
+    HttpApiEndpoint.get("list", "/", {
+      query: SearchParamsSchema,
+      success: CategoryList,
+    }),
+    HttpApiEndpoint.post("create", "/", {
+      payload: CreateCategoryInput,
+      success: Category,
+    }),
+  )
+  .prefix("/categories") {}
+
 export class Api extends HttpApi.make("Api")
-  .add(ProductApi)
-  .add(PurchaseOrderApi)
+  .add(CategoryApi, ProductApi, PurchaseOrderApi)
   .middleware(AuthMiddleware)
   .prefix("/api") {}

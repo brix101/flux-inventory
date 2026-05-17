@@ -1,1 +1,1 @@
-export * from "./options.ts";
+export * from "./query-options.ts";

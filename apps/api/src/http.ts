@@ -10,12 +10,14 @@ import * as NodeHttp from "node:http";
 import { BetterAuthRouterLive } from "./auth/http.ts";
 import { AuthServiceLive } from "./auth/Layer/AuthService.ts";
 import { AuthMiddlewareLive } from "./auth/middleware.ts";
+import { CategoryHttpLive } from "./categories/http.ts";
 import { ApiConfig } from "./config.ts";
 import { DatabaseServiceLive } from "./database/Layer/DatabaseService.ts";
 import { ProductHttpLive } from "./product/http.ts";
 import { PurchaseOrderHttpLive } from "./purchaseOrder/http.ts";
 
 const ApiRouterLive = Layer.provide(HttpApiBuilder.layer(Api), [
+  CategoryHttpLive,
   ProductHttpLive,
   PurchaseOrderHttpLive,
 ]);

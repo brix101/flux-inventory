@@ -17,6 +17,7 @@ import {
 } from "~/components/ui/select";
 import { Spinner } from "~/components/ui/spinner";
 import { Textarea } from "~/components/ui/textarea";
+import CategorySelect from "~/features/categories/components/category-select";
 import { createProductMutationOptions } from "~/features/products";
 
 export const units = [
@@ -32,16 +33,6 @@ export const units = [
 ] as const;
 
 function NewProductForm() {
-  const categoryOptions = [
-    {
-      value: "1463528d-ef62-476b-8983-656ae87fa9ee",
-      label: "Category 1",
-    },
-    {
-      value: "1a2b8997-0f13-4b5c-818a-d77880b7724b",
-      label: "Category 2",
-    },
-  ];
   const unitOptions = units.map((unit) => ({ value: unit.id, label: unit.name }));
 
   const queryClient = useQueryClient();
@@ -138,29 +129,11 @@ function NewProductForm() {
               return (
                 <Field data-invalid={isInvalid}>
                   <FieldLabel htmlFor={field.name}>Category</FieldLabel>
-                  <Select
-                    items={categoryOptions}
-                    value={field.state.value}
-                    onValueChange={(value) => field.handleChange(value || "")}
-                  >
-                    <SelectTrigger aria-invalid={isInvalid}>
-                      <SelectValue placeholder="Select a category" />
-                    </SelectTrigger>
-                    <SelectContent alignItemWithTrigger={false}>
-                      <SelectGroup>
-                        <SelectLabel>Categories</SelectLabel>
-                        {categoryOptions.map((category) => (
-                          <SelectItem
-                            key={category.value}
-                            value={category.value}
-                            className="capitalize"
-                          >
-                            {category.label}
-                          </SelectItem>
-                        ))}
-                      </SelectGroup>
-                    </SelectContent>
-                  </Select>
+                  <CategorySelect
+                    defaultValue={field.state.value}
+                    onValueChange={(value) => field.handleChange(value?.id || "")}
+                    isInvalid={isInvalid}
+                  />
                   {isInvalid && <FieldError errors={field.state.meta.errors} />}
                 </Field>
               );
