@@ -6,5 +6,5 @@ import { HttpApiService } from "~/lib/api-client";
 export const purchaseOrderListQueryOptions = (params: SearchParams) =>
   queryOptions({
     queryKey: ["purchase-orders", params],
-    queryFn: async () => HttpApiService.query("purchaseOrders", "list", { query: params }),
+    queryFn: HttpApiService.query("purchaseOrders", "list", { query: params }),
   });

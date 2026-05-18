@@ -24,88 +24,92 @@ interface CategorySelectProps {
   onValueChange?: (category: Category | null) => void;
 }
 
-const CategorySelect = ({ onValueChange, defaultValue, isInvalid }: CategorySelectProps) => {
-  const [searchValue, setSearchValue] = React.useState("");
-  const debouncedSearchValue = useDebounce(searchValue, 300);
+const CategorySelect = React.memo(
+  ({ onValueChange, defaultValue, isInvalid }: CategorySelectProps) => {
+    const [searchValue, setSearchValue] = React.useState("");
+    const debouncedSearchValue = useDebounce(searchValue, 300);
 
-  const { data, isLoading, error } = useQuery(
-    categoryListQueryOptions({
-      page: 1,
-      size: 10,
-      sort: "name.asc",
-      q: debouncedSearchValue ?? undefined,
-    }),
-  );
-  const items = data?.items || [];
+    const { data, isLoading, error } = useQuery(
+      categoryListQueryOptions({
+        page: 1,
+        size: 10,
+        sort: "name.asc",
+        q: debouncedSearchValue ?? undefined,
+      }),
+    );
+    const items = data?.items || [];
 
-  const trimmedSearchValue = searchValue.trim();
+    const trimmedSearchValue = React.useMemo(() => searchValue.trim(), [searchValue]);
 
-  function getStatus() {
-    if (isLoading) {
-      return (
-        <div className="flex items-center space-x-2">
-          <Spinner /> Loading…
-        </div>
-      );
-    }
+    const defaultCategory = items.find((item) => item.id === defaultValue) || null;
 
-    if (error) {
-      return error.message || "An error occurred while fetching categories.";
-    }
+    const handleValueChange = React.useCallback(
+      (nextSelectedValue: Category | null) => {
+        setSearchValue("");
+        onValueChange?.(nextSelectedValue);
+      },
+      [onValueChange],
+    );
 
-    if (items.length === 0) {
-      return `No matches for "${trimmedSearchValue}".`;
-    }
+    const handleInputValueChange = React.useCallback(
+      (nextSearchValue: string, { reason }: { reason: string }) => {
+        if (nextSearchValue === "" || reason === "item-press") {
+          return;
+        }
+        setSearchValue(nextSearchValue);
+      },
+      [],
+    );
 
-    return null;
-  }
+    const status = React.useMemo(() => {
+      if (isLoading) {
+        return (
+          <div className="flex items-center space-x-2">
+            <Spinner /> Loading…
+          </div>
+        );
+      }
 
-  function getEmptyMessage() {
-    if (trimmedSearchValue === "" || isLoading || items.length > 0 || error) {
+      if (error) {
+        return error.message || "An error occurred while fetching categories.";
+      }
+
+      if (items.length === 0) {
+        return `No matches for "${trimmedSearchValue}".`;
+      }
+
       return null;
-    }
+    }, [isLoading, error, items.length, trimmedSearchValue]);
 
-    return "Try a different search term.";
-  }
+    const emptyMessage = React.useMemo(() => {
+      if (trimmedSearchValue === "" || isLoading || items.length > 0 || error) {
+        return null;
+      }
 
-  const status = getStatus();
-  const emptyMessage = getEmptyMessage();
-  const defaultCategory = items.find((item) => item.id === defaultValue) || null;
+      return "Try a different search term.";
+    }, [trimmedSearchValue, isLoading, items.length, error]);
 
-  return (
-    <>
+    const renderItem = React.useCallback(
+      (category: Category) => (
+        <ComboboxItem key={category.id} value={category}>
+          {category.name}
+        </ComboboxItem>
+      ),
+      [],
+    );
+
+    return (
       <Combobox
         items={items}
         defaultValue={defaultCategory}
-        // filter={null}
         itemToStringLabel={(category: Category) => category.name}
-        onValueChange={(nextSelectedValue) => {
-          setSearchValue("");
-          if (onValueChange) {
-            onValueChange(nextSelectedValue);
-          }
-        }}
-        onInputValueChange={(nextSearchValue, { reason }) => {
-          if (nextSearchValue === "") {
-            return;
-          }
-
-          if (reason === "item-press") {
-            return;
-          }
-          setSearchValue(nextSearchValue);
-        }}
+        onValueChange={handleValueChange}
+        onInputValueChange={handleInputValueChange}
       >
         <ComboboxInput aria-invalid={isInvalid} placeholder="Select a category" />
         <ComboboxContent>
           <ComboboxEmpty>{emptyMessage}</ComboboxEmpty>
-          <ComboboxList>
-            {(category: Category) => (
-              <ComboboxItem key={category.id} value={category}>
-                {category.name}
-              </ComboboxItem>
-            )}
-          </ComboboxList>
+          <ComboboxList>{renderItem}</ComboboxList>
           <BaseCombobox.Status
             className={cn(
               "text-muted-foreground hidden w-full justify-center py-2 text-center text-sm",
@@ -116,8 +120,8 @@ const CategorySelect = ({ onValueChange, defaultValue, isInvalid }: CategorySele
           </BaseCombobox.Status>
         </ComboboxContent>
       </Combobox>
-    </>
-  );
-};
+    );
+  },
+);
 
 export default CategorySelect;

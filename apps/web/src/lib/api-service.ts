@@ -101,7 +101,7 @@ export interface HttpApiServiceClient<
       infer _RE
     >,
   ]
-    ? ResponseByMode<_Success["Type"], ResponseMode>
+    ? () => Promise<ResponseByMode<_Success["Type"], ResponseMode>>
     : never;
 }
 
@@ -156,26 +156,19 @@ export const Service =
         readonly payload?: any;
         readonly headers?: any;
       },
-    ) => {
-      const key = {
-        params: request.params,
-        query: request.query,
-        payload: request.payload,
-        headers: request.headers,
-      };
-
-      return self.runtime.runPromise(
-        // @ts-expect-error - We need to assert the type here because the HttpApiClient.Client type is not specific enough to infer the correct types for the group and endpoint.
-        self.use((client) =>
-          catchErrors(
-            client[group][endpoint](key) as Effect.Effect<
-              any,
-              HttpClientError.HttpClientError | SchemaError
-            >,
+    ) =>
+      () =>
+        self.runtime.runPromise(
+          // @ts-expect-error - We need to assert the type here because the HttpApiClient.Client type is not specific enough to infer the correct types for the group and endpoint.
+          self.use((client) =>
+            catchErrors(
+              client[group][endpoint](request) as Effect.Effect<
+                any,
+                HttpClientError.HttpClientError | SchemaError
+              >,
+            ),
           ),
-        ),
-      );
-    }) as any;
+        )) as any;
 
     return self as HttpApiServiceClient<Self, Id, Groups>;
   };

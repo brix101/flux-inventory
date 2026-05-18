@@ -7,5 +7,5 @@ import { HttpApiService } from "~/lib/api-client";
 export const categoryListQueryOptions = (params: SearchParams) =>
   queryOptions({
     queryKey: ["categories", params],
-    queryFn: async () => HttpApiService.query("categories", "list", { query: params }),
+    queryFn: HttpApiService.query("categories", "list", { query: params }),
   });
