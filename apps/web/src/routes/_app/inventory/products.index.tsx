@@ -17,8 +17,11 @@ export const Route = createFileRoute("/_app/inventory/products/")({
 function RouteComponent() {
   const searchParams = Route.useSearch();
 
-  const { data, isLoading } = useQuery(productListQueryOptions(searchParams));
+  const { data, isLoading, error } = useQuery(productListQueryOptions(searchParams));
 
+  if (error) {
+    console.log("Error fetching products:", error);
+  }
   return (
     <div className="grid grid-cols-2 gap-4">
       <Card>

@@ -27,6 +27,7 @@ interface CategorySelectProps {
 const CategorySelect = React.memo(
   ({ onValueChange, defaultValue, isInvalid }: CategorySelectProps) => {
     const [searchValue, setSearchValue] = React.useState("");
+    const [selectedCategory, setSelectedCategory] = React.useState<Category | null>(null);
     const debouncedSearchValue = useDebounce(searchValue, 300);
 
     const { data, isLoading, error } = useQuery(
@@ -41,11 +42,19 @@ const CategorySelect = React.memo(
 
     const trimmedSearchValue = React.useMemo(() => searchValue.trim(), [searchValue]);
 
-    const defaultCategory = items.find((item) => item.id === defaultValue) || null;
+    React.useEffect(() => {
+      if (defaultValue && items.length > 0) {
+        const found = items.find((item) => item.id === defaultValue);
+        if (found && found.id !== selectedCategory?.id) {
+          setSelectedCategory(found);
+        }
+      }
+    }, [defaultValue, items, selectedCategory?.id]);
 
     const handleValueChange = React.useCallback(
       (nextSelectedValue: Category | null) => {
         setSearchValue("");
+        setSelectedCategory(nextSelectedValue);
         onValueChange?.(nextSelectedValue);
       },
       [onValueChange],
@@ -101,12 +110,16 @@ const CategorySelect = React.memo(
     return (
       <Combobox
         items={items}
-        defaultValue={defaultCategory}
+        value={selectedCategory}
         itemToStringLabel={(category: Category) => category.name}
         onValueChange={handleValueChange}
         onInputValueChange={handleInputValueChange}
       >
-        <ComboboxInput aria-invalid={isInvalid} placeholder="Select a category" />
+        <ComboboxInput
+          aria-invalid={isInvalid}
+          placeholder={isLoading ? "Loading..." : "Select a category"}
+          disabled={isLoading}
+        />
         <ComboboxContent>
           <ComboboxEmpty>{emptyMessage}</ComboboxEmpty>
           <ComboboxList>{renderItem}</ComboboxList>
