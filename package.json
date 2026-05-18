@@ -2,6 +2,7 @@
   "name": "flux",
   "type": "module",
   "scripts": {
+    "prepare": "effect-language-service patch",
     "build": "turbo run build",
     "dev": "turbo run dev",
     "test": "turbo run test",
@@ -12,13 +13,9 @@
   },
   "devDependencies": {
     "@effect/language-service": "catalog:",
-    "@effect/platform-node": "catalog:",
-    "@effect/vitest": "catalog:",
     "@types/node": "catalog:",
-    "effect": "catalog:",
     "oxfmt": "^0.47.0",
     "oxlint": "^1.62.0",
-    "tsdown": "catalog:",
     "turbo": "^2.9.8",
     "typescript": "catalog:",
     "vitest": "catalog:"
