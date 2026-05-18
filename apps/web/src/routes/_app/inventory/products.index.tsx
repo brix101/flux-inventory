@@ -5,7 +5,8 @@ import * as Schema from "effect/Schema";
 
 import NewProductForm from "~/components/new-product-form";
 import { PageHeader, PageHeaderHeading, PageHeaderDescription } from "~/components/page-header";
-import { Card, CardContent } from "~/components/ui/card";
+import { Badge } from "~/components/ui/badge";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
 import { productListQueryOptions } from "~/features/products";
 
 export const Route = createFileRoute("/_app/inventory/products/")({
@@ -41,10 +42,13 @@ function RouteComponent() {
 
             return (
               <Card key={product.id} className={isLoading ? "bg-muted animate-pulse" : ""}>
-                <CardContent>
-                  <h3 className="text-xl font-semibold capitalize">{`${product.product.name} ${product.name}`}</h3>
-                  <p>{product.sku}</p>
-                </CardContent>
+                <CardHeader>
+                  <div className="flex items-center space-x-2">
+                    <CardTitle>{`${product.product.name} ${product.name}`}</CardTitle>
+                    <Badge>{product.product.category?.name}</Badge>
+                  </div>
+                  <CardDescription>{isLoading ? "Loading SKU..." : product.sku}</CardDescription>
+                </CardHeader>
               </Card>
             );
           })}

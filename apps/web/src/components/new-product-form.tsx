@@ -39,7 +39,7 @@ function NewProductForm() {
 
   const mutate = useMutation({
     ...createProductMutationOptions,
-    onMutate: async (newProduct) => {
+    onMutate: async ({ payload: newProduct }) => {
       await queryClient.cancelQueries({ queryKey: ["products"] });
       const previousProducts = queryClient.getQueriesData({ queryKey: ["products"] });
       const tempId = crypto.randomUUID();
@@ -49,7 +49,7 @@ function NewProductForm() {
         id: tempId,
         isLoading: true,
         sku: "Loading...",
-        product: { name: newProduct.name },
+        product: { name: newProduct.name, category: { name: "Loading..." } },
       };
       queryClient.setQueriesData({ queryKey: ["products"] }, (old: unknown) => {
         if (!old || typeof old !== "object") return old;
@@ -87,9 +87,13 @@ function NewProductForm() {
       onChange: Schema.toStandardSchemaV1(CreateProductInput),
     },
     onSubmit: async ({ value, formApi }) => {
-      await mutate.mutateAsync(value).then(() => {
-        formApi.reset();
-      });
+      await mutate
+        .mutateAsync({
+          payload: value,
+        })
+        .then(() => {
+          formApi.reset();
+        });
     },
   });
 

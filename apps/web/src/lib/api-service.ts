@@ -52,8 +52,9 @@ export interface HttpApiServiceClient<
     >,
   ]
     ? (
-        // Simplify<HttpApiEndpoint.ClientRequest<_Params, _Query, _Payload, _Headers, "decoded-only">>
-        variables: _Payload["Type"],
+        request: Simplify<
+          HttpApiEndpoint.ClientRequest<_Params, _Query, _Payload, _Headers, "decoded-only">
+        >,
       ) => Promise<ResponseByMode<_Success["Type"], ResponseMode>>
     : never;
 
@@ -138,12 +139,9 @@ export const Service =
     );
 
     self.mutation = ((group: string, endpoint: string) => (opts: any) => {
-      // TODO: put the params, in opts in the future for other Methods like PUT, DELETE, etc. For now, we only support POST requests with a payload, so we can assume that all the variables are in the payload.
       return self.runtime.runPromise(
         // @ts-expect-error - We need to assert the type here because the HttpApiClient.Client type is not specific enough to infer the correct types for the group and endpoint.
-        self.use((client) =>
-          catchErrors(client[group][endpoint]({ payload: opts }) as Effect.Effect<any>),
-        ),
+        self.use((client) => catchErrors(client[group][endpoint](opts) as Effect.Effect<any>)),
       );
     }) as any;
 
@@ -157,8 +155,8 @@ export const Service =
         readonly headers?: any;
       },
     ) =>
-      () =>
-        self.runtime.runPromise(
+      () => {
+        return self.runtime.runPromise(
           // @ts-expect-error - We need to assert the type here because the HttpApiClient.Client type is not specific enough to infer the correct types for the group and endpoint.
           self.use((client) =>
             catchErrors(
@@ -168,7 +166,8 @@ export const Service =
               >,
             ),
           ),
-        )) as any;
+        );
+      }) as any;
 
     return self as HttpApiServiceClient<Self, Id, Groups>;
   };
