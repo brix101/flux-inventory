@@ -63,6 +63,19 @@ function SidebarProvider({
   const isMobile = useIsMobile();
   const [openMobile, setOpenMobile] = React.useState(false);
 
+  if (document.cookie) {
+    const cookies = document.cookie.split(";").map((cookie) => cookie.trim());
+    const sidebarCookie = cookies.find((cookie) => cookie.startsWith(`${SIDEBAR_COOKIE_NAME}=`));
+    if (sidebarCookie) {
+      const cookieValue = sidebarCookie.split("=")[1];
+      if (cookieValue === "true") {
+        defaultOpen = true;
+      } else if (cookieValue === "false") {
+        defaultOpen = false;
+      }
+    }
+  }
+
   // This is the internal state of the sidebar.
   // We use openProp and setOpenProp for control from outside the component.
   const [_open, _setOpen] = React.useState(defaultOpen);

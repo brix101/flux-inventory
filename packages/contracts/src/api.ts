@@ -1,6 +1,8 @@
+import { Schema } from "effect";
 import { HttpApiEndpoint, HttpApiGroup } from "effect/unstable/httpapi";
 import * as HttpApi from "effect/unstable/httpapi/HttpApi";
 
+import { ProductId } from "./baseSchemas.ts";
 import { Category, CategoryList, CreateCategoryInput } from "./category.ts";
 import { AuthMiddleware } from "./middleware/auth.ts";
 import { SearchParamsSchema } from "./pagination.ts";
@@ -16,6 +18,10 @@ export class ProductApi extends HttpApiGroup.make("products")
     HttpApiEndpoint.post("create", "/", {
       payload: CreateProductInput,
       success: ProductVariantWithProduct,
+    }),
+    HttpApiEndpoint.get("getById", "/:id", {
+      params: Schema.Struct({ id: ProductId }),
+      success: Schema.NullishOr(ProductVariantWithProduct),
     }),
   )
   .prefix("/products") {}

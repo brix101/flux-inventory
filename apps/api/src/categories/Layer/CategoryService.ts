@@ -85,6 +85,7 @@ const makeCategoryService = Effect.gen(function* () {
               page,
               size,
               totalPages: Math.ceil(total / size),
+              previousPage: page > 1 ? page - 1 : null,
               nextPage: page * size < total ? page + 1 : null,
             },
           };

@@ -1,6 +1,7 @@
 import { CreateProductInput } from "@flux/contracts";
 import { useForm } from "@tanstack/react-form";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 
 import { Button } from "~/components/ui/button";
@@ -33,6 +34,7 @@ export const units = [
 ] as const;
 
 function NewProductForm() {
+  const navigate = useNavigate();
   const unitOptions = units.map((unit) => ({ value: unit.id, label: unit.name }));
 
   const queryClient = useQueryClient();
@@ -70,6 +72,8 @@ function NewProductForm() {
           }),
         };
       });
+      queryClient.setQueryData(["products", "getById", data.id], data);
+      navigate({ to: "/inventory/products/$id", params: { id: data.id } });
     },
     onError: (_err, _newProduct, context) => {
       queryClient.setQueriesData({ queryKey: ["products"] }, context?.previousProducts);

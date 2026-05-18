@@ -1,4 +1,4 @@
-import { Effect, Schema, SchemaGetter, SchemaTransformation } from "effect";
+import { Effect, Schema, SchemaGetter } from "effect";
 
 export const CursorSchema = Schema.Struct({
   id: Schema.String,
@@ -14,6 +14,7 @@ export const PaginationMeta = Schema.Struct({
   page: Schema.Number.check(Schema.isGreaterThanOrEqualTo(1)),
   size: Schema.Number.check(Schema.isGreaterThanOrEqualTo(1)),
   totalPages: Schema.Number.check(Schema.isGreaterThanOrEqualTo(0)),
+  previousPage: Schema.NullOr(Schema.Number.check(Schema.isGreaterThanOrEqualTo(1))),
   nextPage: Schema.NullOr(Schema.Number.check(Schema.isGreaterThanOrEqualTo(1))),
 });
 

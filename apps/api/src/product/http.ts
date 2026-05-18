@@ -17,6 +17,9 @@ export const ProductHttpLive = HttpApiBuilder.group(
       .handle("list", ({ query }) => CurrentUser.pipe(Effect.flatMap(() => services.list(query))))
       .handle("create", ({ payload }) =>
         CurrentUser.pipe(Effect.flatMap(({ user }) => services.create(user, payload))),
+      )
+      .handle("getById", ({ params: { id } }) =>
+        CurrentUser.pipe(Effect.flatMap(() => services.getById(id))),
       );
   }),
 ).pipe(Layer.provide(ProductServiceLive));

@@ -5,6 +5,7 @@ import {
   CreateProductInput,
   User,
   ProductVariantWithProduct,
+  ProductId,
 } from "@flux/contracts";
 import { eq, SQL, asc, desc, count, getTableColumns } from "drizzle-orm";
 import * as Duration from "effect/Duration";
@@ -14,7 +15,7 @@ import * as Schema from "effect/Schema";
 
 import { products, productVariants } from "../../database/schema/index.ts";
 import { DatabaseService } from "../../database/Services/DatabaseService.ts";
-import { ProductService } from "../Services/ProductService.ts";
+import { ProductService, type ProductServiceShape } from "../Services/ProductService.ts";
 import { generateSKU } from "../utils.ts";
 
 const columns = getTableColumns(productVariants);
@@ -70,6 +71,7 @@ export const makeProductService = Effect.gen(function* () {
               page,
               size,
               totalPages: Math.ceil(total / size),
+              previousPage: page > 1 ? page - 1 : null,
               nextPage: page * size < total ? page + 1 : null,
             },
           };
@@ -145,10 +147,37 @@ export const makeProductService = Effect.gen(function* () {
       );
   });
 
+  const getById = Effect.fn("ProductService.getById")(function* (id: ProductId) {
+    return yield* db
+      .use((client) =>
+        client.query.productVariants.findFirst({
+          where(fields, { eq, and }) {
+            return and(eq(fields.id, id), eq(fields.isActive, true));
+          },
+          with: {
+            product: {
+              with: {
+                category: true,
+              },
+            },
+          },
+        }),
+      )
+      .pipe(
+        Effect.flatMap(Schema.decodeEffect(Schema.NullishOr(ProductVariantWithProduct))),
+        Effect.withSpan("ProductService.getById", { attributes: { id } }),
+        Effect.catchTags({
+          DatabaseError: (error) => Effect.die(error),
+          SchemaError: (error) => Effect.die(error),
+        }),
+      );
+  });
+
   return {
     list,
     create,
-  };
+    getById,
+  } satisfies ProductServiceShape;
 });
 
 export const ProductServiceLive = Layer.effect(ProductService, makeProductService);

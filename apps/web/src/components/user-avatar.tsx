@@ -37,10 +37,10 @@ export function UserAvatar({ user }: UserDropdownProps) {
 
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger render={<Button size="icon" className="aria-expanded:bg-muted" />}>
-        <Avatar className="rounded-lg">
-          <AvatarImage className="rounded-lg" src={user.image ?? ""} alt={user.name} />
-          <AvatarFallback className="rounded-lg">{initials}</AvatarFallback>
+      <DropdownMenuTrigger render={<Button size="icon-sm" className="aria-expanded:bg-muted" />}>
+        <Avatar size="sm">
+          <AvatarImage className="rounded-sm" src={user.image ?? ""} alt={user.name} />
+          <AvatarFallback className="rounded-sm">{initials}</AvatarFallback>
         </Avatar>
       </DropdownMenuTrigger>
       <DropdownMenuContent

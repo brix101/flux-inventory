@@ -1,6 +1,5 @@
 import { PurchaseOrderList, SortBySchema, type SearchParams } from "@flux/contracts";
 import { asc, count, desc, eq, getTableColumns, SQL } from "drizzle-orm";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -65,6 +64,7 @@ const makePurchaseOrderService = Effect.gen(function* () {
               page,
               size,
               totalPages: Math.ceil(total / size),
+              previousPage: page > 1 ? page - 1 : null,
               nextPage: page * size < total ? page + 1 : null,
             },
           };

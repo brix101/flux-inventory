@@ -1,5 +1,6 @@
 import type {
   CreateProductInput,
+  ProductId,
   ProductList,
   ProductVariantWithProduct,
   SearchParams,
@@ -15,6 +16,7 @@ export interface ProductServiceShape {
     user: User,
     payload: CreateProductInput,
   ) => Effect.Effect<ProductVariantWithProduct>;
+  readonly getById: (id: ProductId) => Effect.Effect<ProductVariantWithProduct | null | undefined>;
 }
 
 export class ProductService extends Context.Service<ProductService, ProductServiceShape>()(
