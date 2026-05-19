@@ -1,6 +1,6 @@
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { differenceInMinutes, format, formatDistanceToNowStrict, isToday, isValid } from "date-fns";
-import { Fragment, Suspense } from "react";
+import { Fragment, Suspense, useMemo } from "react";
 
 import { Avatar, AvatarFallback } from "~/components/ui/avatar";
 import { ScrollArea } from "~/components/ui/scroll-area";
@@ -37,7 +37,7 @@ function formatDate(value: Date | string) {
     return format(date, "p");
   }
 
-  return format(date, "MMM d, yyyy");
+  return format(date, "MMM d, yyyy p");
 }
 
 function getInitials(name?: string | null) {
@@ -154,61 +154,74 @@ function ActivityLogsSkeleton() {
 export function ActivityLogsContainer({ name, id }: ActivityLogsProps) {
   const { data } = useSuspenseQuery(auditLogListQueryOptions(name, id));
 
+  const groupedData = useMemo(() => {
+    const groups: Record<string, Array<(typeof data)[number]>> = {};
+
+    for (const log of data) {
+      const groupKey = getDateGroupKey(log.createdAt);
+      if (groups[groupKey]) {
+        groups[groupKey].push(log);
+      } else {
+        groups[groupKey] = [log];
+      }
+    }
+
+    return groups;
+  }, [data]);
+
   return (
     <ScrollArea className="h-full">
       <ul>
-        {data.map((log, index) => {
-          const changes = getChangedFields(log.oldValue, log.newValue);
-          const currentGroupKey = getDateGroupKey(log.createdAt);
-          const previousGroupKey =
-            index > 0 ? getDateGroupKey(data[index - 1]?.createdAt ?? "") : null;
-          const showDateSeparator = index === 0 || currentGroupKey !== previousGroupKey;
+        {Object.entries(groupedData).map(([groupKey, logs]) => (
+          <Fragment key={groupKey}>
+            <li className="bg-background sticky top-0 z-10 px-4 py-2">
+              <div className="text-muted-foreground flex items-center gap-3 text-xs font-medium">
+                <span className="bg-border h-px flex-1" />
+                <span>{getDateGroupLabel(logs[0]?.createdAt ?? groupKey)}</span>
+                <span className="bg-border h-px flex-1" />
+              </div>
+            </li>
+            {logs.map((log) => {
+              const changes = getChangedFields(log.oldValue, log.newValue);
 
-          return (
-            <Fragment key={log.id}>
-              {showDateSeparator ? (
-                <li className="bg-background sticky top-0 z-10 px-4 py-2">
-                  <div className="text-muted-foreground flex items-center gap-3 text-xs font-medium">
-                    <span className="bg-border h-px flex-1" />
-                    <span>{getDateGroupLabel(log.createdAt)}</span>
-                    <span className="bg-border h-px flex-1" />
-                  </div>
-                </li>
-              ) : null}
-              <li className="space-y-2 p-4">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex items-start gap-3">
-                    <Avatar className="mt-0.5">
-                      <AvatarFallback>{getInitials(log.user?.name)}</AvatarFallback>
-                    </Avatar>
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-2">
-                        <p className="text-sm leading-none font-medium">
-                          {log.user?.name ?? "System"}
+              return (
+                <li key={log.id} className="space-y-2 p-4">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-start gap-3">
+                      <Avatar className="mt-0.5">
+                        <AvatarFallback>{getInitials(log.user?.name)}</AvatarFallback>
+                      </Avatar>
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2">
+                          <p className="text-sm leading-none font-medium">
+                            {log.user?.name ?? "System"}
+                          </p>
+                          <p className="text-muted-foreground text-xs">
+                            {formatDate(log.createdAt)}
+                          </p>
+                        </div>
+                        <p className="text-muted-foreground text-xs font-medium">
+                          {getActionMessage(log.action, name)}
                         </p>
-                        <p className="text-muted-foreground text-xs">{formatDate(log.createdAt)}</p>
                       </div>
-                      <p className="text-muted-foreground text-xs font-medium">
-                        {getActionMessage(log.action, name)}
-                      </p>
                     </div>
                   </div>
-                </div>
 
-                {log.action === "UPDATE" && changes.length > 0 ? (
-                  <ul className="text-muted-foreground list-disc space-y-1 pl-5 text-xs">
-                    {changes.map((change) => (
-                      <li key={change.field}>
-                        <span className="font-mono">{change.field}: </span> {change.before} -&gt;{" "}
-                        {change.after}
-                      </li>
-                    ))}
-                  </ul>
-                ) : null}
-              </li>
-            </Fragment>
-          );
-        })}
+                  {log.action === "UPDATE" && changes.length > 0 ? (
+                    <ul className="text-muted-foreground list-disc space-y-1 pl-5 text-xs">
+                      {changes.map((change) => (
+                        <li key={change.field}>
+                          <span className="font-mono">{change.field}: </span> {change.before} -&gt;{" "}
+                          {change.after}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                </li>
+              );
+            })}
+          </Fragment>
+        ))}
       </ul>
     </ScrollArea>
   );
