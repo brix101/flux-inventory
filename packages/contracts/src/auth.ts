@@ -1,7 +1,7 @@
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 
-import { EmailSchema, isoDatetimeToDate } from "./baseSchemas.ts";
+import { EmailSchema, OrganizationId, SessionId, UserId } from "./baseSchemas.ts";
 
 export const UserRoleValues = ["user", "manager", "admin"] as const;
 export const UserRole = Schema.String.pipe(
@@ -24,7 +24,7 @@ export const MemberRole = Schema.Literals(MemberRoleValues);
 export type MemberRole = typeof MemberRole.Type;
 
 export const User = Schema.Struct({
-  id: Schema.NonEmptyString.pipe(Schema.brand("UserId")),
+  id: UserId,
   name: Schema.String,
   email: EmailSchema,
   emailVerified: Schema.Boolean,
@@ -40,18 +40,16 @@ export const User = Schema.Struct({
 export type User = typeof User.Type;
 
 export const Session = Schema.Struct({
-  id: Schema.NonEmptyString.pipe(Schema.brand("SessionId")),
+  id: SessionId,
   expiresAt: Schema.Date,
   token: Schema.NonEmptyString,
   createdAt: Schema.Date,
   updatedAt: Schema.Date,
   ipAddress: Schema.NullishOr(Schema.String),
   userAgent: Schema.NullishOr(Schema.String),
-  userId: Schema.NonEmptyString.pipe(Schema.brand("UserId")),
-  impersonatedBy: Schema.NullishOr(Schema.NonEmptyString.pipe(Schema.brand("UserId"))),
-  activeOrganizationId: Schema.NullishOr(
-    Schema.NonEmptyString.pipe(Schema.brand("OrganizationId")),
-  ),
+  userId: UserId,
+  impersonatedBy: Schema.NullishOr(UserId),
+  activeOrganizationId: Schema.NullishOr(OrganizationId),
 });
 export type Session = typeof Session.Type;
 

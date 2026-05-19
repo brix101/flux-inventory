@@ -31,7 +31,7 @@ function RouteComponent() {
     <SidebarProvider>
       <AppSidebar variant="inset" collapsible="icon" />
       <SidebarInset>
-        <header className="flex h-10 shrink-0 items-center gap-2 transition-[width,height] ease-linear group-has-data-[collapsible=icon]/sidebar-wrapper:h-12">
+        <header className="mb-5 flex h-10 shrink-0 items-center gap-2 transition-[width,height] ease-linear group-has-data-[collapsible=icon]/sidebar-wrapper:h-12">
           <div className="flex w-full justify-between px-4">
             <div className="flex items-center gap-2">
               <Tooltip>

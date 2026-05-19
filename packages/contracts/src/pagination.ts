@@ -56,5 +56,4 @@ export const SearchParamsSchema = Schema.Struct({
   ),
   q: Schema.optionalKey(Schema.String),
 });
-
 export type SearchParams = typeof SearchParamsSchema.Type;

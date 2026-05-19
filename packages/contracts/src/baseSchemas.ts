@@ -63,6 +63,18 @@ export const EnvironmentValues = ["production", "development"] as const;
 export const Environment = Schema.Literals(EnvironmentValues);
 export type Environment = typeof Environment.Type;
 
+export const UserId = makeEntityId("UserId");
+export type UserId = typeof UserId.Type;
+
+export const SessionId = makeEntityId("SessionId");
+export type SessionId = typeof SessionId.Type;
+
+export const OrganizationId = makeEntityId("OrganizationId");
+export type OrganizationId = typeof OrganizationId.Type;
+
+export const AuditLogId = makeEntityId("AuditLogId");
+export type AuditLogId = typeof AuditLogId.Type;
+
 export const CategoryId = makeEntityId("CategoryId");
 export type CategoryId = typeof CategoryId.Type;
 

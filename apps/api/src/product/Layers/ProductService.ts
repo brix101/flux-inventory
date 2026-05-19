@@ -8,7 +8,6 @@ import {
   ProductId,
 } from "@flux/contracts";
 import { eq, SQL, asc, desc, count, getTableColumns } from "drizzle-orm";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";

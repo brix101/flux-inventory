@@ -6,12 +6,13 @@ import { ChevronLeftIcon, ChevronRightIcon, SearchIcon } from "lucide-react";
 import React from "react";
 
 import { Badge } from "~/components/ui/badge";
-import { Button } from "~/components/ui/button";
+import { Button, buttonVariants } from "~/components/ui/button";
 import { ButtonGroup } from "~/components/ui/button-group";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
 import { Input } from "~/components/ui/input";
 import { Skeleton } from "~/components/ui/skeleton";
 import { productListQueryOptions } from "~/features/products";
+import { cn } from "~/lib/utils";
 
 export const Route = createFileRoute("/_app/inventory/products/")({
   component: RouteComponent,
@@ -52,9 +53,16 @@ function RouteComponent() {
     <>
       <div className="grid items-center justify-center gap-4 border-b px-4 pb-4 md:grid md:grid-cols-4">
         <div className="flex items-center justify-center gap-2 md:justify-start">
-          <Button size={"sm"} render={<Link to="/inventory/products/new" />}>
+          <Link
+            to="/inventory/products/new"
+            className={cn(
+              buttonVariants({
+                size: "sm",
+              }),
+            )}
+          >
             New
-          </Button>
+          </Link>
           <div className="flex flex-col">Products</div>
         </div>
         <div className="col-span-1 md:col-span-2">

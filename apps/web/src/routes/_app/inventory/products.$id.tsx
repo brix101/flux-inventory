@@ -2,15 +2,21 @@ import { useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, notFound } from "@tanstack/react-router";
 import { SearchIcon } from "lucide-react";
 
-import { Button } from "~/components/ui/button";
+import { ActivityLogs } from "~/components/activity-logs";
+import { Button, buttonVariants } from "~/components/ui/button";
 import { ButtonGroup } from "~/components/ui/button-group";
+import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import { Input } from "~/components/ui/input";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
+import { auditLogListQueryOptions } from "~/features/audit-logs";
 import { productByIdQueryOptions } from "~/features/products";
+import { cn } from "~/lib/utils";
 
 export const Route = createFileRoute("/_app/inventory/products/$id")({
   component: RouteComponent,
   loader: async ({ context: { queryClient }, params }) => {
     queryClient.ensureQueryData(productByIdQueryOptions(params.id));
+    queryClient.ensureQueryData(auditLogListQueryOptions("product_variants", params.id));
   },
   // TODO: create a proper not found page
   notFoundComponent: () => <div>Product not found</div>,
@@ -26,20 +32,28 @@ function RouteComponent() {
     throw notFound();
   }
 
+  const productName = `${product.product.name} ${product.name}`;
+
   return (
     <>
       <div className="grid items-center justify-center gap-4 border-b px-4 pb-4 md:grid-cols-4">
         <div className="flex items-center gap-2">
-          <Button size={"sm"} variant={"outline"} render={<Link to="/inventory/products/new" />}>
+          <Link
+            to="/inventory/products/new"
+            className={cn(
+              buttonVariants({
+                size: "sm",
+                variant: "outline",
+              }),
+            )}
+          >
             New
-          </Button>
+          </Link>
           <div className="flex flex-col">
             <Link to="/inventory/products" className="text-primary text-sm hover:underline">
               Products
             </Link>
-            <p className="line-clamp-1 min-w-0 text-xs">
-              {`${product.product.name} ${product.name}`}
-            </p>
+            <p className="line-clamp-1 min-w-0 text-xs">{productName}</p>
           </div>
         </div>
         <div className="col-span-1 md:col-span-2">
@@ -51,6 +65,30 @@ function RouteComponent() {
           </ButtonGroup>
         </div>
         <div className=""></div>
+      </div>
+      <div className="grid gap-4 p-4 lg:grid-cols-3">
+        <div className="col-span-1 lg:col-span-2">
+          <Card className="h-full">
+            <CardHeader>
+              <CardTitle>{productName}</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <Tabs defaultValue="details" className="w-full">
+                <TabsList>
+                  <TabsTrigger value="details">Details</TabsTrigger>
+                  <TabsTrigger value="variants">Variants</TabsTrigger>
+                </TabsList>
+                <TabsContent value="details">
+                  <pre>{JSON.stringify(product, null, 2)}</pre>
+                </TabsContent>
+                <TabsContent value="variants">Variants</TabsContent>
+              </Tabs>
+            </CardContent>
+          </Card>
+        </div>
+        <aside>
+          <ActivityLogs name="product_variants" id={id} />
+        </aside>
       </div>
     </>
   );

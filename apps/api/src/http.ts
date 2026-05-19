@@ -7,6 +7,7 @@ import { HttpApiBuilder } from "effect/unstable/httpapi";
 import * as HttpApiSwagger from "effect/unstable/httpapi/HttpApiSwagger";
 import * as NodeHttp from "node:http";
 
+import { AuditLogHttpLive } from "./auditLogs/http.ts";
 import { BetterAuthRouterLive } from "./auth/http.ts";
 import { AuthServiceLive } from "./auth/Layer/AuthService.ts";
 import { AuthMiddlewareLive } from "./auth/middleware.ts";
@@ -17,6 +18,7 @@ import { ProductHttpLive } from "./product/http.ts";
 import { PurchaseOrderHttpLive } from "./purchaseOrder/http.ts";
 
 const ApiRouterLive = Layer.provide(HttpApiBuilder.layer(Api), [
+  AuditLogHttpLive,
   CategoryHttpLive,
   ProductHttpLive,
   PurchaseOrderHttpLive,

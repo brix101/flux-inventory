@@ -2,12 +2,40 @@ import { Schema } from "effect";
 import { HttpApiEndpoint, HttpApiGroup } from "effect/unstable/httpapi";
 import * as HttpApi from "effect/unstable/httpapi/HttpApi";
 
+import { AuditLogList } from "./auditLog.ts";
 import { ProductId } from "./baseSchemas.ts";
 import { Category, CategoryList, CreateCategoryInput } from "./category.ts";
 import { AuthMiddleware } from "./middleware/auth.ts";
 import { SearchParamsSchema } from "./pagination.ts";
 import { ProductList, CreateProductInput, ProductVariantWithProduct } from "./product.ts";
 import { PurchaseOrderList } from "./purchaseOrders.ts";
+
+export class AuditLogApi extends HttpApiGroup.make("auditLogs")
+  .add(
+    HttpApiEndpoint.get("list", "/:entity", {
+      params: Schema.Struct({
+        entity: Schema.String,
+      }),
+      query: Schema.Struct({
+        id: Schema.String,
+      }),
+      success: AuditLogList,
+    }),
+  )
+  .prefix("/audit-logs") {}
+
+export class CategoryApi extends HttpApiGroup.make("categories")
+  .add(
+    HttpApiEndpoint.get("list", "/", {
+      query: SearchParamsSchema,
+      success: CategoryList,
+    }),
+    HttpApiEndpoint.post("create", "/", {
+      payload: CreateCategoryInput,
+      success: Category,
+    }),
+  )
+  .prefix("/categories") {}
 
 export class ProductApi extends HttpApiGroup.make("products")
   .add(
@@ -35,20 +63,7 @@ export class PurchaseOrderApi extends HttpApiGroup.make("purchaseOrders")
   )
   .prefix("/purchase-orders") {}
 
-export class CategoryApi extends HttpApiGroup.make("categories")
-  .add(
-    HttpApiEndpoint.get("list", "/", {
-      query: SearchParamsSchema,
-      success: CategoryList,
-    }),
-    HttpApiEndpoint.post("create", "/", {
-      payload: CreateCategoryInput,
-      success: Category,
-    }),
-  )
-  .prefix("/categories") {}
-
 export class Api extends HttpApi.make("Api")
-  .add(CategoryApi, ProductApi, PurchaseOrderApi)
+  .add(AuditLogApi, CategoryApi, ProductApi, PurchaseOrderApi)
   .middleware(AuthMiddleware)
   .prefix("/api") {}
