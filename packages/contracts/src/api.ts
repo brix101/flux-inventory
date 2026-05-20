@@ -4,7 +4,12 @@ import * as HttpApi from "effect/unstable/httpapi/HttpApi";
 
 import { AuditLogList } from "./auditLog.ts";
 import { ProductId } from "./baseSchemas.ts";
-import { Category, CategoryList, CreateCategoryInput } from "./category.ts";
+import {
+  Category,
+  CategoryList,
+  CategorySearchParamsSchema,
+  CreateCategoryInput,
+} from "./category.ts";
 import { AuthMiddleware } from "./middleware/auth.ts";
 import { SearchParamsSchema } from "./pagination.ts";
 import { ProductList, CreateProductInput, ProductVariantWithProduct } from "./product.ts";
@@ -27,7 +32,7 @@ export class AuditLogApi extends HttpApiGroup.make("auditLogs")
 export class CategoryApi extends HttpApiGroup.make("categories")
   .add(
     HttpApiEndpoint.get("list", "/", {
-      query: SearchParamsSchema,
+      query: CategorySearchParamsSchema,
       success: CategoryList,
     }),
     HttpApiEndpoint.post("create", "/", {

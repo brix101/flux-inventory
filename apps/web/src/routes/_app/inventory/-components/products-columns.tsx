@@ -15,7 +15,7 @@ export type ProductType = Awaited<ReturnType<typeof getProductsFn>>["items"][num
 export const productColumns: ColumnDef<ProductType>[] = [
   {
     accessorKey: "name",
-    header: ({ column }) => <DataTableColumnHeader column={column} title="Name" />,
+    header: ({ column }) => <DataTableColumnHeader column={column} label="Name" />,
     cell: ({ row }) => {
       const name = row.getValue<ProductType["name"]>("name");
       const product = row.original.product;
@@ -45,7 +45,7 @@ export const productColumns: ColumnDef<ProductType>[] = [
   },
   {
     accessorKey: "sku",
-    header: ({ column }) => <DataTableColumnHeader column={column} title="SKU" />,
+    header: ({ column }) => <DataTableColumnHeader column={column} label="SKU" />,
     cell: ({ row }) => {
       const sku = row.getValue<ProductType["sku"]>("sku");
 
@@ -54,7 +54,7 @@ export const productColumns: ColumnDef<ProductType>[] = [
   },
   {
     accessorKey: "product.category.name",
-    header: ({ column }) => <DataTableColumnHeader column={column} title="Category" />,
+    header: ({ column }) => <DataTableColumnHeader column={column} label="Category" />,
     cell: ({ row }) => {
       const category = row.original.product.category;
       if (!category) {

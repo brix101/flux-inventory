@@ -41,7 +41,7 @@ export const categories = pgTable(
     id: t.uuid().notNull().primaryKey().defaultRandom(),
     name: t.text().notNull(),
     description: t.text(),
-    color: t.varchar({ length: 20 }).default("#6B7280"),
+    color: t.varchar({ length: 20 }).notNull().default("#6B7280"),
     path: t.text().notNull(), // e.g., "1/", "1/2/", etc. for hierarchy
     parentId: t.uuid(),
     createdAt: t.timestamp({ mode: "string" }).defaultNow().notNull(),

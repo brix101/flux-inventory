@@ -1,8 +1,9 @@
 import type {
   Category,
+  CategoryId,
   CategoryList,
-  CreateProductInput,
-  SearchParams,
+  CategorySearchParams,
+  CreateCategoryInput,
   User,
 } from "@flux/contracts";
 
@@ -10,8 +11,9 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 
 export interface CategoryServiceShape {
-  readonly list: (query: SearchParams) => Effect.Effect<CategoryList>;
-  readonly create: (user: User, payload: CreateProductInput) => Effect.Effect<Category>;
+  readonly list: (query: CategorySearchParams) => Effect.Effect<CategoryList>;
+  readonly create: (user: User, payload: CreateCategoryInput) => Effect.Effect<Category>;
+  readonly getById: (id: CategoryId) => Effect.Effect<Category | null>;
 }
 
 export class CategoryService extends Context.Service<CategoryService, CategoryServiceShape>()(
