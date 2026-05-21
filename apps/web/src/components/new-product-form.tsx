@@ -18,8 +18,11 @@ import {
 } from "~/components/ui/select";
 import { Spinner } from "~/components/ui/spinner";
 import { Textarea } from "~/components/ui/textarea";
-import CategorySelect from "~/features/categories/components/category-select";
+import { categoryListQueryOptions } from "~/features/categories";
 import { createProductMutationOptions } from "~/features/products";
+import { useDebouncedAsyncCallback } from "~/hooks/use-debounce";
+
+import { AsyncSelect } from "./react-select";
 
 export const units = [
   { id: "pcs", name: "Pieces (pcs)" },
@@ -38,6 +41,22 @@ function NewProductForm() {
   const unitOptions = units.map((unit) => ({ value: unit.id, label: unit.name }));
 
   const queryClient = useQueryClient();
+
+  const promiseOptions = useDebouncedAsyncCallback(async (inputValue: string) => {
+    const response = await queryClient.fetchQuery(
+      categoryListQueryOptions({
+        page: 1,
+        size: 20,
+        sort: "name.asc",
+        q: inputValue.trim() || "",
+      }),
+    );
+
+    return response.items.map((category) => ({
+      value: category.id,
+      label: category.name,
+    }));
+  }, 300);
 
   const mutate = useMutation({
     ...createProductMutationOptions,
@@ -137,10 +156,15 @@ function NewProductForm() {
               return (
                 <Field data-invalid={isInvalid}>
                   <FieldLabel htmlFor={field.name}>Category</FieldLabel>
-                  <CategorySelect
+
+                  <AsyncSelect
+                    className="w-full capitalize"
+                    cacheOptions
+                    defaultOptions
+                    loadOptions={promiseOptions}
+                    onChange={(e) => field.handleChange(e.value)}
                     defaultValue={field.state.value}
-                    onValueChange={(value) => field.handleChange(value?.id || "")}
-                    isInvalid={isInvalid}
+                    aria-invalid={isInvalid}
                   />
                   {isInvalid && <FieldError errors={field.state.meta.errors} />}
                 </Field>

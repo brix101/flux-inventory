@@ -126,7 +126,10 @@ const makeCategoryService = Effect.gen(function* () {
     user: User,
     payload: CreateCategoryInput,
   ) {
-    const parent = yield* getById(CategoryId.make(payload.parentId ?? ""));
+    let parent: Category | null = null;
+    if (payload.parentId) {
+      parent = yield* getById(CategoryId.make(payload.parentId ?? ""));
+    }
 
     return yield* db
       .use(async (client) => {

@@ -5,6 +5,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import * as Schema from "effect/Schema";
 import { CheckIcon } from "lucide-react";
 
+import { AsyncSelect } from "~/components/react-select";
 import { Button } from "~/components/ui/button";
 import { Field, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
@@ -19,13 +20,30 @@ import {
 } from "~/components/ui/sheet";
 import { Spinner } from "~/components/ui/spinner";
 import { Textarea } from "~/components/ui/textarea";
+import { useDebouncedAsyncCallback } from "~/hooks/use-debounce";
 
-import { categoryCreateMutationOptions, categorySheetAtom } from "..";
+import { categoryCreateMutationOptions, categoryListQueryOptions, categorySheetAtom } from "..";
 import { COLOR_GROUPS, PRESET_COLORS } from "../colors";
 
 export function NewCategorySheet() {
   const [isOpen, setSheetOpen] = useAtom(categorySheetAtom);
   const queryClient = useQueryClient();
+
+  const promiseOptions = useDebouncedAsyncCallback(async (inputValue: string) => {
+    const response = await queryClient.fetchQuery(
+      categoryListQueryOptions({
+        page: 1,
+        size: 20,
+        sort: "name.asc",
+        q: inputValue.trim() || "",
+      }),
+    );
+
+    return response.items.map((category) => ({
+      value: category.id,
+      label: category.name,
+    }));
+  }, 300);
 
   const mutate = useMutation({
     ...categoryCreateMutationOptions,
@@ -156,14 +174,18 @@ export function NewCategorySheet() {
               name="parentId"
               children={(field) => {
                 const isInvalid = field.state.meta.isTouched && !field.state.meta.isValid;
+                console.log(field.state.value);
                 return (
                   <Field data-invalid={isInvalid}>
                     <FieldLabel htmlFor={field.name}>Name</FieldLabel>
-                    <Input
-                      id={field.name}
-                      placeholder="Enter category name"
-                      value={field.state.value}
-                      onChange={(e) => field.handleChange(e.target.value)}
+                    <AsyncSelect
+                      cacheOptions
+                      defaultOptions
+                      loadOptions={promiseOptions}
+                      placeholder="Select a category"
+                      className="w-full"
+                      onChange={(e) => field.handleChange(e.value)}
+                      defaultValue={field.state.value}
                       aria-invalid={isInvalid}
                     />
                     {isInvalid && <FieldError errors={field.state.meta.errors} />}

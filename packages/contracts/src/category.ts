@@ -9,17 +9,15 @@ export class Category extends Schema.Class<Category>("Category")({
   description: Schema.NullOr(Schema.String),
   color: Schema.String,
   path: Schema.String,
-  parent: Schema.NullOr(
-    Schema.Struct({
-      id: CategoryId,
-      name: Schema.NonEmptyString,
-      color: Schema.String,
-    }),
-  ),
+}) {}
+
+export class CaregoryWithParent extends Schema.Class<CaregoryWithParent>("CaregoryWithParent")({
+  ...Category.fields,
+  parent: Schema.NullOr(Category),
 }) {}
 
 export class CategoryList extends Schema.Class<CategoryList>("CategoryList")({
-  items: Schema.Array(Category),
+  items: Schema.Array(CaregoryWithParent),
   meta: PaginationMeta,
 }) {}
 
