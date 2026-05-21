@@ -22,7 +22,7 @@ import { Spinner } from "~/components/ui/spinner";
 import { Textarea } from "~/components/ui/textarea";
 import { useDebouncedAsyncCallback } from "~/hooks/use-debounce";
 
-import { categoryCreateMutationOptions, categoryListQueryOptions, categorySheetAtom } from "..";
+import { categoryCreateMutationOptions, categorySheetAtom, categoryListQueryOptions } from "..";
 import { COLOR_GROUPS, PRESET_COLORS } from "../colors";
 
 export function NewCategorySheet() {
@@ -42,6 +42,7 @@ export function NewCategorySheet() {
     return response.items.map((category) => ({
       value: category.id,
       label: category.name,
+      category,
     }));
   }, 300);
 
@@ -179,11 +180,9 @@ export function NewCategorySheet() {
                   <Field data-invalid={isInvalid}>
                     <FieldLabel htmlFor={field.name}>Name</FieldLabel>
                     <AsyncSelect
-                      cacheOptions
+                      className="w-full "
                       defaultOptions
                       loadOptions={promiseOptions}
-                      placeholder="Select a category"
-                      className="w-full"
                       onChange={(e) => field.handleChange(e.value)}
                       defaultValue={field.state.value}
                       aria-invalid={isInvalid}

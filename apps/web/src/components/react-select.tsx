@@ -4,8 +4,6 @@ import AsyncReactSelect, { type AsyncProps } from "react-select/async";
 
 import { cn } from "~/lib/utils";
 
-const menuPortalTarget = typeof document !== "undefined" ? document.body : undefined;
-
 export type MultiSelectProps<
   Option,
   IsMulti extends boolean = true,
@@ -40,7 +38,6 @@ export const MultiSelect = forwardRef<any, MultiSelectProps<any>>(
         isMulti
         unstyled
         closeMenuOnSelect={false}
-        menuPortalTarget={menuPortalTarget}
         menuPosition="fixed"
         className={className}
         classNames={{
@@ -93,7 +90,6 @@ export const SingleSelect = forwardRef<any, SingleSelectProps<any>>(
       <ReactSelect
         ref={ref}
         unstyled
-        menuPortalTarget={menuPortalTarget}
         menuPosition="fixed"
         className={className}
         classNames={{
@@ -141,7 +137,6 @@ export const AsyncSelect = forwardRef<any, AsyncSelectProps<any>>(
       <AsyncReactSelect
         ref={ref}
         unstyled
-        menuPortalTarget={menuPortalTarget}
         menuPosition="fixed"
         className={className}
         classNames={{
