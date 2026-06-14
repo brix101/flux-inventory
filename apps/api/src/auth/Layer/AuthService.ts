@@ -1,5 +1,5 @@
 import { UserInfo } from "@flux/contracts";
-import { Unauthorized } from "@flux/contracts/middleware";
+import { Unauthorized } from "@flux/contracts";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { admin as adminPlugin, organization } from "better-auth/plugins";

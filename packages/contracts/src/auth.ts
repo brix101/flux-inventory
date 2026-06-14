@@ -3,7 +3,7 @@ import * as SchemaTransformation from "effect/SchemaTransformation";
 
 import { EmailSchema, OrganizationId, SessionId, UserId } from "./baseSchemas.ts";
 
-export const UserRoleValues = ["user", "manager", "admin"] as const;
+export const UserRoleValues = ["user", "admin"] as const;
 export const UserRole = Schema.String.pipe(
   Schema.decodeTo(
     Schema.Literals(UserRoleValues),
@@ -19,7 +19,7 @@ export const UserRole = Schema.String.pipe(
 export type UserRole = typeof UserRole.Type;
 
 export const MemberRoleValues = ["member", "owner", "admin"] as const;
-export const AssignableMemberRoleValues = ["member", "manager", "admin"] as const;
+export const AssignableMemberRoleValues = ["member", "admin"] as const;
 export const MemberRole = Schema.Literals(MemberRoleValues);
 export type MemberRole = typeof MemberRole.Type;
 

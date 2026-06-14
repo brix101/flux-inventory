@@ -1,20 +1,11 @@
 import * as Context from "effect/Context";
-import * as Schema from "effect/Schema";
 import { HttpApiMiddleware, HttpApiSecurity } from "effect/unstable/httpapi";
 
 import { UserInfo } from "../auth.ts";
+import { Unauthorized } from "../http.ts";
 
 export class CurrentUser extends Context.Service<CurrentUser, UserInfo>()(
-  "@flux/api/AuthMiddleware/CurrentUser",
-) {}
-
-export class Unauthorized extends Schema.TaggedErrorClass<Unauthorized>()(
-  "Unauthorized",
-  {
-    message: Schema.String,
-  },
-  // You can define error status codes directly on the error class
-  { httpApiStatus: 401 },
+  "@flux/contracts/middleware/auth/CurrentUser",
 ) {}
 
 export class AuthMiddleware extends HttpApiMiddleware.Service<

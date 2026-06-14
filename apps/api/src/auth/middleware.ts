@@ -1,4 +1,5 @@
-import { AuthMiddleware, CurrentUser, Unauthorized } from "@flux/contracts/middleware";
+import { Unauthorized } from "@flux/contracts";
+import { AuthMiddleware, CurrentUser } from "@flux/contracts/middleware";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -17,13 +18,17 @@ export const AuthMiddlewareLive = Layer.effect(
           cookie: `better-auth.session_token=${Redacted.value(credential)}`,
         });
 
-        const session = yield* auth.getSession(headers);
+        const userInfo = yield* auth.getSession(headers).pipe(
+          Effect.flatMap((session) =>
+            Option.match(session, {
+              onSome: Effect.succeed,
+              onNone: () => Effect.fail(new Unauthorized({ message: "Unauthorized" })),
+            }),
+          ),
+          Effect.withSpan("AuthMiddleware.cookie"),
+        );
 
-        if (Option.isNone(session)) {
-          return yield* new Unauthorized({ message: "Unauthorized" });
-        }
-
-        return yield* Effect.provideService(httpEffect, CurrentUser, session.value);
+        return yield* Effect.provideService(httpEffect, CurrentUser, userInfo);
       }),
     });
   }),

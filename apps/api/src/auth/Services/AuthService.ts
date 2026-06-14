@@ -1,5 +1,4 @@
-import type { UserInfo } from "@flux/contracts";
-import type { Unauthorized } from "@flux/contracts/middleware";
+import type { Unauthorized, UserInfo } from "@flux/contracts";
 import type { HttpServerError } from "effect/unstable/http/HttpServerError";
 import type { HttpServerRequest } from "effect/unstable/http/HttpServerRequest";
 import type { HttpServerResponse } from "effect/unstable/http/HttpServerResponse";

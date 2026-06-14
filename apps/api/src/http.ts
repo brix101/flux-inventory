@@ -10,6 +10,7 @@ import * as NodeHttp from "node:http";
 import { AuditLogHttpLive } from "./auditLogs/http.ts";
 import { BetterAuthRouterLive } from "./auth/http.ts";
 import { AuthServiceLive } from "./auth/Layer/AuthService.ts";
+import { PermissionServiceLive } from "./auth/Layer/PermissionService.ts";
 import { AuthMiddlewareLive } from "./auth/middleware.ts";
 import { CategoryHttpLive } from "./categories/http.ts";
 import { ApiConfig } from "./config.ts";
@@ -54,6 +55,7 @@ export const HttpLive = HttpRouter.serve(makesRoutesLayer, {}).pipe(
   Layer.provide(AuthMiddlewareLive),
   Layer.provide(HttpServerLive),
   Layer.provide(AuthServiceLive),
+  Layer.provide(PermissionServiceLive),
   Layer.provide(DatabaseServiceLive),
   Layer.provide(ApiConfig.layer),
 );

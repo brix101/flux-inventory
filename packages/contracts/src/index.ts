@@ -1,6 +1,7 @@
 export * from "./baseSchemas.ts";
 export * from "./auditLog.ts";
 export * from "./auth.ts";
+export * from "./http.ts";
 export * from "./product.ts";
 export * from "./api.ts";
 export * from "./pagination.ts";

@@ -14,6 +14,10 @@
     "./middleware": {
       "types": "./src/middleware/index.ts",
       "import": "./src/middleware/index.ts"
+    },
+    "./permissions": {
+      "types": "./src/permissions/index.ts",
+      "import": "./src/permissions/index.ts"
     }
   },
   "scripts": {

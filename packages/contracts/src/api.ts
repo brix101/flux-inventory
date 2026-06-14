@@ -10,6 +10,7 @@ import {
   CategorySearchParamsSchema,
   CreateCategoryInput,
 } from "./category.ts";
+import { Forbidden } from "./http.ts";
 import { AuthMiddleware } from "./middleware/auth.ts";
 import { SearchParamsSchema } from "./pagination.ts";
 import { ProductList, CreateProductInput, ProductVariantWithProduct } from "./product.ts";
@@ -47,10 +48,12 @@ export class ProductApi extends HttpApiGroup.make("products")
     HttpApiEndpoint.get("list", "/", {
       query: SearchParamsSchema,
       success: ProductList,
+      error: Forbidden,
     }),
     HttpApiEndpoint.post("create", "/", {
       payload: CreateProductInput,
       success: ProductVariantWithProduct,
+      error: Forbidden,
     }),
     HttpApiEndpoint.get("getById", "/:id", {
       params: Schema.Struct({ id: ProductId }),
