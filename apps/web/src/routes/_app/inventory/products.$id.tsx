@@ -1,11 +1,19 @@
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, notFound } from "@tanstack/react-router";
-import { SearchIcon } from "lucide-react";
+import { ArrowLeftIcon, SearchIcon } from "lucide-react";
 
 import { ActivityLogs } from "~/components/activity-logs";
 import { Button, buttonVariants } from "~/components/ui/button";
 import { ButtonGroup } from "~/components/ui/button-group";
 import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "~/components/ui/empty";
 import { Input } from "~/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import { auditLogListQueryOptions } from "~/features/audit-logs";
@@ -18,8 +26,7 @@ export const Route = createFileRoute("/_app/inventory/products/$id")({
     queryClient.ensureQueryData(productByIdQueryOptions(params.id));
     queryClient.ensureQueryData(auditLogListQueryOptions("product_variants", params.id));
   },
-  // TODO: create a proper not found page
-  notFoundComponent: () => <div>Product not found</div>,
+  notFoundComponent: NotFoundComponent,
 });
 
 function RouteComponent() {
@@ -91,5 +98,29 @@ function RouteComponent() {
         </aside>
       </div>
     </>
+  );
+}
+
+function NotFoundComponent() {
+  return (
+    <section className="flex h-full items-center justify-center p-4">
+      <Empty>
+        <EmptyHeader>
+          <EmptyMedia variant="default">
+            <SearchIcon className="size-8" />
+          </EmptyMedia>
+          <EmptyTitle>Product Not Found</EmptyTitle>
+          <EmptyDescription>
+            We could not find this product. It may have been removed or the link may be invalid.
+          </EmptyDescription>
+        </EmptyHeader>
+        <EmptyContent className="flex-row justify-center gap-2">
+          <Button render={<Link to="/inventory/products" />} nativeButton={false}>
+            <ArrowLeftIcon />
+            Back to Products
+          </Button>
+        </EmptyContent>
+      </Empty>
+    </section>
   );
 }

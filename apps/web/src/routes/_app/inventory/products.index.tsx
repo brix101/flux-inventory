@@ -94,8 +94,11 @@ function RouteComponent() {
               <Card key={id}>
                 <CardHeader>
                   <Skeleton className="h-6 w-3/4" />
-                  <Skeleton className="h-4 w-1/2" />
+                  <Skeleton className="h-5 w-1/2" />
                 </CardHeader>
+                <CardContent>
+                  <Skeleton className="h-5 w-1/4" />
+                </CardContent>
               </Card>
             ))}
           </div>
@@ -105,6 +108,8 @@ function RouteComponent() {
               if (!product.name || !product.product) {
                 return null;
               }
+
+              const category = product.product.category;
 
               return (
                 <Link
@@ -121,7 +126,13 @@ function RouteComponent() {
                       <CardDescription>{product.sku}</CardDescription>
                     </CardHeader>
                     <CardContent>
-                      <Badge>{product.product.category?.name}</Badge>
+                      <Badge
+                        style={{
+                          backgroundColor: category?.color ?? undefined,
+                        }}
+                      >
+                        {category?.name}
+                      </Badge>
                     </CardContent>
                   </Card>
                 </Link>
