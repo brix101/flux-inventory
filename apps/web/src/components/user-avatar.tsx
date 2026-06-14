@@ -1,7 +1,8 @@
-import type { User } from "better-auth";
+import type { ComponentRenderFn, HTMLProps, MenuTriggerState } from "@base-ui/react";
+import type { User } from "@flux/contracts";
 
 import { Link, useNavigate } from "@tanstack/react-router";
-import { BadgeCheckIcon, LogOutIcon } from "lucide-react";
+import { EllipsisVerticalIcon, LogOutIcon, ShieldIcon, UserIcon } from "lucide-react";
 
 import { Avatar, AvatarFallback, AvatarImage } from "~/components/ui/avatar";
 import { Button } from "~/components/ui/button";
@@ -18,10 +19,15 @@ import { authClient } from "~/lib/auth-client";
 
 interface UserDropdownProps {
   user: User;
+  variant?: "avatar" | "full";
+  render?:
+    | React.ReactElement<unknown, string | React.JSXElementConstructor<any>>
+    | ComponentRenderFn<HTMLProps, MenuTriggerState>;
 }
 
-export function UserAvatar({ user }: UserDropdownProps) {
+export function UserAvatar({ user, variant = "avatar", render }: UserDropdownProps) {
   const navigate = useNavigate();
+
   const signOutFn = async () => {
     const res = await authClient.signOut();
     if (res.data?.success) {
@@ -35,17 +41,42 @@ export function UserAvatar({ user }: UserDropdownProps) {
     .join("")
     .toUpperCase();
 
+  const isFull = variant === "full";
+
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger render={<Button size="icon-sm" className="aria-expanded:bg-muted" />}>
-        <Avatar size="sm">
-          <AvatarImage className="rounded-sm" src={user.image ?? ""} alt={user.name} />
-          <AvatarFallback className="rounded-sm">{initials}</AvatarFallback>
-        </Avatar>
+      <DropdownMenuTrigger
+        render={
+          render ?? (
+            <Button
+              size="icon-sm"
+              className="bg-border aria-expanded:text-sidebar-accent-foreground aria-expanded:bg-sidebar-accent"
+            />
+          )
+        }
+      >
+        {!isFull ? (
+          <Avatar size="sm">
+            <AvatarImage className="rounded-sm" src={user.image ?? ""} alt={user.name} />
+            <AvatarFallback className="text-foreground rounded-sm">{initials}</AvatarFallback>
+          </Avatar>
+        ) : (
+          <>
+            <Avatar className="h-8 w-8 rounded-lg">
+              <AvatarImage src={user.image ?? ""} alt={user.name} />
+              <AvatarFallback className="rounded-lg">{initials}</AvatarFallback>
+            </Avatar>
+            <div className="grid flex-1 text-left text-sm leading-tight">
+              <span className="truncate font-medium">{user.name}</span>
+              <span className="text-muted-foreground truncate text-xs">{user.email}</span>
+            </div>
+            <EllipsisVerticalIcon className="ml-auto size-4" />
+          </>
+        )}
       </DropdownMenuTrigger>
       <DropdownMenuContent
         className="min-w-56 rounded-lg"
-        side={"bottom"}
+        side={isFull ? "right" : "bottom"}
         align="end"
         sideOffset={4}
       >
@@ -67,9 +98,16 @@ export function UserAvatar({ user }: UserDropdownProps) {
 
         <DropdownMenuGroup>
           <DropdownMenuItem render={<Link to="/settings/account" />}>
-            <BadgeCheckIcon />
+            <UserIcon />
             Account
           </DropdownMenuItem>
+
+          {user.role === "admin" && (
+            <DropdownMenuItem render={<Link to="/admin" />}>
+              <ShieldIcon />
+              Admin
+            </DropdownMenuItem>
+          )}
         </DropdownMenuGroup>
         <DropdownMenuSeparator />
         <DropdownMenuItem onClick={() => signOutFn()}>

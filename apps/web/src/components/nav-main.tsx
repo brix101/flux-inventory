@@ -27,6 +27,10 @@ interface NavMainProps {
 export function NavMain({ name, items }: NavMainProps) {
   const { isMobile } = useSidebar();
 
+  if (!items.length) {
+    return null;
+  }
+
   return (
     <SidebarGroup>
       <SidebarGroupLabel className="pointer-events-none">{name}</SidebarGroupLabel>
@@ -40,7 +44,6 @@ export function NavMain({ name, items }: NavMainProps) {
                   <Link
                     to={item.to}
                     activeOptions={{
-                      exact: true,
                       includeSearch: true,
                     }}
                   />

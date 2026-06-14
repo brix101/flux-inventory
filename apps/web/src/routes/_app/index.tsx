@@ -5,6 +5,7 @@ export const Route = createFileRoute("/_app/")({
   beforeLoad: () => {
     throw redirect({
       to: "/inventory",
+      replace: true,
     });
   },
 });

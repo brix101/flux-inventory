@@ -19,7 +19,6 @@ import {
 import { Spinner } from "~/components/ui/spinner";
 import { Textarea } from "~/components/ui/textarea";
 import { categoryListQueryOptions } from "~/features/categories";
-import CategorySelect from "~/features/categories/components/category-select";
 import { createProductMutationOptions } from "~/features/products";
 import { useDebouncedAsyncCallback } from "~/hooks/use-debounce";
 

@@ -46,8 +46,6 @@ export const PERMISSIONS = {
   STOCK_MOVEMENTS_TRANSFER: "stock-movements:transfer",
   STOCK_MOVEMENTS_ADJUST: "stock-movements:adjust",
 
-  AUDIT_LOGS_VIEW: "audit-logs:view",
-
   USERS_VIEW: "users:view",
   USERS_MANAGE: "users:manage",
   ROLES_MANAGE: "roles:manage",

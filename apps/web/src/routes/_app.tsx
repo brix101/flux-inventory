@@ -1,3 +1,5 @@
+import type { User } from "@flux/contracts";
+
 import { createFileRoute, Outlet, redirect } from "@tanstack/react-router";
 
 import { AppSidebar } from "~/components/app-sidebar";
@@ -20,7 +22,7 @@ export const Route = createFileRoute("/_app")({
       });
     }
 
-    return { user: session.data.user };
+    return { user: session.data.user as User };
   },
 });
 
@@ -29,7 +31,7 @@ function RouteComponent() {
 
   return (
     <SidebarProvider>
-      <AppSidebar variant="inset" collapsible="icon" />
+      <AppSidebar variant="inset" collapsible="icon" user={user} />
       <SidebarInset>
         <header className="mb-5 flex h-10 shrink-0 items-center gap-2 transition-[width,height] ease-linear group-has-data-[collapsible=icon]/sidebar-wrapper:h-12">
           <div className="flex w-full justify-between px-4">

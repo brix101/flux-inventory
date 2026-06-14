@@ -1,4 +1,4 @@
-import type { User } from "better-auth";
+import type { User } from "@flux/contracts";
 
 import { Link } from "@tanstack/react-router";
 import {
@@ -11,6 +11,7 @@ import {
   ShoppingCartIcon,
   TagsIcon,
   TerminalIcon,
+  UsersIcon,
 } from "lucide-react";
 import * as React from "react";
 
@@ -30,12 +31,11 @@ import { appConfig } from "~/lib/config";
 
 export const navItems: Record<string, NavItem[]> = {
   inventory: [
-    {
-      title: "Inventory",
-      to: "/inventory",
-      icon: <ArchiveIcon />,
-    },
-
+    // {
+    //   title: "Inventory",
+    //   to: "/inventory",
+    //   icon: <ArchiveIcon />,
+    // },
     {
       title: "Products",
       to: "/inventory/products",
@@ -80,19 +80,26 @@ export const navItems: Record<string, NavItem[]> = {
     },
   ],
   workshops: [
+    // {
+    //   title: "Workshops",
+    //   to: "/workshops",
+    //   icon: <PaletteIcon />,
+    // },
+  ],
+  admin: [
     {
-      title: "Workshops",
-      to: "/workshops",
-      icon: <PaletteIcon />,
+      title: "Users",
+      to: "/admin/users",
+      icon: <UsersIcon />,
     },
   ],
 };
 
 interface AppSidebarProps extends React.ComponentProps<typeof Sidebar> {
-  // user: User;
+  user: User;
 }
 
-export function AppSidebar({ ...props }: AppSidebarProps) {
+export function AppSidebar({ user, ...props }: AppSidebarProps) {
   return (
     <Sidebar {...props}>
       <SidebarHeader>
@@ -113,7 +120,9 @@ export function AppSidebar({ ...props }: AppSidebarProps) {
         <NavMain name="Inventory" items={navItems.inventory} />
         <NavMain name="Workshops" items={navItems.workshops} />
       </SidebarContent>
-      <SidebarFooter>{/* <NavUser user={user} /> */}</SidebarFooter>
+      <SidebarFooter>
+        {user.role === "admin" && <NavMain name="Admin" items={navItems.admin} />}
+      </SidebarFooter>
     </Sidebar>
   );
 }

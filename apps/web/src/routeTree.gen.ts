@@ -9,14 +9,17 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
+import { Route as AdminRouteImport } from './routes/admin'
 import { Route as AuthRouteImport } from './routes/_auth'
 import { Route as AppRouteImport } from './routes/_app'
 import { Route as AppIndexRouteImport } from './routes/_app/index'
 import { Route as AuthResetPasswordRouteImport } from './routes/_auth.reset-password'
 import { Route as AuthLoginRouteImport } from './routes/_auth.login'
 import { Route as AuthForgotPasswordRouteImport } from './routes/_auth.forgot-password'
+import { Route as AdminUsersIndexRouteImport } from './routes/admin.users.index'
 import { Route as AppWorkshopsIndexRouteImport } from './routes/_app/workshops/index'
 import { Route as AppInventoryIndexRouteImport } from './routes/_app/inventory/index'
+import { Route as AdminUsersUserIdRouteImport } from './routes/admin.users.$userId'
 import { Route as AppSettingsAccountRouteImport } from './routes/_app/settings/account'
 import { Route as AppInventorySuppliersRouteImport } from './routes/_app/inventory/suppliers'
 import { Route as AppInventoryRequestsRouteImport } from './routes/_app/inventory/requests'
@@ -28,6 +31,11 @@ import { Route as AppInventoryProductsNewRouteImport } from './routes/_app/inven
 import { Route as AppInventoryProductsIdRouteImport } from './routes/_app/inventory/products.$id'
 import { Route as AppInventoryCategoriesNewRouteImport } from './routes/_app/inventory/categories.new'
 
+const AdminRoute = AdminRouteImport.update({
+  id: '/admin',
+  path: '/admin',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AuthRoute = AuthRouteImport.update({
   id: '/_auth',
   getParentRoute: () => rootRouteImport,
@@ -56,6 +64,11 @@ const AuthForgotPasswordRoute = AuthForgotPasswordRouteImport.update({
   path: '/forgot-password',
   getParentRoute: () => AuthRoute,
 } as any)
+const AdminUsersIndexRoute = AdminUsersIndexRouteImport.update({
+  id: '/users/',
+  path: '/users/',
+  getParentRoute: () => AdminRoute,
+} as any)
 const AppWorkshopsIndexRoute = AppWorkshopsIndexRouteImport.update({
   id: '/workshops/',
   path: '/workshops/',
@@ -65,6 +78,11 @@ const AppInventoryIndexRoute = AppInventoryIndexRouteImport.update({
   id: '/inventory/',
   path: '/inventory/',
   getParentRoute: () => AppRoute,
+} as any)
+const AdminUsersUserIdRoute = AdminUsersUserIdRouteImport.update({
+  id: '/users/$userId',
+  path: '/users/$userId',
+  getParentRoute: () => AdminRoute,
 } as any)
 const AppSettingsAccountRoute = AppSettingsAccountRouteImport.update({
   id: '/settings/account',
@@ -123,6 +141,7 @@ const AppInventoryCategoriesNewRoute =
 
 export interface FileRoutesByFullPath {
   '/': typeof AppIndexRoute
+  '/admin': typeof AdminRouteWithChildren
   '/forgot-password': typeof AuthForgotPasswordRoute
   '/login': typeof AuthLoginRoute
   '/reset-password': typeof AuthResetPasswordRoute
@@ -131,8 +150,10 @@ export interface FileRoutesByFullPath {
   '/inventory/requests': typeof AppInventoryRequestsRoute
   '/inventory/suppliers': typeof AppInventorySuppliersRouteWithChildren
   '/settings/account': typeof AppSettingsAccountRoute
+  '/admin/users/$userId': typeof AdminUsersUserIdRoute
   '/inventory/': typeof AppInventoryIndexRoute
   '/workshops/': typeof AppWorkshopsIndexRoute
+  '/admin/users/': typeof AdminUsersIndexRoute
   '/inventory/categories/new': typeof AppInventoryCategoriesNewRoute
   '/inventory/products/$id': typeof AppInventoryProductsIdRoute
   '/inventory/products/new': typeof AppInventoryProductsNewRoute
@@ -141,6 +162,7 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof AppIndexRoute
+  '/admin': typeof AdminRouteWithChildren
   '/forgot-password': typeof AuthForgotPasswordRoute
   '/login': typeof AuthLoginRoute
   '/reset-password': typeof AuthResetPasswordRoute
@@ -149,8 +171,10 @@ export interface FileRoutesByTo {
   '/inventory/requests': typeof AppInventoryRequestsRoute
   '/inventory/suppliers': typeof AppInventorySuppliersRouteWithChildren
   '/settings/account': typeof AppSettingsAccountRoute
+  '/admin/users/$userId': typeof AdminUsersUserIdRoute
   '/inventory': typeof AppInventoryIndexRoute
   '/workshops': typeof AppWorkshopsIndexRoute
+  '/admin/users': typeof AdminUsersIndexRoute
   '/inventory/categories/new': typeof AppInventoryCategoriesNewRoute
   '/inventory/products/$id': typeof AppInventoryProductsIdRoute
   '/inventory/products/new': typeof AppInventoryProductsNewRoute
@@ -161,6 +185,7 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/_app': typeof AppRouteWithChildren
   '/_auth': typeof AuthRouteWithChildren
+  '/admin': typeof AdminRouteWithChildren
   '/_auth/forgot-password': typeof AuthForgotPasswordRoute
   '/_auth/login': typeof AuthLoginRoute
   '/_auth/reset-password': typeof AuthResetPasswordRoute
@@ -170,8 +195,10 @@ export interface FileRoutesById {
   '/_app/inventory/requests': typeof AppInventoryRequestsRoute
   '/_app/inventory/suppliers': typeof AppInventorySuppliersRouteWithChildren
   '/_app/settings/account': typeof AppSettingsAccountRoute
+  '/admin/users/$userId': typeof AdminUsersUserIdRoute
   '/_app/inventory/': typeof AppInventoryIndexRoute
   '/_app/workshops/': typeof AppWorkshopsIndexRoute
+  '/admin/users/': typeof AdminUsersIndexRoute
   '/_app/inventory/categories/new': typeof AppInventoryCategoriesNewRoute
   '/_app/inventory/products/$id': typeof AppInventoryProductsIdRoute
   '/_app/inventory/products/new': typeof AppInventoryProductsNewRoute
@@ -182,6 +209,7 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/admin'
     | '/forgot-password'
     | '/login'
     | '/reset-password'
@@ -190,8 +218,10 @@ export interface FileRouteTypes {
     | '/inventory/requests'
     | '/inventory/suppliers'
     | '/settings/account'
+    | '/admin/users/$userId'
     | '/inventory/'
     | '/workshops/'
+    | '/admin/users/'
     | '/inventory/categories/new'
     | '/inventory/products/$id'
     | '/inventory/products/new'
@@ -200,6 +230,7 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/admin'
     | '/forgot-password'
     | '/login'
     | '/reset-password'
@@ -208,8 +239,10 @@ export interface FileRouteTypes {
     | '/inventory/requests'
     | '/inventory/suppliers'
     | '/settings/account'
+    | '/admin/users/$userId'
     | '/inventory'
     | '/workshops'
+    | '/admin/users'
     | '/inventory/categories/new'
     | '/inventory/products/$id'
     | '/inventory/products/new'
@@ -219,6 +252,7 @@ export interface FileRouteTypes {
     | '__root__'
     | '/_app'
     | '/_auth'
+    | '/admin'
     | '/_auth/forgot-password'
     | '/_auth/login'
     | '/_auth/reset-password'
@@ -228,8 +262,10 @@ export interface FileRouteTypes {
     | '/_app/inventory/requests'
     | '/_app/inventory/suppliers'
     | '/_app/settings/account'
+    | '/admin/users/$userId'
     | '/_app/inventory/'
     | '/_app/workshops/'
+    | '/admin/users/'
     | '/_app/inventory/categories/new'
     | '/_app/inventory/products/$id'
     | '/_app/inventory/products/new'
@@ -240,10 +276,18 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   AppRoute: typeof AppRouteWithChildren
   AuthRoute: typeof AuthRouteWithChildren
+  AdminRoute: typeof AdminRouteWithChildren
 }
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
+    '/admin': {
+      id: '/admin'
+      path: '/admin'
+      fullPath: '/admin'
+      preLoaderRoute: typeof AdminRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/_auth': {
       id: '/_auth'
       path: ''
@@ -286,6 +330,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthForgotPasswordRouteImport
       parentRoute: typeof AuthRoute
     }
+    '/admin/users/': {
+      id: '/admin/users/'
+      path: '/users'
+      fullPath: '/admin/users/'
+      preLoaderRoute: typeof AdminUsersIndexRouteImport
+      parentRoute: typeof AdminRoute
+    }
     '/_app/workshops/': {
       id: '/_app/workshops/'
       path: '/workshops'
@@ -299,6 +350,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/inventory/'
       preLoaderRoute: typeof AppInventoryIndexRouteImport
       parentRoute: typeof AppRoute
+    }
+    '/admin/users/$userId': {
+      id: '/admin/users/$userId'
+      path: '/users/$userId'
+      fullPath: '/admin/users/$userId'
+      preLoaderRoute: typeof AdminUsersUserIdRouteImport
+      parentRoute: typeof AdminRoute
     }
     '/_app/settings/account': {
       id: '/_app/settings/account'
@@ -444,9 +502,22 @@ const AuthRouteChildren: AuthRouteChildren = {
 
 const AuthRouteWithChildren = AuthRoute._addFileChildren(AuthRouteChildren)
 
+interface AdminRouteChildren {
+  AdminUsersUserIdRoute: typeof AdminUsersUserIdRoute
+  AdminUsersIndexRoute: typeof AdminUsersIndexRoute
+}
+
+const AdminRouteChildren: AdminRouteChildren = {
+  AdminUsersUserIdRoute: AdminUsersUserIdRoute,
+  AdminUsersIndexRoute: AdminUsersIndexRoute,
+}
+
+const AdminRouteWithChildren = AdminRoute._addFileChildren(AdminRouteChildren)
+
 const rootRouteChildren: RootRouteChildren = {
   AppRoute: AppRouteWithChildren,
   AuthRoute: AuthRouteWithChildren,
+  AdminRoute: AdminRouteWithChildren,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
