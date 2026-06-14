@@ -3,6 +3,7 @@ import { useForm } from "@tanstack/react-form";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
+import { PlusIcon, Trash2Icon } from "lucide-react";
 
 import { Button } from "~/components/ui/button";
 import { Field, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
@@ -35,6 +36,11 @@ export const units = [
   { id: "box", name: "Box" },
   { id: "pack", name: "Pack" },
 ] as const;
+
+type ProductVariantInput = {
+  title: string;
+  values: string[];
+};
 
 function NewProductForm() {
   const navigate = useNavigate();
@@ -106,6 +112,7 @@ function NewProductForm() {
       unit: "pcs",
       categoryId: "1463528d-ef62-476b-8983-656ae87fa9ee",
       description: "",
+      variants: [] as ProductVariantInput[],
     },
     validators: {
       onChange: Schema.toStandardSchemaV1(CreateProductInput),
@@ -216,6 +223,90 @@ function NewProductForm() {
                   onChange={(e) => field.handleChange(e.target.value)}
                   aria-invalid={isInvalid}
                 />
+                {isInvalid && <FieldError errors={field.state.meta.errors} />}
+              </Field>
+            );
+          }}
+        />
+        <form.Field
+          name="variants"
+          children={(field) => {
+            const isInvalid = field.state.meta.isTouched && !field.state.meta.isValid;
+            const variants = field.state.value || [];
+
+            const addVariant = () => {
+              field.handleChange([...variants, { title: "", values: [] }]);
+            };
+
+            const removeVariant = (index: number) => {
+              field.handleChange(variants.filter((_, i) => i !== index));
+            };
+
+            const updateVariant = (
+              index: number,
+              nextVariant: { title: string; values: string[] },
+            ) => {
+              field.handleChange(
+                variants.map((variant, i) => (i === index ? nextVariant : variant)),
+              );
+            };
+
+            return (
+              <Field data-invalid={isInvalid}>
+                <div className="flex items-center justify-between gap-3">
+                  <FieldLabel htmlFor={field.name}>Variants</FieldLabel>
+                  <Button type="button" variant="outline" size="sm" onClick={addVariant}>
+                    <PlusIcon className="size-4" />
+                    Add
+                  </Button>
+                </div>
+
+                <div className="space-y-3">
+                  {variants.map((variant: ProductVariantInput, index: number) => (
+                    <div key={`${variant.title}`} className="flex gap-4 rounded-lg border p-3">
+                      <div className="flex w-full flex-col items-center gap-2">
+                        <Input
+                          placeholder="Variant title (e.g. Size, Color)"
+                          value={variant.title}
+                          onChange={(e) =>
+                            updateVariant(index, {
+                              ...variant,
+                              title: e.target.value,
+                            })
+                          }
+                          aria-invalid={isInvalid}
+                        />
+
+                        <Input
+                          placeholder="Values separated by commas (e.g. S, M, L)"
+                          value={variant.values.join(", ")}
+                          onChange={(e) =>
+                            updateVariant(index, {
+                              ...variant,
+                              values: e.target.value
+                                .split(",")
+                                .map((value) => value.trim())
+                                .filter(Boolean),
+                            })
+                          }
+                          aria-invalid={isInvalid}
+                        />
+                      </div>
+                      <div className="flex items-center">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="icon-sm"
+                          onClick={() => removeVariant(index)}
+                          aria-label={`Remove variant ${index + 1}`}
+                        >
+                          <Trash2Icon className="size-4" />
+                        </Button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
                 {isInvalid && <FieldError errors={field.state.meta.errors} />}
               </Field>
             );

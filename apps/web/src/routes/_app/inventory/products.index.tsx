@@ -130,6 +130,7 @@ function RouteComponent() {
                         style={{
                           backgroundColor: category?.color ?? undefined,
                         }}
+                        className="capitalize"
                       >
                         {category?.name}
                       </Badge>

@@ -17,6 +17,22 @@ export const CreateProductInput = Schema.Struct({
   ),
   unit: Schema.String.pipe(Schema.withConstructorDefault(Effect.succeed("pcs"))),
   sku: Schema.optional(Schema.String),
+  variants: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        title: Schema.String.check(
+          Schema.isNonEmpty({ message: "Variant title is required" }),
+          Schema.isMaxLength(100, { message: "Variant title cannot exceed 100 characters" }),
+        ),
+        values: Schema.Array(
+          Schema.String.check(
+            Schema.isNonEmpty({ message: "Variant value is required" }),
+            Schema.isMaxLength(100, { message: "Variant value cannot exceed 100 characters" }),
+          ),
+        ),
+      }),
+    ),
+  ),
 });
 export type CreateProductInput = typeof CreateProductInput.Type;
 
