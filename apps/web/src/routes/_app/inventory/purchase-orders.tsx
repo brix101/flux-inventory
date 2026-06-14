@@ -1,10 +1,12 @@
 import { SearchParamsSchema } from "@flux/contracts";
+import { PERMISSIONS } from "@flux/contracts/permissions";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 
 import { PageHeader, PageHeaderDescription, PageHeaderHeading } from "~/components/page-header";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
+import { usePermissions } from "~/features/permissions";
 import { purchaseOrderListQueryOptions } from "~/features/purchase-orders";
 
 export const Route = createFileRoute("/_app/inventory/purchase-orders")({
@@ -16,6 +18,9 @@ function RouteComponent() {
   const searchParams = Route.useSearch();
 
   const { data, isLoading } = useQuery(purchaseOrderListQueryOptions(searchParams));
+  const { hasPermission } = usePermissions();
+
+  console.log(hasPermission(""));
 
   return (
     <section className="space-y-6">

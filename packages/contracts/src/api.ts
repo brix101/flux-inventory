@@ -13,6 +13,7 @@ import {
 import { Forbidden } from "./http.ts";
 import { AuthMiddleware } from "./middleware/auth.ts";
 import { SearchParamsSchema } from "./pagination.ts";
+import { PermissionList, UserPermissionList } from "./permission.ts";
 import { ProductList, CreateProductInput, ProductVariantWithProduct } from "./product.ts";
 import { PurchaseOrderList } from "./purchaseOrders.ts";
 
@@ -71,7 +72,25 @@ export class PurchaseOrderApi extends HttpApiGroup.make("purchaseOrders")
   )
   .prefix("/purchase-orders") {}
 
+export class PermissionApi extends HttpApiGroup.make("permissions")
+  .add(
+    HttpApiEndpoint.get("list", "/", {
+      success: PermissionList,
+      error: Forbidden,
+    }),
+  )
+  .prefix("/permissions") {}
+
+export class UserApi extends HttpApiGroup.make("users")
+  .add(
+    HttpApiEndpoint.get("permissions", "/permissions", {
+      success: UserPermissionList,
+      error: Forbidden,
+    }),
+  )
+  .prefix("/users") {}
+
 export class Api extends HttpApi.make("Api")
-  .add(AuditLogApi, CategoryApi, ProductApi, PurchaseOrderApi)
+  .add(AuditLogApi, CategoryApi, ProductApi, PurchaseOrderApi, PermissionApi, UserApi)
   .middleware(AuthMiddleware)
   .prefix("/api") {}

@@ -49,8 +49,6 @@ const makePermissionService = Effect.gen(function* () {
         ),
       );
 
-    console.log(overrides);
-
     for (const override of overrides) {
       const permission = override.permission as Permission;
       if (override.granted) {
@@ -78,7 +76,7 @@ const makePermissionService = Effect.gen(function* () {
   });
 
   return {
-    resolvePermissions: list,
+    list,
     hasAnyPermission,
   } satisfies PermissionServiceShape;
 });
