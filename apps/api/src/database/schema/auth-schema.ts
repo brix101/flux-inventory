@@ -1,3 +1,4 @@
+import { createId } from "@paralleldrive/cuid2";
 import { relations } from "drizzle-orm";
 import { boolean, index, pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
 
@@ -133,11 +134,30 @@ export const invitations = pgTable(
   ],
 );
 
+export const permissions = pgTable(
+  "permissions",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => createId()),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    permission: text("permission").notNull(),
+    granted: boolean("granted").notNull(),
+  },
+  (table) => [
+    uniqueIndex("permissions_user_permission_uidx").on(table.userId, table.permission),
+    index("permissions_user_id_idx").on(table.userId),
+  ],
+);
+
 export const usersRelations = relations(users, ({ many }) => ({
   sessions: many(sessions),
   accounts: many(accounts),
   members: many(members),
   invitations: many(invitations),
+  permissions: many(permissions),
 }));
 
 export const sessionsRelations = relations(sessions, ({ one }) => ({
@@ -177,6 +197,13 @@ export const invitationsRelations = relations(invitations, ({ one }) => ({
   }),
   users: one(users, {
     fields: [invitations.inviterId],
+    references: [users.id],
+  }),
+}));
+
+export const userPermissionRelations = relations(permissions, ({ one }) => ({
+  user: one(users, {
+    fields: [permissions.userId],
     references: [users.id],
   }),
 }));

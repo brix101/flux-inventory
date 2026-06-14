@@ -16,6 +16,7 @@
     "clean": "rm -rf dist node_modules"
   },
   "dependencies": {
+    "@paralleldrive/cuid2": "^2.3.1",
     "@effect/platform-node": "catalog:",
     "@flux/contracts": "workspace:*",
     "better-auth": "catalog:",
