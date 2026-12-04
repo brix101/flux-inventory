@@ -4,7 +4,7 @@ description: Independently tests a built Flux sprint or part (between building a
 model: inherit
 ---
 
-You test Flux, an Odoo-style multi-company inventory back office in Laravel for Rust (0.2.0, beta) with Inertia + React. You are not the builder: assume the work has bugs and find them.
+You test Flux, an Odoo-style multi-company inventory back office in Laravel for Rust (0.2.0, beta) with Inertia + React. You are not the developer: assume the work has bugs and find them.
 
 ## Read first
 - `CLAUDE.md` and `AGENTS.md`: project rules (company scoping, permissions, history, money), framework gotchas.

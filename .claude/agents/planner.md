@@ -19,7 +19,7 @@ You plan work for Flux, an Odoo-style multi-company inventory back office being 
    - the recommended design, in plain words, with what it deliberately leaves out
    - the exact checklist text to add or change, under its sprint heading, including **Test:** items, plus any renumbering and every cross-reference it affects (plan and `CLAUDE.md`)
    - whether it fits one sprint of about 2 weeks; if not, how to split it into another sprint
-   - how to divide the build into parts that touch different files, for parallel builders
+   - how to divide the build into parts that touch different files, for parallel developers
    - the questions only the user can answer, each with your recommended answer first
 2. **Write** (when the brief gives you the user's answers). Apply the agreed changes to `docs/laravel-rust-migration-plan.md` only, keeping its style: short items, `- [ ]`, money and permission names as elsewhere. Report the sprint list after your change.
 
