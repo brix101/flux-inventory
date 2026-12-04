@@ -1,5 +1,7 @@
-mod spike;
+mod company;
+mod invitation;
 mod user;
 
-pub use spike::{SpikeCompany, SpikeItem, SpikeItemPolicy, audit_spike_item};
+pub use company::{Company, CompanyFactory, CompanyPolicy, CompanyUser};
+pub use invitation::Invitation;
 pub use user::{User, UserFactory};

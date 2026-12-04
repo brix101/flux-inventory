@@ -1,0 +1,17 @@
+{% extends "laravel::mail.message" %}
+{% import "laravel::mail.components" as mail %}
+
+{% block content %}
+    <h1>Join {{ company_name }}</h1>
+    <p>{{ inviter_name }} invited you to work in {{ company_name }} on Flux.</p>
+
+    {{ mail.button("Accept invitation", url) }}
+
+    <p>This link expires in 7 days.</p>
+{% endblock %}
+
+{% block subcopy %}
+    {% call mail.subcopy() %}
+        If the button doesn't work, open this link: {{ url }}
+    {% endcall %}
+{% endblock %}

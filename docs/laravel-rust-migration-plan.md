@@ -51,13 +51,14 @@ volumes:
 
 ## Sprint 1 — Login and companies
 
-- [ ] Login, logout, forgot and reset password; no public sign-up; `/` sends logged-out users to `/login` and logged-in users to their default company (`/{company}`)
-- [ ] Tables `companies` (name, code, currency, timezone) and `company_user` (company, user, is_default); access comes from groups in Sprint 2, not a single role column
-- [ ] Company data lives under `/{company}/...` in a route group with `scope_bindings()`, so another company's record returns 404 at binding
-- [ ] Middleware on that group checks the user is a member of `{company}` (403 otherwise) and puts the company id in the request context; lists filter with a local scope such as `Product::in_company(id)`
-- [ ] Company switcher in the top bar (links to the same page in the other company); invite a user by email (link expires after 7 days)
-- [ ] App shell: sidebar, user menu, dark mode (port from the current `app-sidebar.tsx`)
-- [ ] **Test:** a user in two companies switches between them and sees only that company's data; opening `/{company}/...` for a company you're not in returns 403; `/{alpha}/products/{beta's product}` returns 404; the isolation test helper is written once here and reused by every later sprint
+- [x] Login, logout, forgot and reset password; no public sign-up; `/` sends logged-out users to `/login` and logged-in users to their default company (`/{company}`)
+- [x] Tables `companies` (name, code, currency, timezone) and `company_user` (company, user, is_default); access comes from groups in Sprint 2, not a single role column
+- [x] Company data lives under `/{company}/...` in a route group with `scope_bindings()`, so another company's record returns 404 at binding
+- [x] Middleware on that group checks the user is a member of `{company}` (403 otherwise) and puts the company id in the request context; lists filter with a local scope such as `Product::in_company(id)`
+- [x] Company switcher in the top bar (links to the same page in the other company); invite a user by email (link expires after 7 days; only super admins can invite until Sprint 2 adds `users:manage`)
+- [x] App shell: sidebar, user menu, dark mode (port from the current `app-sidebar.tsx`)
+- [ ] Check the pages by hand in a browser (login, switcher, members, invite link from the log)
+- [x] **Test:** a user in two companies switches between them and sees only that company's data; opening `/{company}/...` for a company you're not in returns 403; the isolation test helper (`tests/support`) is written once here and reused by every later sprint (the `/{alpha}/products/{beta's product}` → 404 check lands with products in Sprint 4)
 
 ## Sprint 2 — Access groups per company (Odoo-style)
 

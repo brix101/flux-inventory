@@ -1,13 +1,39 @@
-use laravel::http::middleware::PreventRequestForgery;
+use laravel::auth::{Authenticate, RedirectIfAuthenticated};
+use laravel::http::middleware::{PreventRequestForgery, ValidateSignature};
 use laravel::prelude::*;
 
-use crate::http::handlers::{spike, welcome};
+use crate::http::handlers::{dashboard, home, invitations, passwords, sessions, settings};
+use crate::http::middleware::ensure_company_member;
 
 pub fn routes(route: &mut Router) {
-    route.get("/", welcome::show);
-    route
-        .get("/spike/{spike_company}/items/{spike_item}", spike::show)
-        .scope_bindings();
+    route.middleware(RedirectIfAuthenticated).group(|route| {
+        route.get("/login", sessions::create);
+        route.post("/login", sessions::store);
+        route.get("/forgot-password", passwords::create);
+        route.post("/forgot-password", passwords::store);
+        route.get("/reset-password/{token}", passwords::edit);
+        route.post("/reset-password", passwords::update);
+    });
+
+    route.middleware(ValidateSignature).group(|route| {
+        route.get("/invitations/{invitation}", invitations::show);
+        route.post("/invitations/{invitation}", invitations::update);
+    });
+
+    route.middleware(Authenticate).group(|route| {
+        route.get("/", home::show);
+        route.post("/logout", sessions::destroy);
+
+        route
+            .prefix("/{company}")
+            .middleware(ensure_company_member)
+            .scope_bindings()
+            .group(|route| {
+                route.get("/", dashboard::show);
+                route.get("/settings/members", settings::members::index);
+                route.post("/settings/members", settings::members::store);
+            });
+    });
 
     route
         .fallback(async || laravel::abort(404))
