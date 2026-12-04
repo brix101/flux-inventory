@@ -7,7 +7,7 @@ Flux is an Odoo-style back office (no landing page): many companies share one pr
 ## Where things stand
 - The plan is `docs/laravel-rust-migration-plan.md`: one checklist, one sprint at a time, each testable on its own. Tick items as they land; the first unticked sprint is the next one. Framework decisions and the notes for later sprints (audit listener details, locking) are in `docs/decisions/framework-spikes.md`.
 - Sprints 0–2 are done (spikes; login, companies and invitations; access groups). Still open from them: checking the pages by hand in a browser, and the Sales "own documents" scope (lands in Sprint 12).
-- **Resume point (2026-12-06):** Sprint 3 (audit trail and document numbers) is built by two developers and passes every check (46 tests, clippy clean, frontend clean, dev database reseeded), and is committed and pushed (`06c61d5`), but it is **not yet tested by `tester`, not reviewed and not ticked in the plan**. Next: run `tester` on Sprint 3, then `reviewer` + `security`, fix what they find, then ask the user to check the pages (Users and Groups history panels, Admin → Audit log), tick the plan and commit the fixes.
+- **Resume point (2026-12-06):** Sprint 3 is built (`06c61d5`), tested by `tester`, reviewed by `reviewer` + `security`, and every finding is fixed (101 tests, all checks green), committed and pushed. **Not yet ticked in the plan:** next, the user checks the pages in the browser (reseed first; Users and Groups history panels, Admin → Audit log with filters and Previous/Next, inviting an existing account, the "can't give access you don't have" toast), then tick Sprint 3 (the concurrency test item stays partial until Sprint 5) and start Sprint 4 planning. Open questions for the user: show group Level as "Level N" or per-app names (recommended "Level N" now); keep the seeder's "System changed" entries for default groups (recommended keep). Carried to Sprint 4 planning: how history shows shared records with no company (catalog, contacts). Carried to Sprint 15 (deployment): run the app as a database role that isn't the owner (so the audit trigger can't be bypassed), and trust `X-Request-Id`/client IP only from the proxy.
 - Work one sprint at a time and let the user test it in the browser before committing. Start the next sprint only when they say so.
 
 ## How sprint work is split (the user asked for this)
@@ -49,9 +49,12 @@ The Laravel for Rust skills (backend, models, validation, auth, queues, testing,
 
 ## Audit and writes
 - Write company data inside `audit::transaction(async || ..)` (not plain `db::transaction`), through model instances (`create!`, `update!(model {..})`, `delete`). It collects the history for the save and writes one entry per record before commit.
-- A new audited model needs `impl Audited` (tracked fields with labels, record label, company, subject) plus its three listeners in `src/listeners/audit.rs`. Changes that aren't model columns (group membership, permissions) use `audit::change(record, event, field, old, new)`.
+- Helpers that touch audited models (like those in `access.rs`) use `audit::transaction` too, never `db::transaction`: a nested one joins the outer save's entries, or drops them if it fails.
+- A new audited model needs `impl Audited` (tracked fields with labels, record label, company, subject; `display` gets the raw value; `audit_event` names special events like `invitation.sent`) plus one `audit::listen::<Model>(events)` line in `src/listeners/audit.rs`. Changes that aren't model columns (group membership, permissions) use `audit::change(record, event, field, old, new)`.
 - Code that runs before login (accepting an invitation) sets the actor with `audit::act_as(&user)`, or the entry says "System".
-- Document numbers: `numbering::next(&company, "QT")` inside the saving transaction gives `QT-2026-00001` (company's local year; a failed save gives the number back).
+- Document numbers: `numbering::next(&company, "QT")` gives `QT-2026-00001` in one atomic statement (company's local year; codes are 1-8 uppercase letters; called inside the saving transaction, a failed save gives the number back).
+- Nobody but a super admin can hand out access they don't hold (`access::grantable`): new overrides, groups and group permissions are checked against the editor's own. Tests that hand out access need an admin who holds it.
+- Inviting an existing account always sends an invitation; they accept while logged in as that account.
 - No bulk writes (`update!` on a query, `insert`, `upsert`, query `delete`) and no `.quietly()` on audited models: they skip events, so they skip the audit trail.
 - A check that must undo a change (like `access::ensure_an_administrator`) runs inside the same transaction, after the change, and returns `invalid!`.
 
@@ -70,6 +73,12 @@ The Laravel for Rust skills (backend, models, validation, auth, queues, testing,
 - Optional filters: `query.when_some(option, |q, v| ..)`. In tests, deferred props load with `page.load_deferred_props()`.
 - The shadcn `pagination` component renders plain `<a>` links (full page reload); use buttons wrapping Inertia's `Link` instead.
 - Tests run on one database connection, so a test can't prove that a second transaction waits on a lock; check that against a real database (planned for Sprint 5).
+- A task-local set around `db::transaction` is still visible in after-commit callbacks; set it up inside the closure.
+- `Value::from(decimal)` in an untyped closure hits an `E0275` recursion overflow; build `Value::Decimal(Some(Cow::Owned(d)))`.
+- Inertia `<Deferred rescue>` only fires when the server prop has `.rescue()`. The test page reads props with `prop(path)`.
+- To bring a guest back after login, send them to a GET route taking `Authenticated<User>`; `Redirect::intended` returns them there. A handler needing the IP and a validated body takes `ValidRequest<T>` last (`form.request().ip()`).
+- `assert_authenticated_as` sees no user on a 403 response; don't use it to check a refused request.
+- The frontend formatter is `npx vp fmt <file>` (Prettier gives different output).
 - There is no `order_by_desc` (use `.order_by(Col.desc())`), and lock SQL is lowercase (`for update`).
 
 ## Dev
