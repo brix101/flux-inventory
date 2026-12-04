@@ -3,6 +3,7 @@ import { Form, usePage } from '@inertiajs/react';
 import { Button } from '@/components/ui/button';
 import { Field, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
+import { PasswordInput } from '@/components/password-input';
 import { AuthLayout } from '@/layouts/auth-layout';
 
 interface Props {
@@ -35,21 +36,14 @@ export default function AcceptInvitation({ email, companyName, hasAccount }: Pro
                                 </Field>
                                 <Field data-invalid={!!errors.password}>
                                     <FieldLabel htmlFor="password">Password</FieldLabel>
-                                    <Input
-                                        id="password"
-                                        name="password"
-                                        type="password"
-                                        autoComplete="new-password"
-                                        required
-                                    />
+                                    <PasswordInput id="password" name="password" autoComplete="new-password" required />
                                     <FieldError>{errors.password}</FieldError>
                                 </Field>
                                 <Field>
                                     <FieldLabel htmlFor="password_confirmation">Confirm password</FieldLabel>
-                                    <Input
+                                    <PasswordInput
                                         id="password_confirmation"
                                         name="password_confirmation"
-                                        type="password"
                                         autoComplete="new-password"
                                         required
                                     />

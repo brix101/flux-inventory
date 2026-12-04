@@ -3,6 +3,7 @@ import { Form, Link } from '@inertiajs/react';
 import { Button } from '@/components/ui/button';
 import { Field, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
+import { PasswordInput } from '@/components/password-input';
 import { AuthLayout } from '@/layouts/auth-layout';
 
 export default function Login() {
@@ -26,13 +27,7 @@ export default function Login() {
                                     Forgot your password?
                                 </Link>
                             </div>
-                            <Input
-                                id="password"
-                                name="password"
-                                type="password"
-                                autoComplete="current-password"
-                                required
-                            />
+                            <PasswordInput id="password" name="password" autoComplete="current-password" required />
                             <FieldError>{errors.password}</FieldError>
                         </Field>
                         <Field orientation="horizontal">

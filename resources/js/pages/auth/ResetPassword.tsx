@@ -3,6 +3,7 @@ import { Form } from '@inertiajs/react';
 import { Button } from '@/components/ui/button';
 import { Field, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
+import { PasswordInput } from '@/components/password-input';
 import { AuthLayout } from '@/layouts/auth-layout';
 
 interface Props {
@@ -31,10 +32,9 @@ export default function ResetPassword({ token, email }: Props) {
                         </Field>
                         <Field data-invalid={!!errors.password}>
                             <FieldLabel htmlFor="password">New password</FieldLabel>
-                            <Input
+                            <PasswordInput
                                 id="password"
                                 name="password"
-                                type="password"
                                 autoComplete="new-password"
                                 required
                                 autoFocus
@@ -43,10 +43,9 @@ export default function ResetPassword({ token, email }: Props) {
                         </Field>
                         <Field>
                             <FieldLabel htmlFor="password_confirmation">Confirm password</FieldLabel>
-                            <Input
+                            <PasswordInput
                                 id="password_confirmation"
                                 name="password_confirmation"
-                                type="password"
                                 autoComplete="new-password"
                                 required
                             />
