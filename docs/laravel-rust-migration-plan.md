@@ -1,8 +1,10 @@
 # Flux → Laravel Rust: sprint checklist
 
-One Laravel Rust app (Inertia + React), Postgres in Docker Compose for dev. Products are shared by all companies. Stock, warehouses, prices, purchasing, sales, access groups and audit are per company.
+One Laravel Rust app (Inertia + React), Postgres in Docker Compose for dev. Products, suppliers and customers are shared by all companies. Stock, warehouses, prices, terms, purchasing, sales, access groups and audit are per company. Each company works in one currency.
 
 Laravel Rust is a beta (0.2.0 installed; first released 2026-12-01). Pin the version exactly and upgrade on purpose.
+
+**Money and quantities (every sprint):** exact decimals only (Postgres `NUMERIC`, Rust `Decimal`), never floats. Amounts, line totals and taxes have 2 decimals (centavos); unit prices and costs have 4; quantities have 3. Round half up (0.005 → 0.01) once per line, then add up the rounded lines, so the printed lines always add up to the printed total. JSON carries amounts as strings; React only formats them (`₱1,234.50`, in the company's currency) and never calculates totals.
 
 **Every sprint is done when:** migrations run on a fresh `docker compose down -v && docker compose up -d`, all tests from earlier sprints still pass, and the sprint's **Test** items pass. From Sprint 1 on, every feature also needs a company-isolation test (company B's data is never visible or editable from company A) and a permission test (refused without the permission, allowed with it).
 
@@ -23,7 +25,7 @@ App lives in this repo on the `laravel-rust` branch, at the root. The old TypeSc
 
 Notes
 - Tests don't need their own database: `refresh_database` makes numbered copies (`flux_1`, `flux_2`, …) of the dev database per test.
-- Laravel Rust has no SMTP mailer built in, so Mailpit was dropped. Dev mail uses `MAIL_MAILER=log`; pick a real mailer (Resend, SES, Postmark) when quotations need email in Sprint 7.
+- Laravel Rust has no SMTP mailer built in, so Mailpit was dropped. Dev mail uses `MAIL_MAILER=log`; pick a real mailer (Resend, SES, Postmark) when quotations need email in Sprint 12.
 
 ```yaml
 # docker-compose.yml
@@ -68,7 +70,7 @@ A user can be in **any number of groups** in each company, like Odoo (for exampl
 - [x] Effective permissions = every permission from the user's groups in the active company, including the groups they imply, then add granted overrides and remove denied ones
 - [x] Reuse the permission names from `packages/contracts/src/permissions/index.ts`; add `catalog:edit`, `quotations:*` (including `quotations:view-all`), `customers:*`, `pricelists:*`, `audit:view`
 - [x] A new company gets default groups, one set per app: Inventory (User, Manager), Purchase (User, Manager), Sales (User: own documents, User: all documents, Manager), Settings (Administrator), plus Viewer (read only everywhere). Call `access::create_default_groups` wherever a company is created
-- [ ] Record rule for "own documents": Sales "User: own documents" only lists and opens quotations where they are the salesperson. The groups exist now (only "all documents" and up have `quotations:view-all`); the scope itself lands in Sprint 7
+- [ ] Record rule for "own documents": Sales "User: own documents" only lists and opens quotations where they are the salesperson. The groups exist now (only "all documents" and up have `quotations:view-all`); the scope itself lands in Sprint 12
 - [x] Load permissions once per request with no cache shared between requests (`#[laravel::once]`; fixes the never-cleared cache in `PermissionService.ts:22`)
 - [x] Send the user's permissions to React (`auth.permissions`, `useCan()`) to hide buttons; the server still checks every action (`CompanyPolicy::allows`)
 - [x] Admin → Users (needs `users:view`; changes need `users:manage`): list users in the active company with their groups; click a user to open an editable form. Replaces the Sprint 1 Members page (invites moved here)
@@ -97,12 +99,17 @@ Odoo-style history ("chatter"): each record page shows who created it and who ch
 
 ## Sprint 4 — Shared product catalog
 
-- [ ] Shared tables (no `company_id`): `categories` (tree), `units`, `products`, `product_variants` (SKU unique everywhere, barcode)
+- [ ] Shared tables (no `company_id`): `categories` (tree), `units`, `products`. One product is one SKU (no Odoo-style attribute variants): name, SKU (unique everywhere), barcode, category, type, stock unit, default purchase unit, description, active. Stock, PO lines and quotation lines all point at `product_id`; if sizes or colours are ever needed, an optional product group is added on top without moving data
+- [ ] Product types: Stocked (has stock and moves) and Service (delivery, labour; can go on POs and quotations but never touches stock)
 - [ ] Units of measure like Odoo: unit categories (count, weight, volume) and `units` with a factor to the category's reference unit (pcs; Box of 100 = 100 pcs; Sack 50 kg = 50 kg); a product has a stock unit and a default purchase unit from the same category; quantities can have 3 decimals so loose goods work in kg or litres
-- [ ] Table `company_products`: per company, per variant: active, cost (per stock unit), sale price, reorder level, default supplier, purchase unit if different from the shared default
+- [ ] Every company sees the whole catalog. Table `company_products`: per company, per product: active (hides it in that company only), average cost (per stock unit), sale price, reorder level, purchase unit if different from the shared default. A company with no row yet uses the defaults (active, no price set); the row is created the first time the company changes a setting
+- [ ] Creating a product checks SKU and barcode against the whole catalog first, so the same item isn't entered twice
 - [ ] Editing a shared product needs `catalog:edit`; per-company settings need `products:edit`
 - [ ] Product list, detail and new-product screens (port the current products pages and category select)
-- [ ] **Test:** a unit from another category (kg for a product counted in pcs) is refused; company A deactivating a product doesn't hide it in company B; a price set in A doesn't change B's; a user without `catalog:edit` can't rename a shared product; audit rows appear for both shared and per-company edits
+- [ ] Image optimizer, shared by every uploaded image (Sprint 7 reuses it): a queued job using the `image` crate that writes WebP versions at the sizes it's given; re-encoding also strips photo metadata such as GPS
+- [ ] One main image per product (shared by every company; changing it needs `catalog:edit`): JPEG, PNG or WebP up to 5 MB, stored on the private disk (local now, S3-compatible later); the image optimizer makes 96 px and 512 px WebP versions; the history shows "Image: changed"; replacing deletes the old files
+- [ ] Images are served by `/{company}/products/{product}/image/{size}` (company member with `products:view`) at 96 px or 512 px only, never the original, with a version in the URL so browsers cache them; a package-icon placeholder when there's no image; never on the public disk
+- [ ] **Test:** a unit from another category (kg for a product counted in pcs) is refused; a new product appears in every company; a duplicate SKU or barcode is refused; a service product can't get stock; company A deactivating a product doesn't hide it in company B; a price set in A doesn't change B's; a user without `catalog:edit` can't rename a shared product; audit rows appear for both shared and per-company edits; an SVG or an 8 MB image is refused; a user without `catalog:edit` can't change the image; the same image shows in company A and B; a guest gets redirected to login; the image optimizer writes both sizes; a 4000 px photo upload produces only the smaller versions for display; the product list returns only 96 px images, never the original; replacing the image deletes the old files and changes the URL's version
 
 ## Sprint 5 — Stock
 
@@ -113,30 +120,70 @@ Odoo-style history ("chatter"): each record page shows who created it and who ch
 - [ ] Screens: stock by location, receive or adjust (with a reason), transfer between locations, move history
 - [ ] **Test:** two transfers of the last 5 units at the same time leave exactly one succeeding; you can't adjust stock below zero; you can't move stock into another company's location
 
-## Sprint 6 — Purchasing
+## Sprint 6 — Shared contacts
 
-- [ ] Per-company `suppliers`; `requisitions` + lines; `purchase_orders` + lines (money `NUMERIC(14,2)`, unit price `NUMERIC(14,4)`)
-- [ ] `received_by` is optional (it's required now, which blocks draft POs); numbers unique per company, not across all companies
+- [ ] Shared contacts like Odoo's partners: one `partners` table for all companies (name, tax id, email, phone, address; flagged supplier and/or customer), plus `company_partners` per company (active, payment terms, notes). Creating a contact checks tax id and email first, so the same supplier isn't entered twice. Editing the shared details needs a new `partners:edit` permission; per-company terms need `suppliers:edit` / `customers:edit`. Each company's lists, documents and history stay its own
+- [ ] Contacts list and form (shared details plus this company's terms), with search by name, tax id and email
+- [ ] History panel on the contact page; editing shared details writes an entry with no company, shown in every company that uses the contact
+- [ ] **Test:** a contact created in A appears in B; B's payment terms don't change A's; a duplicate tax id or email is refused; a user without `partners:edit` can't change the shared name; editing B's terms never shows in A's history
+
+## Sprint 7 — Notes and attachments
+
+- [ ] `notes` per company: record type and id, body, author (id and a copy of the name), created_at; a trigger refuses UPDATE and DELETE, so a posted note can't be changed
+- [ ] `attachments` per company: record type and id, optional note, original name, stored path (`companies/{id}/attachments/{uuid}.{ext}`), file type, size, uploaded by/at, removed by/at; same private disk as product images; nothing is public
+- [ ] Uploads: JPEG, PNG, WebP or PDF, checked by content (no SVG or HTML); up to 10 MB each, 10 per upload; uploading needs the record's edit permission
+- [ ] Image attachments (JPEG, PNG, WebP) go through the Sprint 4 image optimizer: a 256 px WebP preview for the history panel and a 1600 px WebP "view" version for opening; the original is kept only for "Download original" (evidence such as check photos); PDFs are stored as uploaded
+- [ ] Viewing and downloading go through `/{company}/attachments/{attachment}`, which checks company membership and the record's view permission; lists and the history panel only ever load previews, never originals
+- [ ] Removing an attachment hides it and keeps the file; the history shows who removed what; only a super admin can delete the file for good
+- [ ] History panel: notes and changes in one timeline; a note's attachments show under it (image previews, PDF chips); a note box with file upload, like Odoo's "Log note". First on products and contacts; POs, payments and quotations get it as they're built
+- [ ] **Test:** a note can't be edited or deleted (no route; the trigger refuses SQL); a 12 MB file, an SVG and a renamed .exe are refused; a user without the record's view permission gets 403 on download; company B's attachment returns 404 from company A; a removed attachment leaves the list but stays in the history and on disk; notes and files from company A never show in company B's history of a shared product; a 4000 px photo upload produces the 256 px and 1600 px versions; the history panel returns only previews; downloading the original returns the exact uploaded file; a page with 20 image attachments loads only previews
+
+## Sprint 8 — Purchase orders and requisitions
+
+- [ ] `supplier_products` (Odoo's vendor list, per company): supplier, their product code, price per purchase unit, minimum quantity, lead time in days; a new PO line fills in unit and price from it
+- [ ] `requisitions` + lines; `purchase_orders` + lines (money `NUMERIC(14,2)`, unit price `NUMERIC(14,4)`); numbers unique per company (`PO-2026-00001`), not across all companies
 - [ ] PO lines are ordered in a purchase unit (5 × Box of 100) and keep a copy of its factor when the PO is approved, so changing the unit later doesn't change old POs; unit price is per purchase unit
-- [ ] PO flow: draft → approved → partially received → received, or cancelled
-- [ ] Receipts: each delivery is its own document (date, received by, destination location, lines with quantity in the PO line's unit); confirming it converts to the stock unit and creates stock moves through the stock engine; what's left stays open as a backorder for the next delivery, or the buyer closes it as "no backorder"
+- [ ] PO flow: draft → approved → partially received → received, or cancelled; `received_by` is no longer required on the PO (it's required now, which blocks draft POs; it moves to the receipt in Sprint 9)
+- [ ] Turn an approved requisition into one PO per supplier
+- [ ] **Test:** a PO line picks up the supplier's price and unit; approving copies the unit factor and a later unit change doesn't alter it; an approved requisition with two suppliers makes two POs; a user without `purchase-orders:approve` can't approve; each step writes a `po.*` history entry
+
+## Sprint 9 — Receiving
+
+- [ ] Receipts: each delivery is its own document (number, date, received by, destination location, lines with quantity in the PO line's unit); confirming it converts to the stock unit and creates stock moves through the stock engine; what's left stays open as a backorder for the next delivery, or the buyer closes it as "no backorder"
 - [ ] Weighed or measured goods: a per-company tolerance (e.g. 2%) lets a receipt go slightly over the ordered quantity; anything above the tolerance is refused
 - [ ] Receive all remaining lines in one click, then adjust the ones that differ
-- [ ] Turn an approved requisition into one PO per supplier
-- [ ] **Test:** receive 6 of 10, then 4 → stock +10 and status received; 5 × Box of 100 received → stock +500 pcs; 100 kg ordered with a 2% tolerance: 101.5 kg is accepted, 103 kg is refused; closing with "no backorder" after 6 of 10 marks the PO received; receiving more than ordered (beyond the tolerance) is refused; a cancelled PO can't be received; each step writes a `po.*` audit event
+- [ ] Average cost: each receipt recalculates the company's cost for the product: (on hand × current cost + received × price paid, both in stock units) ÷ new on hand; the history shows "Cost: 10.00 → 10.40"
+- [ ] **Test:** receive 6 of 10, then 4 → stock +10 and status received; 5 × Box of 100 received → stock +500 pcs; 100 kg ordered with a 2% tolerance: 101.5 kg is accepted, 103 kg is refused; closing with "no backorder" after 6 of 10 marks the PO received; receiving 10 at 12.00 onto 10 at 10.00 sets the average cost to 11.00; a service line is never received into stock; a cancelled PO can't be received
 
-## Sprint 7 — Quotations
+## Sprint 10 — Pricelists and taxes
 
-- [ ] Per-company `customers`, `pricelists` + `pricelist_items` (fixed price or % discount, min quantity, valid dates)
-- [ ] One `sales_orders` table for quotations and orders: number, customer, pricelist, currency, valid_until, state, revision, totals
+- [ ] Per-company `pricelists` + `pricelist_items` (fixed price or % discount, min quantity, valid dates)
+- [ ] Per-company `taxes` (name, rate, active, default for sales or purchases); a product can set its own default tax per company; each quotation and PO line has exactly one tax (or none), and totals show a breakdown per rate
+- [ ] Price lookup used by quotation lines: the customer's pricelist (best matching rule by quantity and date), else the company's sale price, plus the product's default tax
+- [ ] Screens: pricelists with their rules, taxes, and a product's per-company default tax
+- [ ] **Test:** a rule with min quantity 10 applies at 10 and not at 9; an expired rule is ignored; a % discount and a fixed price give the right unit price; a product's default tax is used when the line has none chosen; company B can't use company A's pricelist or tax
+
+## Sprint 11 — Supplier payments
+
+- [ ] `supplier_payments` per company: number (`PAY-2026-00001`), PO, supplier, date, amount (`NUMERIC(14,2)`), method (check, bank transfer, cash, e-wallet such as GCash or Maya, other), check number, bank and check date (required for checks), reference, supplier invoice number, paid by, memo, voided at/by/reason. One payment pays one PO; a check covering several POs is entered once per PO with the same check number
+- [ ] A PO can be paid in parts, before or after receiving (deposits allowed); payments that aren't voided can't add up to more than the PO total (with taxes). Payment status (unpaid / partly paid / paid) is calculated from them and shown next to the receiving status
+- [ ] No editing after saving: a wrong payment is voided with a reason and entered again; voided payments stay visible and don't count
+- [ ] New permission `purchase-orders:pay` (record and void), given to Purchase: Manager by default
+- [ ] Payment form on the PO with attachments (photo of the check, deposit slip, supplier invoice); a payments list per company filtered by supplier, method, date and status; "unpaid POs" view
+- [ ] History: `po.payment_recorded` and `po.payment_voided` on the PO; the payment's own page has its history
+- [ ] **Test:** paying 600.00 then 400.00 on a 1,000.00 PO goes partly paid → paid; 333.33 + 333.33 + 333.34 counts as exactly paid; paying more than what's left is refused; a check without a number or check date is refused; voiding a payment sets the PO back to partly paid and keeps the payment listed; a cancelled PO can't be paid; a user without `purchase-orders:pay` is refused; company B can't see or pay company A's PO
+
+## Sprint 12 — Quotations
+
+- [ ] Customers are the shared contacts from Sprint 6; prices come from Sprint 10's pricelists and taxes
+- [ ] One `sales_orders` table for quotations and orders: number, customer, pricelist, valid_until, state, revision, totals; money is always in the company's currency (no exchange rates)
 - [ ] States: draft → sent → confirmed, or cancelled / expired
-- [ ] Lines copy the price, discount and tax when added, so later price changes don't alter old quotations; the server calculates all totals (the client sends only variant, quantity and discount)
+- [ ] Lines copy the price, discount and tax when added, so later price changes don't alter old quotations; the server calculates all totals (the client sends only product, quantity and discount)
 - [ ] Editing a sent quotation keeps the sent version in `sales_order_revisions` (a JSON copy) and increases `revision`
 - [ ] PDF (queued job) and email to the customer (choose a mail provider; dev logs emails); duplicate a quotation
-- [ ] Log notes in the history panel, like Odoo's "Log note": anyone who can see a record can add a note (quotations first, then purchase orders and products); notes show in the same timeline as changes and can't be edited after posting
 - [ ] **Test:** changing a product price doesn't change an existing quotation; totals the client sends are ignored; editing after sending keeps revision 1 as sent and the email shows revision 2; a user without `quotations:send` can't send
 
-## Sprint 8 — Confirm and deliver
+## Sprint 13 — Confirm and deliver
 
 - [ ] Confirm = in one transaction: lock the stock rows, reserve the quantities (`stock_levels.reserved`), state becomes confirmed, audit event
 - [ ] If stock is short: confirm anyway and offer to create a requisition for the missing quantity
@@ -145,22 +192,33 @@ Odoo-style history ("chatter"): each record page shows who created it and who ch
 - [ ] Dashboard: open quotations, low stock, POs waiting to be received
 - [ ] **Test:** two orders confirmed at the same time can't reserve more than is in stock; cancelling releases exactly what was reserved; a shortage creates a requisition with the right quantity; the expiry job only touches quotations in the sent state
 
-## Sprint 9 — Move the data and switch over
+## Sprint 14 — Transfers between companies
+
+- [ ] Inter-company transfer document: company A sends products from one of its locations to company B; it has a delivery side (A) and a receipt side (B), numbered in each company (`IT-2026-00001`)
+- [ ] A's confirmation moves stock out of A (through the stock engine, into an "in transit" state); B receives it fully or partly, and what isn't received stays open on both sides
+- [ ] Optional transfer price per line: B's average cost uses it on receipt; without a price, B uses A's average cost
+- [ ] Needs `stock-movements:transfer` in A to send and `stock-movements:create` in B to receive; each side only sees its own half and its own history
+- [ ] **Test:** sending 10 lowers A's stock by 10 and B's only rises when B receives; B receiving 6 of 10 leaves 4 in transit; a user only in A can't receive in B; B's average cost uses the transfer price; cancelling before receipt puts the stock back in A
+
+## Sprint 15 — Move the data and switch over
 
 - [ ] Migration command reads the old database and creates one company for its data (the current tables have no `company_id`)
 - [ ] Map old roles: `admin` → every app's Manager group + Administrator, `user` → Viewer, plus the old per-user overrides
-- [ ] Copy categories, products, variants, suppliers, locations, stock levels, POs and requisitions; convert integer quantities to decimals
+- [ ] Copy categories, products (each old variant becomes its own product with its own SKU), suppliers (as shared partners), locations, stock levels, POs and requisitions; convert integer quantities to decimals
 - [ ] Old stock moves become history; recompute stock levels from moves and compare with the copied levels
 - [ ] Old audit logs are empty (nothing wrote to them), so start fresh
 - [ ] Run both apps side by side for a week, freeze the old one, run a final migration, switch over
-- [ ] **Test:** row counts match per table; stock per variant per location matches the old app; a test user logs in with their old email and gets the right access
+- [ ] **Test:** row counts match per table; stock per product per location matches the old app; a test user logs in with their old email and gets the right access
 
 ---
 
 ## Open questions
 
-- [ ] Suppliers and customers shared across companies, or per company? (assumed: per company)
-- [ ] One tax rate per line, or several? (assumed: one)
-- [ ] One currency per company, or several? (assumed: one)
-- [ ] Stock transfers between companies? (not planned yet)
-- [ ] Sprint length (assumed: 2 weeks)
+- [x] Suppliers and customers shared across companies, or per company? **Shared** (one `partners` list, per-company terms; Sprint 6)
+- [x] One tax rate per line, or several? **One** (per-company taxes; Sprint 10)
+- [x] One currency per company, or several? **One**, the company's currency
+- [x] Stock transfers between companies? **Yes** (Sprint 14)
+- [x] Supplier bills as their own document? **No**, payments are recorded on the PO (Sprint 11)
+- [x] One payment for several POs? **Not now**; a check covering several POs is entered once per PO with the same check number
+- [x] Product images? **One shared main image** per product, same in every company (Sprint 4); a gallery maybe later
+- [x] Sprint length (assumed: 2 weeks)
