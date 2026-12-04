@@ -1,6 +1,6 @@
 # Sprint 0 spikes: Laravel Rust 0.2.0
 
-Checked 2026-12-05 against the docs bundled with `laravel-rust` 0.2.0 and 6 tests on the `spike/framework-checks` branch (`tests/spike.rs`, all passing). The spike code is throwaway: only these decisions carry forward.
+Checked 2026-12-05 against the docs bundled with `laravel-rust` 0.2.0 and 6 tests in `tests/spike.rs` (all passing). The spike code (`spike_*` tables, `src/models/spike.rs`, the `/spike/...` route) is temporary: remove it when Sprint 1 adds the real company tables.
 
 | # | Question | Result | Decision |
 |---|---|---|---|
