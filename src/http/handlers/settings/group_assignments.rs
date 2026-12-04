@@ -1,12 +1,11 @@
 use laravel::auth::Authenticated;
-use laravel::db;
 use laravel::inertia;
-use laravel::model::joined;
 use laravel::prelude::*;
 use laravel::validation::invalid;
 
 use crate::access::{self, Permission};
-use crate::models::{Company, CompanyPolicy, Group, GroupUser, User};
+use crate::audit;
+use crate::models::{Company, CompanyPolicy, Group, User};
 
 /// Adds several users to a group, or removes them from it, from the users list.
 #[laravel::input]
@@ -39,19 +38,12 @@ pub async fn store(
     }
     let group = Group::find_or_fail(form.group_id).await?;
 
-    db::transaction(async |_| {
-        let current = group.users().query().pluck(User::id).await?;
-        if form.action == "add" {
-            for member in members.iter().filter(|m| !current.contains(&m.id)) {
-                group
-                    .users()
-                    .attach((member, joined!(GroupUser { company_id: company.id })))
-                    .await?;
-            }
-        } else {
-            let ids: Vec<i64> = members.iter().map(|m| m.id).filter(|id| current.contains(id)).collect();
-            if !ids.is_empty() {
-                group.users().detach(ids).await?;
+    audit::transaction(async || {
+        for member in &members {
+            if form.action == "add" {
+                access::add_to_group(&group, member).await?;
+            } else {
+                access::remove_from_group(&group, member).await?;
             }
         }
         access::ensure_an_administrator(company.id).await

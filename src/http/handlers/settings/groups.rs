@@ -1,5 +1,4 @@
 use laravel::auth::Authenticated;
-use laravel::db;
 use laravel::inertia::{self, Page, props};
 use laravel::model::{create, update};
 use laravel::prelude::*;
@@ -7,6 +6,7 @@ use laravel::validation::invalid;
 use serde::Serialize;
 
 use crate::access::{self, Permission};
+use crate::audit;
 use crate::http::handlers::settings::{GroupSummary, apps, company_groups, parse_permissions, permission_catalogue};
 use crate::models::{Company, CompanyPolicy, Group, GroupPermission, User};
 
@@ -108,7 +108,7 @@ pub async fn store(
     let permissions = checked_permissions(&form)?;
     ensure_unique_name(&company, &form, None).await?;
 
-    let group = db::transaction(async |_| {
+    let group = audit::transaction(async || {
         let group = create!(Group {
             company_id: company.id,
             name: &form.name,
@@ -148,9 +148,12 @@ pub async fn edit(user: Authenticated<User>, company: Company, group: Group) -> 
         email: u.email,
     };
 
+    let (company_id, group_id) = (company.id, group.id);
+
     Ok(inertia::render(
         "settings/groups/Form",
         props! {
+            "history" => inertia::defer(async move || audit::history(company_id, "group", group_id).await),
             "company" => company,
             "group" => Some(GroupSummary::from(&group)),
             "groupPermissions" => group_permissions,
@@ -175,7 +178,7 @@ pub async fn update(
     let permissions = checked_permissions(&form)?;
     ensure_unique_name(&company, &form, Some(group.id)).await?;
 
-    let group = db::transaction(async |_| {
+    let group = audit::transaction(async || {
         let mut group = group;
         update!(group {
             name: &form.name,
@@ -203,7 +206,7 @@ pub async fn destroy(user: Authenticated<User>, company: Company, group: Group) 
     }
 
     let name = group.full_name();
-    db::transaction(async |_| {
+    audit::transaction(async || {
         group.delete().await?;
         access::ensure_an_administrator(company.id).await
     })

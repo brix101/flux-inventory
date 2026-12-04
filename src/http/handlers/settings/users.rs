@@ -7,6 +7,7 @@ use laravel::{mail, url};
 use serde::Serialize;
 
 use crate::access::{self, Permission};
+use crate::audit;
 use crate::http::handlers::invitations;
 use crate::http::handlers::settings::{GroupSummary, apps, company_groups, permission_catalogue};
 use crate::mail::CompanyInvitation;
@@ -99,7 +100,7 @@ pub async fn store(
             invalid!(email => "This person is already a member.");
         }
 
-        company.users().attach(&existing).await?;
+        audit::transaction(async || access::add_member(&company, &existing, false).await).await?;
         inertia::flash(
             "toast",
             format!("{} now has access to {}.", existing.name, company.name),
@@ -108,11 +109,14 @@ pub async fn store(
         return Ok(Redirect::back());
     }
 
-    let invitation = create!(Invitation {
-        company: &company,
-        email: &form.email,
-        invited_by_id: Some(user.id),
-        expires_at: laravel::now().plus(7.days()),
+    let invitation = audit::transaction(async || {
+        create!(Invitation {
+            company: &company,
+            email: &form.email,
+            invited_by_id: Some(user.id),
+            expires_at: laravel::now().plus(7.days()),
+        })
+        .await
     })
     .await?;
 
@@ -156,9 +160,12 @@ pub async fn edit(user: Authenticated<User>, company: Company, member: User) -> 
         .can(CompanyPolicy::allows, (&company, &Permission::UsersManage))
         .await?;
 
+    let (company_id, member_id) = (company.id, member.id);
+
     Ok(inertia::render(
         "settings/users/Edit",
         props! {
+            "history" => inertia::defer(async move || audit::history(company_id, "user", member_id).await),
             "company" => company,
             "member" => member,
             "groups" => groups.iter().map(GroupSummary::from).collect::<Vec<_>>(),

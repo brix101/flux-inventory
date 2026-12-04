@@ -1,3 +1,5 @@
+pub mod audit;
+
 use laravel::event::{Event, listener};
 
 use crate::events::ExampleEvent;

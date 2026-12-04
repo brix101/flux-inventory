@@ -3,6 +3,7 @@ use laravel::model::{BelongsToMany, Faker, HasMany, IntoCreate, create, factory,
 use laravel::time::Timestamp;
 
 use crate::access::{self, Permission};
+use crate::audit::{Audited, Record};
 use crate::models::{Group, User};
 
 #[model(route_key = "code")]
@@ -21,6 +22,19 @@ pub struct Company {
     pub users: BelongsToMany<User, CompanyUser>,
     #[has_many]
     pub groups: HasMany<Group>,
+}
+
+impl Audited for Company {
+    const TRACKED: &'static [(&'static str, &'static str)] = &[
+        ("name", "Name"),
+        ("currency", "Currency"),
+        ("timezone", "Timezone"),
+        ("is_active", "Active"),
+    ];
+
+    fn audit_record(&self) -> Record {
+        Record::new("company", self.id, &self.name, Some(self.id))
+    }
 }
 
 #[join_row(table = "company_user")]

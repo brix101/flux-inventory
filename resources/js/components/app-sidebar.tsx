@@ -1,5 +1,5 @@
 import { Link, usePage } from '@inertiajs/react';
-import { LayoutDashboardIcon, ShieldCheckIcon, UsersIcon } from 'lucide-react';
+import { HistoryIcon, LayoutDashboardIcon, ShieldCheckIcon, UsersIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
 
 import { CompanySwitcher } from '@/components/company-switcher';
@@ -33,6 +33,7 @@ const sections: { label: string; items: NavItem[] }[] = [
         items: [
             { title: 'Users', path: '/settings/users', icon: <UsersIcon />, permission: 'users:view' },
             { title: 'Groups', path: '/settings/groups', icon: <ShieldCheckIcon />, permission: 'roles:manage' },
+            { title: 'Audit log', path: '/settings/audit', icon: <HistoryIcon />, permission: 'audit:view' },
         ],
     },
 ];

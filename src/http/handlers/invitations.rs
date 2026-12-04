@@ -1,13 +1,14 @@
 use laravel::auth::Auth;
-use laravel::db;
 use laravel::hash::Password;
 use laravel::inertia::{self, Page, props};
-use laravel::model::{create, joined, update};
+use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::validation::invalid;
 
+use crate::access;
+use crate::audit;
 use crate::http::handlers::{dashboard, sessions};
-use crate::models::{Company, CompanyUser, Invitation, User};
+use crate::models::{Company, Invitation, User};
 
 #[laravel::input]
 #[validate(anyone)]
@@ -57,7 +58,7 @@ pub async fn update(
         (None, Some(name), Some(password)) => Some((name, password)),
     };
 
-    let (user, is_new) = db::transaction(async |_| {
+    let (user, is_new) = audit::transaction(async || {
         let (user, is_new) = match (existing, new_account) {
             (Some(user), _) => (user, false),
             (None, Some((name, password))) => {
@@ -71,13 +72,12 @@ pub async fn update(
             }
             (None, None) => laravel::abort!(422),
         };
+        // Accepting happens before login, so say who is acting.
+        audit::act_as(&user);
 
         let is_member = company.users().query().filter(User::id.eq(user.id)).exists().await?;
         if !is_member {
-            company
-                .users()
-                .attach((&user, joined!(CompanyUser { is_default: is_new })))
-                .await?;
+            access::add_member(&company, &user, is_new).await?;
         }
 
         let mut invitation = invitation;

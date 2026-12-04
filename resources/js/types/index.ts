@@ -54,3 +54,19 @@ export interface Person {
     name: string;
     email: string;
 }
+
+export interface FieldChange {
+    field: string;
+    old: string | null;
+    new: string | null;
+}
+
+export interface HistoryEntry {
+    id: number;
+    event: string;
+    userName: string;
+    recordType: string;
+    recordLabel: string;
+    changes: FieldChange[];
+    createdAt: string;
+}

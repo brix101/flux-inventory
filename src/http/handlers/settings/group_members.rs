@@ -1,12 +1,11 @@
 use laravel::auth::Authenticated;
-use laravel::db;
 use laravel::inertia;
-use laravel::model::joined;
 use laravel::prelude::*;
 use laravel::validation::invalid;
 
 use crate::access::{self, Permission};
-use crate::models::{Company, CompanyPolicy, Group, GroupUser, User};
+use crate::audit;
+use crate::models::{Company, CompanyPolicy, Group, User};
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -32,15 +31,9 @@ pub async fn store(
     else {
         invalid!(user_id => "This person isn't a member of this company.");
     };
-    let already = group.users().query().filter(User::id.eq(member.id)).exists().await?;
-    if already {
+    if !audit::transaction(async || access::add_to_group(&group, &member).await).await? {
         invalid!(user_id => "This person is already in the group.");
     }
-
-    group
-        .users()
-        .attach((&member, joined!(GroupUser { company_id: company.id })))
-        .await?;
 
     inertia::flash("toast", format!("{} added to {}.", member.name, group.full_name()))?;
 
@@ -56,8 +49,8 @@ pub async fn destroy(
     user.authorize(CompanyPolicy::allows, (&company, &Permission::UsersManage))
         .await?;
 
-    db::transaction(async |_| {
-        group.users().detach(&member).await?;
+    audit::transaction(async || {
+        access::remove_from_group(&group, &member).await?;
         access::ensure_an_administrator(company.id).await
     })
     .await?;

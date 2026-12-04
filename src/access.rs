@@ -6,7 +6,8 @@ use laravel::model::{create, joined, update};
 use laravel::validation::invalid;
 use serde::{Serialize, Serializer};
 
-use crate::models::{Company, Group, GroupPermission, GroupUser, PermissionOverride, User};
+use crate::audit::{self, Audited, Record};
+use crate::models::{Company, CompanyUser, Group, GroupPermission, GroupUser, PermissionOverride, User};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -493,6 +494,7 @@ pub async fn ensure_an_administrator(company_id: i64) -> laravel::Result<()> {
 
 /// Puts the user in exactly these groups of the company, leaving other companies alone.
 pub async fn set_user_groups(company: &Company, user: &User, group_ids: &[i64]) -> laravel::Result<()> {
+    let before = group_names(company.id, user.id).await?;
     let current = Group::query()
         .filter(Group::company_id.eq(company.id))
         .has_where(Group::users, User::id.eq(user.id))
@@ -508,11 +510,101 @@ pub async fn set_user_groups(company: &Company, user: &User, group_ids: &[i64]) 
             .attach((*id, joined!(GroupUser { company_id: company.id })))
             .await?;
     }
-    Ok(())
+    record_groups_change(company.id, user, before).await
+}
+
+/// Puts the user in the group, if they aren't in it yet. Returns whether anything changed.
+pub async fn add_to_group(group: &Group, user: &User) -> laravel::Result<bool> {
+    let already = group.users().query().filter(User::id.eq(user.id)).exists().await?;
+    if already {
+        return Ok(false);
+    }
+    let before = group_names(group.company_id, user.id).await?;
+    group
+        .users()
+        .attach((
+            user,
+            joined!(GroupUser {
+                company_id: group.company_id
+            }),
+        ))
+        .await?;
+    record_groups_change(group.company_id, user, before).await?;
+    Ok(true)
+}
+
+/// Takes the user out of the group, if they're in it. Returns whether anything changed.
+pub async fn remove_from_group(group: &Group, user: &User) -> laravel::Result<bool> {
+    let before = group_names(group.company_id, user.id).await?;
+    if group.users().detach(user).await? == 0 {
+        return Ok(false);
+    }
+    record_groups_change(group.company_id, user, before).await?;
+    Ok(true)
+}
+
+/// Makes the user a member of the company, with no groups yet.
+pub async fn add_member(company: &Company, user: &User, is_default: bool) -> laravel::Result<()> {
+    company
+        .users()
+        .attach((user, joined!(CompanyUser { is_default })))
+        .await?;
+    audit::change(
+        user_record(company.id, user),
+        "user.joined",
+        "Company",
+        None,
+        Some(company.name.clone()),
+    )
+    .await
+}
+
+/// The record a user's access changes are logged on: the user, in one company.
+pub fn user_record(company_id: i64, user: &User) -> Record {
+    Record::new("user", user.id, &user.name, Some(company_id))
+}
+
+pub const USER_ACCESS_CHANGED: &str = "user.access_changed";
+pub const GROUP_CHANGED: &str = "group.changed";
+
+/// The user's groups in the company as people read them, or `None` when they have none.
+async fn group_names(company_id: i64, user_id: i64) -> laravel::Result<Option<String>> {
+    let groups = Group::query()
+        .filter(Group::company_id.eq(company_id))
+        .has_where(Group::users, User::id.eq(user_id))
+        .get()
+        .await?;
+    let mut names: Vec<String> = groups.iter().map(Group::full_name).collect();
+    names.sort();
+    Ok(joined_or_none(names))
+}
+
+async fn record_groups_change(company_id: i64, user: &User, before: Option<String>) -> laravel::Result<()> {
+    let after = group_names(company_id, user.id).await?;
+    audit::change(
+        user_record(company_id, user),
+        USER_ACCESS_CHANGED,
+        "Groups",
+        before,
+        after,
+    )
+    .await
+}
+
+fn joined_or_none(items: Vec<String>) -> Option<String> {
+    (!items.is_empty()).then(|| items.join(", "))
+}
+
+fn permission_labels(names: impl IntoIterator<Item = String>) -> Option<String> {
+    let mut permissions: Vec<Permission> = names.into_iter().filter_map(|n| Permission::from_name(&n)).collect();
+    permissions.sort();
+    joined_or_none(permissions.iter().map(|p| p.label().to_owned()).collect())
 }
 
 pub async fn set_group_permissions(group: &Group, permissions: &[Permission]) -> laravel::Result<()> {
     let rows = group.permissions().get().await?;
+    let before = permission_labels(rows.iter().map(|row| row.permission.clone()));
+    let after = permission_labels(permissions.iter().map(|p| p.name().to_owned()));
     for row in &rows {
         if !permissions.iter().any(|p| p.name() == row.permission) {
             row.clone().delete().await?;
@@ -527,10 +619,11 @@ pub async fn set_group_permissions(group: &Group, permissions: &[Permission]) ->
             .await?;
         }
     }
-    Ok(())
+    audit::change(group.audit_record(), GROUP_CHANGED, "Permissions", before, after).await
 }
 
 pub async fn set_group_implies(group: &Group, implied_ids: &[i64]) -> laravel::Result<()> {
+    let before = implied_names(group).await?;
     let current = group
         .implies()
         .get()
@@ -551,7 +644,14 @@ pub async fn set_group_implies(group: &Group, implied_ids: &[i64]) -> laravel::R
             .attach((*id, db::values! { company_id: group.company_id }))
             .await?;
     }
-    Ok(())
+    let after = implied_names(group).await?;
+    audit::change(group.audit_record(), GROUP_CHANGED, "Includes", before, after).await
+}
+
+async fn implied_names(group: &Group) -> laravel::Result<Option<String>> {
+    let mut names: Vec<String> = group.implies().get().await?.iter().map(Group::full_name).collect();
+    names.sort();
+    Ok(joined_or_none(names))
 }
 
 /// Replaces the user's overrides in the company with these grants and denials.
@@ -564,6 +664,11 @@ pub async fn set_overrides(
         .filter(PermissionOverride::company_id.eq(company.id) & PermissionOverride::user_id.eq(user.id))
         .get()
         .await?;
+    let before = overrides_summary(
+        rows.iter()
+            .filter_map(|row| Permission::from_name(&row.permission).map(|p| (p, row.granted)))
+            .collect(),
+    );
 
     for mut row in rows.iter().cloned() {
         match Permission::from_name(&row.permission).and_then(|p| overrides.get(&p)) {
@@ -585,5 +690,32 @@ pub async fn set_overrides(
             .await?;
         }
     }
-    Ok(())
+    let after = overrides_summary(overrides.clone());
+    audit::change(
+        user_record(company.id, user),
+        USER_ACCESS_CHANGED,
+        "Overrides",
+        before,
+        after,
+    )
+    .await
+}
+
+/// "Granted: Adjust stock; Denied: Confirm quotations", or `None` without overrides.
+fn overrides_summary(overrides: BTreeMap<Permission, bool>) -> Option<String> {
+    let labels = |granted: bool| -> Vec<&str> {
+        overrides
+            .iter()
+            .filter(|(_, g)| **g == granted)
+            .map(|(p, _)| p.label())
+            .collect()
+    };
+    let mut parts = Vec::new();
+    for (granted, title) in [(true, "Granted"), (false, "Denied")] {
+        let names = labels(granted);
+        if !names.is_empty() {
+            parts.push(format!("{title}: {}", names.join(", ")));
+        }
+    }
+    (!parts.is_empty()).then(|| parts.join("; "))
 }

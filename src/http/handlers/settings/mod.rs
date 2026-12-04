@@ -1,3 +1,4 @@
+pub mod audit_logs;
 pub mod group_assignments;
 pub mod group_members;
 pub mod groups;

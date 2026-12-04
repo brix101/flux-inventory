@@ -1,6 +1,7 @@
 use laravel::model::{BelongsTo, model};
 use laravel::time::Timestamp;
 
+use crate::audit::{Audited, Record};
 use crate::models::Company;
 
 #[model]
@@ -21,5 +22,13 @@ pub struct Invitation {
 impl Invitation {
     pub fn is_open(&self) -> bool {
         self.accepted_at.is_none() && self.expires_at > laravel::now().into()
+    }
+}
+
+impl Audited for Invitation {
+    const TRACKED: &'static [(&'static str, &'static str)] = &[("email", "Email"), ("accepted_at", "Accepted")];
+
+    fn audit_record(&self) -> Record {
+        Record::new("invitation", self.id, &self.email, Some(self.company_id)).on("company", self.company_id)
     }
 }

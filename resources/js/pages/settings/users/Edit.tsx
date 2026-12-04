@@ -3,6 +3,7 @@ import { ArrowLeftIcon } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
 
+import { HistoryPanel } from '@/components/history-panel';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
@@ -12,7 +13,7 @@ import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { AppLayout } from '@/layouts/app-layout';
-import type { AppOption, Company, GroupSummary, PermissionOption, Person } from '@/types';
+import type { AppOption, Company, GroupSummary, HistoryEntry, PermissionOption, Person } from '@/types';
 
 interface Effective {
     name: string;
@@ -30,6 +31,7 @@ interface Props {
     permissions: PermissionOption[];
     effective: Effective[];
     canManage: boolean;
+    history?: HistoryEntry[];
 }
 
 type OverrideChoice = 'inherit' | 'grant' | 'deny';
@@ -73,6 +75,8 @@ export default function UsersEdit(props: Props) {
                     <EffectivePermissions {...props} />
                 </TabsContent>
             </Tabs>
+
+            <HistoryPanel history={props.history} />
         </AppLayout>
     );
 }

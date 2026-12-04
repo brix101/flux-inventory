@@ -1,12 +1,12 @@
 use std::collections::BTreeMap;
 
 use laravel::auth::Authenticated;
-use laravel::db;
 use laravel::inertia;
 use laravel::prelude::*;
 use laravel::validation::invalid;
 
 use crate::access::{self, Permission};
+use crate::audit;
 use crate::http::handlers::settings::parse_permissions;
 use crate::models::{Company, CompanyPolicy, User};
 
@@ -49,7 +49,7 @@ pub async fn update(
         .chain(denied.into_iter().map(|p| (p, false)))
         .collect();
 
-    db::transaction(async |_| access::set_overrides(&company, &member, &overrides).await).await?;
+    audit::transaction(async || access::set_overrides(&company, &member, &overrides).await).await?;
 
     inertia::flash("toast", format!("Overrides saved for {}.", member.name))?;
 

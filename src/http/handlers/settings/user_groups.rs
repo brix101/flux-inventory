@@ -1,9 +1,9 @@
 use laravel::auth::Authenticated;
-use laravel::db;
 use laravel::inertia;
 use laravel::prelude::*;
 
 use crate::access::{self, Permission};
+use crate::audit;
 use crate::models::{Company, CompanyPolicy, Group, User};
 
 /// The user form's Access Rights tab: the complete set of groups the user should be in.
@@ -28,7 +28,7 @@ pub async fn update(
     user.authorize(CompanyPolicy::allows, (&company, &Permission::UsersManage))
         .await?;
 
-    db::transaction(async |_| {
+    audit::transaction(async || {
         access::set_user_groups(&company, &member, &form.group_ids).await?;
         access::ensure_an_administrator(company.id).await
     })

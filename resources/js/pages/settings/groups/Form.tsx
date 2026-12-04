@@ -14,6 +14,7 @@ import {
     AlertDialogTitle,
     AlertDialogTrigger,
 } from '@/components/ui/alert-dialog';
+import { HistoryPanel } from '@/components/history-panel';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -22,7 +23,7 @@ import { Input } from '@/components/ui/input';
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
 import { useCan } from '@/hooks/use-can';
 import { AppLayout } from '@/layouts/app-layout';
-import type { AppOption, Company, GroupSummary, PermissionOption, Person } from '@/types';
+import type { AppOption, Company, GroupSummary, HistoryEntry, PermissionOption, Person } from '@/types';
 
 interface Props {
     company: Company;
@@ -34,6 +35,7 @@ interface Props {
     groups: GroupSummary[];
     apps: AppOption[];
     permissions: PermissionOption[];
+    history?: HistoryEntry[];
 }
 
 interface GroupData {
@@ -217,6 +219,7 @@ export default function GroupForm(props: Props) {
             </form>
 
             {group && <Members {...props} group={group} />}
+            {group && <HistoryPanel history={props.history} />}
         </AppLayout>
     );
 }

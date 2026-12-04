@@ -3,7 +3,7 @@ use laravel::http::middleware::{PreventRequestForgery, ValidateSignature};
 use laravel::prelude::*;
 
 use crate::http::handlers::{dashboard, home, invitations, passwords, sessions, settings};
-use crate::http::middleware::ensure_company_member;
+use crate::http::middleware::{ensure_company_member, record_audit_actor};
 
 pub fn routes(route: &mut Router) {
     route.middleware(RedirectIfAuthenticated).group(|route| {
@@ -20,7 +20,7 @@ pub fn routes(route: &mut Router) {
         route.post("/invitations/{invitation}", invitations::update);
     });
 
-    route.middleware(Authenticate).group(|route| {
+    route.middleware((Authenticate, record_audit_actor)).group(|route| {
         route.get("/", home::show);
         route.post("/logout", sessions::destroy);
 
@@ -36,6 +36,8 @@ pub fn routes(route: &mut Router) {
                 route.get("/settings/users/{user}", settings::users::edit);
                 route.put("/settings/users/{user}/groups", settings::user_groups::update);
                 route.put("/settings/users/{user}/overrides", settings::user_overrides::update);
+
+                route.get("/settings/audit", settings::audit_logs::index);
 
                 route.get("/settings/groups", settings::groups::index);
                 route.get("/settings/groups/create", settings::groups::create);
