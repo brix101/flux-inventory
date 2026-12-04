@@ -1,9 +1,9 @@
 use laravel::auth::Authenticated;
 use laravel::inertia::{self, Page, props};
+use laravel::mail;
 use laravel::model::create;
 use laravel::prelude::*;
 use laravel::validation::invalid;
-use laravel::{mail, url};
 use serde::Serialize;
 
 use crate::access::{self, Permission};
@@ -89,24 +89,16 @@ pub async fn store(
     user.authorize(CompanyPolicy::allows, (&company, &Permission::UsersManage))
         .await?;
 
-    if let Some(existing) = User::query().filter(User::email.eq(&form.email)).first().await? {
-        let is_member = company
-            .users()
-            .query()
-            .filter(User::id.eq(existing.id))
-            .exists()
-            .await?;
-        if is_member {
-            invalid!(email => "This person is already a member.");
-        }
-
-        audit::transaction(async || access::add_member(&company, &existing, false).await).await?;
-        inertia::flash(
-            "toast",
-            format!("{} now has access to {}.", existing.name, company.name),
-        )?;
-
-        return Ok(Redirect::back());
+    // Existing accounts get an invitation too: they accept it themselves, and the answer
+    // doesn't tell whether the email has an account.
+    let is_member = company
+        .users()
+        .query()
+        .filter(User::email.eq(&form.email))
+        .exists()
+        .await?;
+    if is_member {
+        invalid!(email => "This person is already a member.");
     }
 
     let invitation = audit::transaction(async || {
@@ -120,7 +112,7 @@ pub async fn store(
     })
     .await?;
 
-    let url = url::temporary_signed_route(invitations::show, 7.days(), &invitation)?;
+    let url = invitations::link(&invitation)?;
 
     mail::to(form.email.as_str())
         .queue(CompanyInvitation {
@@ -165,7 +157,7 @@ pub async fn edit(user: Authenticated<User>, company: Company, member: User) -> 
     Ok(inertia::render(
         "settings/users/Edit",
         props! {
-            "history" => inertia::defer(async move || audit::history(company_id, "user", member_id).await),
+            "history" => inertia::defer(async move || audit::history(company_id, "user", member_id).await).rescue(),
             "company" => company,
             "member" => member,
             "groups" => groups.iter().map(GroupSummary::from).collect::<Vec<_>>(),

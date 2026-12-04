@@ -107,6 +107,7 @@ pub async fn store(
         .await?;
     let permissions = checked_permissions(&form)?;
     ensure_unique_name(&company, &form, None).await?;
+    ensure_within_own_access(&user, &company, None, &form, &permissions).await?;
 
     let group = audit::transaction(async || {
         let group = create!(Group {
@@ -153,7 +154,7 @@ pub async fn edit(user: Authenticated<User>, company: Company, group: Group) -> 
     Ok(inertia::render(
         "settings/groups/Form",
         props! {
-            "history" => inertia::defer(async move || audit::history(company_id, "group", group_id).await),
+            "history" => inertia::defer(async move || audit::history(company_id, "group", group_id).await).rescue(),
             "company" => company,
             "group" => Some(GroupSummary::from(&group)),
             "groupPermissions" => group_permissions,
@@ -177,6 +178,7 @@ pub async fn update(
         .await?;
     let permissions = checked_permissions(&form)?;
     ensure_unique_name(&company, &form, Some(group.id)).await?;
+    ensure_within_own_access(&user, &company, Some(&group), &form, &permissions).await?;
 
     let group = audit::transaction(async || {
         let mut group = group;
@@ -207,7 +209,7 @@ pub async fn destroy(user: Authenticated<User>, company: Company, group: Group) 
 
     let name = group.full_name();
     audit::transaction(async || {
-        group.delete().await?;
+        access::delete_group(group).await?;
         access::ensure_an_administrator(company.id).await
     })
     .await?;
@@ -222,6 +224,45 @@ fn checked_permissions(form: &GroupForm) -> laravel::Result<Vec<Permission>> {
         Ok(permissions) => Ok(permissions),
         Err(name) => invalid!(permissions => format!("Unknown permission {name}.")),
     }
+}
+
+/// Refuses permissions and implied groups the editor doesn't hold themselves. What the group
+/// already gives may stay, so an editor can still rename a group that gives more than they have.
+async fn ensure_within_own_access(
+    editor: &User,
+    company: &Company,
+    group: Option<&Group>,
+    form: &GroupForm,
+    permissions: &[Permission],
+) -> laravel::Result<()> {
+    let (current_permissions, current_implies) = match group {
+        Some(group) => (
+            group.permissions().pluck(GroupPermission::permission).await?,
+            group.implies().get().await?.iter().map(|g| g.id).collect(),
+        ),
+        None => (Vec::new(), Vec::new()),
+    };
+    let grantable = access::grantable(editor, company.id).await?;
+
+    let added = permissions
+        .iter()
+        .copied()
+        .filter(|p| !current_permissions.iter().any(|name| name == p.name()));
+    if let Some(refusal) = access::beyond_own_access(&grantable, added) {
+        invalid!(permissions => refusal);
+    }
+
+    let added_implies: Vec<i64> = form
+        .implies
+        .iter()
+        .copied()
+        .filter(|id| !current_implies.contains(id) && Some(*id) != group.map(|g| g.id))
+        .collect();
+    let giving = access::permissions_given_by(company.id, &added_implies).await?;
+    if let Some(refusal) = access::beyond_own_access(&grantable, giving) {
+        invalid!(implies => refusal);
+    }
+    Ok(())
 }
 
 async fn ensure_unique_name(company: &Company, form: &GroupForm, except: Option<i64>) -> laravel::Result<()> {

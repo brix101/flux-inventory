@@ -4,46 +4,48 @@ import { ArrowRightIcon } from 'lucide-react';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
-import { describe, formatDate, formatDateTime, initials, timeAgo } from '@/lib/history';
+import { describe, formatDate, formatDateTime, HISTORY_LIMIT, initials, timeAgo } from '@/lib/history';
 import type { FieldChange, HistoryEntry } from '@/types';
 
 interface Props {
     /** The deferred `history` prop of the page, newest first. */
     history?: HistoryEntry[];
+    /** The company's timezone, so entries group by its days. */
+    timeZone: string;
 }
 
 /** Odoo-style history of a record: who created it, who changed what, and when. */
-export function HistoryPanel({ history }: Props) {
+export function HistoryPanel({ history, timeZone }: Props) {
     return (
         <Card>
             <CardHeader>
                 <CardTitle>History</CardTitle>
-                <Deferred data="history" fallback={<Skeleton className="h-4 w-48" />}>
-                    <Summary history={history ?? []} />
+                <Deferred data="history" fallback={<Skeleton className="h-4 w-48" />} rescue={null}>
+                    <Summary history={history ?? []} timeZone={timeZone} />
                 </Deferred>
             </CardHeader>
             <CardContent>
-                <Deferred data="history" fallback={<Loading />}>
-                    <Timeline history={history ?? []} />
+                <Deferred data="history" fallback={<Loading />} rescue={<Failed />}>
+                    <Timeline history={history ?? []} timeZone={timeZone} />
                 </Deferred>
             </CardContent>
         </Card>
     );
 }
 
-function Summary({ history }: { history: HistoryEntry[] }) {
+function Summary({ history, timeZone }: { history: HistoryEntry[]; timeZone: string }) {
     const created = history.find((entry) => entry.event === 'created');
     const latest = history.find((entry) => entry.event !== 'created');
 
     if (!created && !latest) {
-        return <CardDescription>No changes recorded yet.</CardDescription>;
+        return null;
     }
 
     return (
         <CardDescription className="flex flex-wrap gap-x-3">
             {created && (
                 <span>
-                    Created by {created.userName} · {formatDate(created.createdAt)}
+                    Created by {created.userName} · {formatDate(created.createdAt, timeZone)}
                 </span>
             )}
             {latest && (
@@ -55,10 +57,14 @@ function Summary({ history }: { history: HistoryEntry[] }) {
     );
 }
 
-function Timeline({ history }: { history: HistoryEntry[] }) {
+function Timeline({ history, timeZone }: { history: HistoryEntry[]; timeZone: string }) {
+    if (history.length === 0) {
+        return <p className="text-sm text-muted-foreground">No changes recorded yet.</p>;
+    }
+
     const days = new Map<string, HistoryEntry[]>();
     for (const entry of history) {
-        const day = formatDate(entry.createdAt);
+        const day = formatDate(entry.createdAt, timeZone);
         days.set(day, [...(days.get(day) ?? []), entry]);
     }
 
@@ -72,15 +78,28 @@ function Timeline({ history }: { history: HistoryEntry[] }) {
                         <div className="h-px flex-1 bg-border" />
                     </div>
                     {entries.map((entry) => (
-                        <EntryRow key={entry.id} entry={entry} />
+                        <EntryRow key={entry.id} entry={entry} timeZone={timeZone} />
                     ))}
                 </section>
             ))}
+            {history.length >= HISTORY_LIMIT && (
+                <p className="text-center text-xs text-muted-foreground">
+                    Showing the latest {HISTORY_LIMIT} changes. Older ones are in Admin → Audit log.
+                </p>
+            )}
         </div>
     );
 }
 
-export function EntryRow({ entry, showRecord = false }: { entry: HistoryEntry; showRecord?: boolean }) {
+export function EntryRow({
+    entry,
+    timeZone,
+    showRecord = false,
+}: {
+    entry: HistoryEntry;
+    timeZone: string;
+    showRecord?: boolean;
+}) {
     return (
         <div className="flex gap-3">
             <Avatar className="size-8">
@@ -90,7 +109,7 @@ export function EntryRow({ entry, showRecord = false }: { entry: HistoryEntry; s
                 <div className="flex flex-wrap items-baseline gap-x-2">
                     <span className="font-medium">{entry.userName}</span>
                     <span className="text-muted-foreground">{describe(entry, showRecord)}</span>
-                    <span className="text-xs text-muted-foreground" title={formatDateTime(entry.createdAt)}>
+                    <span className="text-xs text-muted-foreground" title={formatDateTime(entry.createdAt, timeZone)}>
                         {timeAgo(entry.createdAt)}
                     </span>
                 </div>
@@ -119,6 +138,10 @@ function ChangeLine({ change }: { change: FieldChange }) {
             <span className="text-foreground">{change.new ?? '—'}</span>
         </li>
     );
+}
+
+function Failed() {
+    return <p className="text-sm text-destructive">The history couldn't be loaded. Reload the page to try again.</p>;
 }
 
 function Loading() {

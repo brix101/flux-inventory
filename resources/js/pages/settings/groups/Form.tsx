@@ -219,7 +219,7 @@ export default function GroupForm(props: Props) {
             </form>
 
             {group && <Members {...props} group={group} />}
-            {group && <HistoryPanel history={props.history} />}
+            {group && <HistoryPanel history={props.history} timeZone={company.timezone} />}
         </AppLayout>
     );
 }

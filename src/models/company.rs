@@ -32,8 +32,8 @@ impl Audited for Company {
         ("is_active", "Active"),
     ];
 
-    fn audit_record(&self) -> Record {
-        Record::new("company", self.id, &self.name, Some(self.id))
+    async fn audit_record(&self) -> laravel::Result<Record> {
+        Ok(Record::new("company", self.id, &self.name, Some(self.id)))
     }
 }
 

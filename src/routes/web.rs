@@ -2,7 +2,7 @@ use laravel::auth::{Authenticate, RedirectIfAuthenticated};
 use laravel::http::middleware::{PreventRequestForgery, ValidateSignature};
 use laravel::prelude::*;
 
-use crate::http::handlers::{dashboard, home, invitations, passwords, sessions, settings};
+use crate::http::handlers::{dashboard, home, invitation_logins, invitations, passwords, sessions, settings};
 use crate::http::middleware::{ensure_company_member, record_audit_actor};
 
 pub fn routes(route: &mut Router) {
@@ -18,6 +18,7 @@ pub fn routes(route: &mut Router) {
     route.middleware(ValidateSignature).group(|route| {
         route.get("/invitations/{invitation}", invitations::show);
         route.post("/invitations/{invitation}", invitations::update);
+        route.get("/invitations/{invitation}/login", invitation_logins::show);
     });
 
     route.middleware((Authenticate, record_audit_actor)).group(|route| {

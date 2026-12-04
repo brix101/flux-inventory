@@ -1,13 +1,16 @@
 use laravel::auth::Auth;
 use laravel::hash::Password;
+use laravel::http::RequestId;
 use laravel::inertia::{self, Page, props};
 use laravel::model::{create, update};
 use laravel::prelude::*;
-use laravel::validation::invalid;
+use laravel::url;
+use laravel::validation::{ValidRequest, invalid};
+use serde::Serialize;
 
 use crate::access;
 use crate::audit;
-use crate::http::handlers::{dashboard, sessions};
+use crate::http::handlers::{dashboard, invitation_logins};
 use crate::models::{Company, Invitation, User};
 
 #[laravel::input]
@@ -19,7 +22,21 @@ pub struct AcceptInvitation {
     password: Option<Password>,
 }
 
-pub async fn show(invitation: Invitation) -> laravel::Result<Page> {
+/// What the accept page offers the visitor.
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+enum AcceptState {
+    /// No account has this email yet: set one up.
+    New,
+    /// The account exists and nobody is logged in: log in as it first.
+    LogIn,
+    /// Logged in as the invited account.
+    Accept,
+    /// Logged in as someone else (or as anyone, for an email without an account yet).
+    WrongAccount,
+}
+
+pub async fn show(auth: Auth<User>, invitation: Invitation) -> laravel::Result<Page> {
     let company = Company::query().find_or_fail(invitation.company_id).await?;
 
     if !invitation.is_open() {
@@ -29,14 +46,27 @@ pub async fn show(invitation: Invitation) -> laravel::Result<Page> {
         ));
     }
 
-    let has_account = User::query().filter(User::email.eq(&invitation.email)).exists().await?;
+    let account = User::query().filter(User::email.eq(&invitation.email)).first().await?;
+    let current = auth.user().await?;
+    let state = match (&account, &current) {
+        (None, None) => AcceptState::New,
+        (Some(_), None) => AcceptState::LogIn,
+        (Some(account), Some(current)) if account.id == current.id => AcceptState::Accept,
+        (_, Some(_)) => AcceptState::WrongAccount,
+    };
+    let login_url = match state {
+        AcceptState::LogIn => Some(log_in_link(&invitation)?),
+        _ => None,
+    };
 
     Ok(inertia::render(
         "auth/AcceptInvitation",
         props! {
             "email" => invitation.email,
             "companyName" => company.name,
-            "hasAccount" => has_account,
+            "hasAccount" => account.is_some(),
+            "state" => state,
+            "loginUrl" => login_url,
         },
     ))
 }
@@ -44,60 +74,75 @@ pub async fn show(invitation: Invitation) -> laravel::Result<Page> {
 pub async fn update(
     auth: Auth<User>,
     invitation: Invitation,
-    Valid(form): Valid<AcceptInvitation>,
+    request_id: RequestId,
+    form: ValidRequest<AcceptInvitation>,
 ) -> laravel::Result<Redirect> {
     laravel::abort_unless(invitation.is_open(), 403)?;
+    // This route is outside `record_audit_actor`, so record the request details here.
+    audit::set_request(request_id.to_string(), form.request().ip());
 
     let company = Company::query().find_or_fail(invitation.company_id).await?;
-    let existing = User::query().filter(User::email.eq(&invitation.email)).first().await?;
 
-    let new_account = match (&existing, form.name.as_deref(), &form.password) {
-        (Some(_), _, _) => None,
-        (None, None | Some(""), _) => invalid!(name => "Enter your name."),
-        (None, _, None) => invalid!(password => "Choose a password."),
-        (None, Some(name), Some(password)) => Some((name, password)),
+    if let Some(account) = User::query().filter(User::email.eq(&invitation.email)).first().await? {
+        // An existing account accepts only while logged in as itself.
+        let Some(current) = auth.user().await? else {
+            return Ok(Redirect::to(log_in_link(&invitation)?));
+        };
+        laravel::abort_unless(current.id == account.id, 403)?;
+        audit::act_as(&current);
+
+        audit::transaction(async || join(&company, &current, false, invitation).await).await?;
+        inertia::flash("toast", format!("You now have access to {}.", company.name))?;
+
+        return Ok(redirect!(dashboard::show, &company));
+    }
+
+    // Accepting would log in as the new account, so it never replaces someone else's session.
+    laravel::abort_if(auth.check().await?, 403)?;
+
+    let (name, password) = match (form.name.as_deref(), &form.password) {
+        (None | Some(""), _) => invalid!(name => "Enter your name."),
+        (_, None) => invalid!(password => "Choose a password."),
+        (Some(name), Some(password)) => (name, password),
     };
 
-    let (user, is_new) = audit::transaction(async || {
-        let (user, is_new) = match (existing, new_account) {
-            (Some(user), _) => (user, false),
-            (None, Some((name, password))) => {
-                let user = create!(User {
-                    name: name,
-                    email: &invitation.email,
-                    password: password,
-                })
-                .await?;
-                (user, true)
-            }
-            (None, None) => laravel::abort!(422),
-        };
-        // Accepting happens before login, so say who is acting.
-        audit::act_as(&user);
-
-        let is_member = company.users().query().filter(User::id.eq(user.id)).exists().await?;
-        if !is_member {
-            access::add_member(&company, &user, is_new).await?;
-        }
-
-        let mut invitation = invitation;
-        update!(invitation {
-            accepted_at: laravel::now()
+    let user = audit::transaction(async || {
+        let user = create!(User {
+            name: name,
+            email: &invitation.email,
+            password: password,
         })
         .await?;
-
-        Ok((user, is_new))
+        // Nobody is logged in yet: the new account is the one acting.
+        audit::act_as(&user);
+        join(&company, &user, true, invitation).await?;
+        Ok(user)
     })
     .await?;
-
-    if !is_new {
-        return Ok(redirect!(sessions::create).with(
-            "status",
-            format!("You now have access to {}. Log in to continue.", company.name),
-        ));
-    }
 
     auth.login(&user).await?;
 
     Ok(redirect!(dashboard::show, &company))
+}
+
+/// Makes the user a member, unless they already are, and marks the invitation used.
+async fn join(company: &Company, user: &User, is_default: bool, mut invitation: Invitation) -> laravel::Result<()> {
+    let is_member = company.users().query().filter(User::id.eq(user.id)).exists().await?;
+    if !is_member {
+        access::add_member(company, user, is_default).await?;
+    }
+    update!(invitation {
+        accepted_at: laravel::now()
+    })
+    .await?;
+    Ok(())
+}
+
+/// The signed link to this invitation, valid as long as the invitation.
+pub fn link(invitation: &Invitation) -> laravel::Result<String> {
+    url::temporary_signed_route(show, invitation.expires_at, invitation)
+}
+
+fn log_in_link(invitation: &Invitation) -> laravel::Result<String> {
+    url::temporary_signed_route(invitation_logins::show, invitation.expires_at, invitation)
 }

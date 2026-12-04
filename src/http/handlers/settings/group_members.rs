@@ -31,6 +31,11 @@ pub async fn store(
     else {
         invalid!(user_id => "This person isn't a member of this company.");
     };
+    let grantable = access::grantable(&user, company.id).await?;
+    let giving = access::permissions_given_by(company.id, &[group.id]).await?;
+    if let Some(refusal) = access::beyond_own_access(&grantable, giving) {
+        invalid!(user_id => refusal);
+    }
     if !audit::transaction(async || access::add_to_group(&group, &member).await).await? {
         invalid!(user_id => "This person is already in the group.");
     }

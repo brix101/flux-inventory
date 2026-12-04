@@ -5,6 +5,7 @@ use std::collections::HashSet;
 use app::models::Company;
 use app::numbering;
 use laravel::db;
+use laravel::model::create;
 use laravel::task;
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
@@ -99,6 +100,125 @@ async fn numbers_fetched_at_the_same_time_are_all_different(app: Application) ->
     assert_eq!(numbers.len(), 50);
     assert!(numbers.contains("QT-2026-00001"));
     assert!(numbers.contains("QT-2026-00050"));
+
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------
+// Independent tests (tester, Sprint 3)
+// ---------------------------------------------------------------------------------------------
+
+#[laravel::test]
+async fn numbers_keep_counting_past_five_digits(app: Application) -> laravel::Result<()> {
+    let s = two_companies().await?;
+    app.travel_to(at("2026-06-01T00:00:00Z"));
+    assert_eq!(next(&s.alpha, "QT").await?, "QT-2026-00001");
+
+    db::query!("UPDATE document_sequences SET next_number = 99999")
+        .update()
+        .await?;
+
+    assert_eq!(next(&s.alpha, "QT").await?, "QT-2026-99999");
+    assert_eq!(next(&s.alpha, "QT").await?, "QT-2026-100000");
+    assert_eq!(next(&s.alpha, "QT").await?, "QT-2026-100001");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_year_is_the_companys_local_year_on_both_sides_of_utc(app: Application) -> laravel::Result<()> {
+    let s = two_companies().await?;
+    let la = create!(Company::factory() { name: "West", code: "west", timezone: "America/Los_Angeles" }).await?;
+
+    // 05:00 UTC on 1 January 2027 is still 31 December 2026, 21:00, in Los Angeles,
+    // but already 1 January 13:00 in Manila.
+    app.travel_to(at("2027-01-01T05:00:00Z"));
+    assert_eq!(next(&la, "QT").await?, "QT-2026-00001");
+    assert_eq!(next(&s.alpha, "QT").await?, "QT-2027-00001");
+
+    // 08:00 UTC is midnight in Los Angeles: the new year starts again from 1.
+    app.travel_to(at("2027-01-01T08:00:00Z"));
+    assert_eq!(next(&la, "QT").await?, "QT-2027-00001");
+
+    // Going back to last year's sequence (a late document) continues it, not 00001.
+    app.travel_to(at("2027-01-01T07:59:59Z"));
+    assert_eq!(next(&la, "QT").await?, "QT-2026-00002");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn codes_are_independent_and_kept_as_given(app: Application) -> laravel::Result<()> {
+    let s = two_companies().await?;
+    app.travel_to(at("2026-06-01T00:00:00Z"));
+
+    assert_eq!(next(&s.alpha, "PO").await?, "PO-2026-00001");
+    assert_eq!(next(&s.alpha, "QT").await?, "QT-2026-00001");
+    assert_eq!(next(&s.alpha, "RCPT").await?, "RCPT-2026-00001");
+    assert_eq!(next(&s.alpha, "PO").await?, "PO-2026-00002");
+    assert_eq!(next(&s.beta, "PO").await?, "PO-2026-00001");
+    assert_eq!(next(&s.alpha, "RCPT").await?, "RCPT-2026-00002");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn several_numbers_in_one_save_are_all_different(app: Application) -> laravel::Result<()> {
+    let s = two_companies().await?;
+    app.travel_to(at("2026-06-01T00:00:00Z"));
+
+    let numbers = db::transaction(async |_| {
+        let a = numbering::next(&s.alpha, "QT").await?;
+        let b = numbering::next(&s.alpha, "QT").await?;
+        let c = numbering::next(&s.alpha, "QT").await?;
+        Ok(vec![a, b, c])
+    })
+    .await?;
+    assert_eq!(numbers, vec!["QT-2026-00001", "QT-2026-00002", "QT-2026-00003"]);
+
+    // A later failed save inside the same year gives back only its own number.
+    let failed: laravel::Result<()> = db::transaction(async |_| {
+        assert_eq!(numbering::next(&s.alpha, "QT").await?, "QT-2026-00004");
+        Err(laravel::abort(422))
+    })
+    .await;
+    assert!(failed.is_err());
+    assert_eq!(next(&s.alpha, "QT").await?, "QT-2026-00004");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_company_with_an_unknown_timezone_gets_an_error_not_a_number(app: Application) -> laravel::Result<()> {
+    let broken = create!(Company::factory() { name: "Broken", code: "broken", timezone: "Mars/Olympus" }).await?;
+    app.travel_to(at("2026-06-01T00:00:00Z"));
+
+    assert!(next(&broken, "QT").await.is_err());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn numbers_are_unique_without_a_surrounding_transaction(app: Application) -> laravel::Result<()> {
+    let s = two_companies().await?;
+    app.travel_to(at("2026-06-01T00:00:00Z"));
+
+    assert_eq!(numbering::next(&s.alpha, "QT").await?, "QT-2026-00001");
+    assert_eq!(numbering::next(&s.alpha, "QT").await?, "QT-2026-00002");
+    assert_eq!(next(&s.alpha, "QT").await?, "QT-2026-00003");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_code_must_be_a_few_uppercase_letters(app: Application) -> laravel::Result<()> {
+    let s = two_companies().await?;
+    app.travel_to(at("2026-06-01T00:00:00Z"));
+
+    for code in ["", "qt", "QT-1", "Q T", "TOOLONGCODE", "QT'; --"] {
+        assert!(numbering::next(&s.alpha, code).await.is_err(), "{code:?} was accepted");
+    }
+    assert_eq!(numbering::next(&s.alpha, "RCPT").await?, "RCPT-2026-00001");
 
     Ok(())
 }

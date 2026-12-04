@@ -1,8 +1,9 @@
+use laravel::db::Value;
 use laravel::model::{BelongsTo, BelongsToMany, HasMany, join_row, model};
 use laravel::time::Timestamp;
 
 use crate::access::App;
-use crate::audit::{Audited, Record};
+use crate::audit::{Audited, Format, Record};
 use crate::models::{Company, User};
 
 /// An access group in one company, like Odoo's "Sales: Manager". A user's permissions
@@ -51,14 +52,15 @@ impl Group {
 impl Audited for Group {
     const TRACKED: &'static [(&'static str, &'static str)] = &[("name", "Name"), ("app", "App"), ("level", "Level")];
 
-    fn audit_record(&self) -> Record {
-        Record::new("group", self.id, self.full_name(), Some(self.company_id))
+    async fn audit_record(&self) -> laravel::Result<Record> {
+        Ok(Record::new("group", self.id, self.full_name(), Some(self.company_id)))
     }
 
-    async fn display(column: &'static str, raw: Option<String>) -> laravel::Result<Option<String>> {
+    async fn display(column: &'static str, value: &Value<'static>, format: &Format) -> laravel::Result<Option<String>> {
+        let text = format.readable(value);
         Ok(match column {
-            "app" => raw.map(|key| App::from_key(&key).map_or(key, |app| app.label().to_owned())),
-            _ => raw,
+            "app" => text.map(|key| App::from_key(&key).map_or(key, |app| app.label().to_owned())),
+            _ => text,
         })
     }
 }

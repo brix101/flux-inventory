@@ -327,37 +327,29 @@ pub const DEFAULT_GROUPS: &[DefaultGroup] = &[
 
 /// Gives a new company its default groups. Call it wherever a company is created.
 pub async fn create_default_groups(company: &Company) -> laravel::Result<()> {
-    let mut ids = HashMap::new();
+    audit::transaction(async || {
+        let mut ids = HashMap::new();
 
-    for default in DEFAULT_GROUPS {
-        let group = create!(Group {
-            company_id: company.id,
-            key: Some(default.key),
-            name: default.name,
-            app: default.app.map(App::key),
-            level: default.level,
-        })
-        .await?;
-
-        for permission in default.permissions {
-            create!(GroupPermission {
-                group_id: group.id,
-                permission: permission.name(),
+        for default in DEFAULT_GROUPS {
+            let group = create!(Group {
+                company_id: company.id,
+                key: Some(default.key),
+                name: default.name,
+                app: default.app.map(App::key),
+                level: default.level,
             })
             .await?;
+
+            set_group_permissions(&group, default.permissions).await?;
+            let implied: Vec<i64> = default.implies.iter().map(|key| ids[key]).collect();
+            set_group_implies(&group, &implied).await?;
+
+            ids.insert(default.key, group.id);
         }
 
-        for implied in default.implies {
-            group
-                .implies()
-                .attach((ids[implied], db::values! { company_id: company.id }))
-                .await?;
-        }
-
-        ids.insert(default.key, group.id);
-    }
-
-    Ok(())
+        Ok(())
+    })
+    .await
 }
 
 /// Where a user's permissions in one company come from.
@@ -398,18 +390,9 @@ pub async fn grants(company_id: i64, user_id: i64) -> laravel::Result<Arc<Grants
         .await?;
 
     let by_id: HashMap<i64, &Group> = groups.iter().map(|g| (g.id, g)).collect();
-    let mut reached = BTreeSet::new();
-    let mut queue = own;
-    while let Some(id) = queue.pop() {
-        if reached.insert(id)
-            && let Some(group) = by_id.get(&id)
-        {
-            queue.extend(group.implies.iter().map(|g| g.id));
-        }
-    }
 
     let mut grants = Grants::default();
-    for id in reached {
+    for id in reachable(&by_id, own) {
         let Some(group) = by_id.get(&id) else { continue };
         for row in &group.permissions {
             if let Some(permission) = Permission::from_name(&row.permission) {
@@ -435,6 +418,60 @@ pub async fn grants(company_id: i64, user_id: i64) -> laravel::Result<Arc<Grants
     Ok(Arc::new(grants))
 }
 
+/// These groups' ids and the ids of every group they imply, directly or further down.
+fn reachable(by_id: &HashMap<i64, &Group>, start: Vec<i64>) -> BTreeSet<i64> {
+    let mut reached = BTreeSet::new();
+    let mut queue = start;
+    while let Some(id) = queue.pop() {
+        if reached.insert(id)
+            && let Some(group) = by_id.get(&id)
+        {
+            queue.extend(group.implies.iter().map(|g| g.id));
+        }
+    }
+    reached
+}
+
+/// Every permission that membership of these groups gives, including through implied groups.
+pub async fn permissions_given_by(company_id: i64, group_ids: &[i64]) -> laravel::Result<BTreeSet<Permission>> {
+    if group_ids.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    let groups = Group::query()
+        .filter(Group::company_id.eq(company_id))
+        .with((Group::implies, Group::permissions))
+        .get()
+        .await?;
+    let by_id: HashMap<i64, &Group> = groups.iter().map(|g| (g.id, g)).collect();
+
+    Ok(reachable(&by_id, group_ids.to_vec())
+        .into_iter()
+        .filter_map(|id| by_id.get(&id))
+        .flat_map(|group| &group.permissions)
+        .filter_map(|row| Permission::from_name(&row.permission))
+        .collect())
+}
+
+/// The permissions `actor` may hand out in the company: the ones they hold themselves, or all
+/// of them for a super admin. Call it before changing anything, so a change to the actor's own
+/// access in the same request doesn't count.
+pub async fn grantable(actor: &User, company_id: i64) -> laravel::Result<BTreeSet<Permission>> {
+    if actor.is_super_admin {
+        return Ok(Permission::ALL.iter().copied().collect());
+    }
+    Ok(grants(company_id, actor.id).await?.effective())
+}
+
+/// The refusal for handing out permissions outside `grantable`, or `None` when all are inside.
+pub fn beyond_own_access(
+    grantable: &BTreeSet<Permission>,
+    giving: impl IntoIterator<Item = Permission>,
+) -> Option<String> {
+    let missing: BTreeSet<Permission> = giving.into_iter().filter(|p| !grantable.contains(p)).collect();
+    let labels: Vec<&str> = missing.iter().map(|p| p.label()).collect();
+    (!labels.is_empty()).then(|| format!("You can't give access you don't have yourself: {}.", labels.join(", ")))
+}
+
 /// What the user may do in the company. Super admins may do everything.
 pub async fn allows(user: &User, company: &Company, permission: Permission) -> laravel::Result<bool> {
     if user.is_super_admin {
@@ -456,17 +493,28 @@ pub async fn effective_names(user: &User, company_id: i64) -> laravel::Result<Ve
         .collect())
 }
 
-/// Refuses a change that would leave the company without anyone in the Administrator
-/// group (directly or through a group that implies it). Run it inside the transaction,
-/// after the change, so a refusal rolls the change back.
+/// Refuses a change that would leave the company without a working Administrator: a member
+/// of the Administrator group (directly or through a group that implies it) who isn't denied
+/// `users:manage` by an override. Run it inside the transaction, after the change, so a
+/// refusal rolls the change back.
 pub async fn ensure_an_administrator(company_id: i64) -> laravel::Result<()> {
+    if !has_an_administrator(company_id).await? {
+        invalid!(groups => NEEDS_AN_ADMINISTRATOR);
+    }
+    Ok(())
+}
+
+pub const NEEDS_AN_ADMINISTRATOR: &str = "The company needs at least one Administrator.";
+
+/// Whether the company has a working Administrator, as [`ensure_an_administrator`] counts them.
+pub async fn has_an_administrator(company_id: i64) -> laravel::Result<bool> {
     let groups = Group::query()
         .filter(Group::company_id.eq(company_id))
         .with(Group::implies)
         .get()
         .await?;
     let Some(admin) = groups.iter().find(|g| g.key.as_deref() == Some(ADMINISTRATOR)) else {
-        return Ok(());
+        return Ok(true);
     };
 
     let mut granting = BTreeSet::from([admin.id]);
@@ -482,14 +530,20 @@ pub async fn ensure_an_administrator(company_id: i64) -> laravel::Result<()> {
         }
     }
 
-    let has_admin = User::query()
-        .has_where(User::groups, Group::id.is_in(granting.into_iter().collect::<Vec<_>>()))
-        .exists()
+    let denied = PermissionOverride::query()
+        .filter(
+            PermissionOverride::company_id.eq(company_id)
+                & PermissionOverride::permission.eq(Permission::UsersManage.name())
+                & PermissionOverride::granted.eq(false),
+        )
+        .pluck(PermissionOverride::user_id)
         .await?;
-    if !has_admin {
-        invalid!(groups => "The company needs at least one Administrator.");
-    }
-    Ok(())
+
+    User::query()
+        .has_where(User::groups, Group::id.is_in(granting.into_iter().collect::<Vec<_>>()))
+        .filter(User::id.is_not_in(denied))
+        .exists()
+        .await
 }
 
 /// Puts the user in exactly these groups of the company, leaving other companies alone.
@@ -535,12 +589,44 @@ pub async fn add_to_group(group: &Group, user: &User) -> laravel::Result<bool> {
 
 /// Takes the user out of the group, if they're in it. Returns whether anything changed.
 pub async fn remove_from_group(group: &Group, user: &User) -> laravel::Result<bool> {
-    let before = group_names(group.company_id, user.id).await?;
-    if group.users().detach(user).await? == 0 {
+    let member = group.users().query().filter(User::id.eq(user.id)).exists().await?;
+    if !member {
         return Ok(false);
     }
+    let before = group_names(group.company_id, user.id).await?;
+    group.users().detach(user).await?;
     record_groups_change(group.company_id, user, before).await?;
     Ok(true)
+}
+
+/// Deletes the group. Its members, the groups that include it, and its own permissions and
+/// includes are changed one by one first, so each history says what was lost.
+pub async fn delete_group(group: Group) -> laravel::Result<()> {
+    audit::transaction(async || {
+        for member in group.users().get().await? {
+            remove_from_group(&group, &member).await?;
+        }
+        let including = Group::query()
+            .filter(Group::company_id.eq(group.company_id))
+            .has_where(Group::implies, Group::id.eq(group.id))
+            .get()
+            .await?;
+        for parent in including {
+            let kept: Vec<i64> = parent
+                .implies()
+                .get()
+                .await?
+                .iter()
+                .map(|g| g.id)
+                .filter(|id| *id != group.id)
+                .collect();
+            set_group_implies(&parent, &kept).await?;
+        }
+        set_group_permissions(&group, &[]).await?;
+        set_group_implies(&group, &[]).await?;
+        group.delete().await
+    })
+    .await
 }
 
 /// Makes the user a member of the company, with no groups yet.
@@ -619,7 +705,7 @@ pub async fn set_group_permissions(group: &Group, permissions: &[Permission]) ->
             .await?;
         }
     }
-    audit::change(group.audit_record(), GROUP_CHANGED, "Permissions", before, after).await
+    audit::change(group.audit_record().await?, GROUP_CHANGED, "Permissions", before, after).await
 }
 
 pub async fn set_group_implies(group: &Group, implied_ids: &[i64]) -> laravel::Result<()> {
@@ -645,7 +731,7 @@ pub async fn set_group_implies(group: &Group, implied_ids: &[i64]) -> laravel::R
             .await?;
     }
     let after = implied_names(group).await?;
-    audit::change(group.audit_record(), GROUP_CHANGED, "Includes", before, after).await
+    audit::change(group.audit_record().await?, GROUP_CHANGED, "Includes", before, after).await
 }
 
 async fn implied_names(group: &Group) -> laravel::Result<Option<String>> {

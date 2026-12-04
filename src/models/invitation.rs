@@ -1,7 +1,7 @@
 use laravel::model::{BelongsTo, model};
 use laravel::time::Timestamp;
 
-use crate::audit::{Audited, Record};
+use crate::audit::{Audited, ModelEvent, Record};
 use crate::models::Company;
 
 #[model]
@@ -28,7 +28,17 @@ impl Invitation {
 impl Audited for Invitation {
     const TRACKED: &'static [(&'static str, &'static str)] = &[("email", "Email"), ("accepted_at", "Accepted")];
 
-    fn audit_record(&self) -> Record {
-        Record::new("invitation", self.id, &self.email, Some(self.company_id)).on("company", self.company_id)
+    async fn audit_record(&self) -> laravel::Result<Record> {
+        Ok(Record::new("invitation", self.id, &self.email, Some(self.company_id)).on("company", self.company_id))
+    }
+
+    fn audit_event(&self, event: ModelEvent, changed: &[&'static str]) -> Option<&'static str> {
+        match event {
+            ModelEvent::Created => Some("invitation.sent"),
+            ModelEvent::Updated if changed.contains(&"accepted_at") && self.accepted_at.is_some() => {
+                Some("invitation.accepted")
+            }
+            _ => None,
+        }
     }
 }

@@ -1,11 +1,13 @@
 use laravel::auth::Authenticated;
+use laravel::db;
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
+use laravel::time::Timestamp;
 use laravel::time::civil::Date;
 use serde::Serialize;
 
 use crate::access::Permission;
-use crate::audit::HistoryEntry;
+use crate::audit::{self, HistoryEntry};
 use crate::models::{AuditLog, Company, CompanyPolicy, User};
 
 #[laravel::query]
@@ -26,7 +28,13 @@ struct SelectOption {
     label: String,
 }
 
-/// Admin → Audit log: every entry in the company, newest first.
+#[derive(db::FromRow)]
+struct Actor {
+    user_id: i64,
+    user_name: String,
+}
+
+/// Admin → Audit log: every entry in the company, newest first, with previous and next pages.
 pub async fn index(
     user: Authenticated<User>,
     company: Company,
@@ -35,12 +43,11 @@ pub async fn index(
     user.authorize(CompanyPolicy::allows, (&company, &Permission::AuditView))
         .await?;
 
-    let start_of = |date: Date| -> laravel::Result<_> { Ok(date.at(0, 0, 0, 0).in_tz(&company.timezone)?.timestamp()) };
-    let from = filters.from.map(start_of).transpose()?;
-    let until = filters
-        .to
-        .map(|d| d.tomorrow().map_err(laravel::Error::from).and_then(start_of))
-        .transpose()?;
+    // A date the calendar can't hold (like the day after 9999-12-31) means no limit on that side.
+    let start_of =
+        |date: Date| -> Option<Timestamp> { Some(date.at(0, 0, 0, 0).in_tz(&company.timezone).ok()?.timestamp()) };
+    let from = filters.from.and_then(start_of);
+    let until = filters.to.and_then(|d| d.tomorrow().ok()).and_then(start_of);
 
     let entries = AuditLog::query()
         .filter(AuditLog::company_id.eq(company.id))
@@ -52,25 +59,12 @@ pub async fn index(
         .when_some(from, |q, from| q.filter(AuditLog::created_at.ge(from)))
         .when_some(until, |q, until| q.filter(AuditLog::created_at.lt(until)))
         .order_by(AuditLog::id.desc())
-        .paginate(50)
+        .cursor_paginate(50)
         .await?
         .with_query_string()
         .map(HistoryEntry::from);
 
-    let users: Vec<SelectOption> = company
-        .users()
-        .query()
-        .order_by(User::name)
-        .get()
-        .await?
-        .into_iter()
-        .map(|u| SelectOption {
-            value: u.id.to_string(),
-            label: u.name,
-        })
-        .collect();
-    let events = distinct(&company, AuditLog::event).await?;
-    let record_types = distinct(&company, AuditLog::record_type).await?;
+    let users = actors(&company).await?;
 
     Ok(inertia::render(
         "settings/audit/Index",
@@ -79,18 +73,29 @@ pub async fn index(
             "entries" => entries,
             "filters" => filters,
             "users" => users,
-            "events" => events,
-            "recordTypes" => record_types,
+            "events" => audit::EVENTS,
+            "recordTypes" => audit::RECORD_TYPES,
         },
     ))
 }
 
-async fn distinct(company: &Company, column: laravel::model::Column<AuditLog, String>) -> laravel::Result<Vec<String>> {
-    let mut values = AuditLog::query()
-        .filter(AuditLog::company_id.eq(company.id))
-        .distinct()
-        .pluck(column)
-        .await?;
-    values.sort();
-    Ok(values)
+/// Everyone who has an entry in this company's log, with the name of their latest entry, so
+/// super admins and people who left can still be picked.
+async fn actors(company: &Company) -> laravel::Result<Vec<SelectOption>> {
+    let company_id = company.id;
+    let mut actors = db::query!(
+        "SELECT DISTINCT ON (user_id) user_id, user_name FROM audit_logs \
+         WHERE company_id = {company_id} AND user_id IS NOT NULL \
+         ORDER BY user_id, id DESC"
+    )
+    .select_as::<Actor>()
+    .await?;
+    actors.sort_by(|a, b| a.user_name.cmp(&b.user_name));
+    Ok(actors
+        .into_iter()
+        .map(|actor| SelectOption {
+            value: actor.user_id.to_string(),
+            label: actor.user_name,
+        })
+        .collect())
 }

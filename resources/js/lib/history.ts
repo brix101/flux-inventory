@@ -1,21 +1,38 @@
 import type { HistoryEntry } from '@/types';
 
+/** The most entries a record's history shows (`audit::HISTORY_LIMIT`). */
+export const HISTORY_LIMIT = 200;
+
+/** Labels for the audit log's event filter; the keys match `audit::EVENTS`. */
+export const eventLabels: Record<string, string> = {
+    created: 'Created',
+    updated: 'Changed',
+    deleted: 'Deleted',
+    'group.changed': 'Group changed',
+    'invitation.accepted': 'Invitation accepted',
+    'invitation.sent': 'Invitation sent',
+    'user.access_changed': 'Access rights changed',
+    'user.joined': 'Added to the company',
+};
+
+/** Labels for the audit log's record filter; the keys match `audit::RECORD_TYPES`. */
+export const recordLabels: Record<string, string> = {
+    company: 'Company',
+    group: 'Group',
+    invitation: 'Invitation',
+    user: 'User',
+};
+
 const named: Record<string, string> = {
     'user.access_changed': 'changed access rights',
     'user.joined': 'added to the company',
     'group.changed': 'changed',
 };
 
-const recordNames: Record<string, string> = {
-    company: 'company',
-    group: 'group',
-    invitation: 'invitation',
-    user: 'user',
-};
-
-/** "created the group Sales: Manager", "changed access rights", ... */
+/** "created the group Sales: Manager", "invited ana@example.com", ... */
 export function describe(entry: HistoryEntry, showRecord = true): string {
-    const record = showRecord ? ` ${recordNames[entry.recordType] ?? entry.recordType} ${entry.recordLabel}` : '';
+    const recordName = (recordLabels[entry.recordType] ?? entry.recordType).toLowerCase();
+    const record = showRecord ? ` ${recordName} ${entry.recordLabel}` : '';
 
     switch (entry.event) {
         case 'created':
@@ -24,9 +41,18 @@ export function describe(entry: HistoryEntry, showRecord = true): string {
             return `changed${record}`;
         case 'deleted':
             return `deleted${record}`;
+        case 'invitation.sent':
+            return `invited ${entry.recordLabel}`;
+        case 'invitation.accepted':
+            return `accepted the invitation for ${entry.recordLabel}`;
         default:
             return `${named[entry.event] ?? entry.event}${record}`;
     }
+}
+
+/** "1 entry", "3 entries". */
+export function countEntries(count: number): string {
+    return `${count} ${count === 1 ? 'entry' : 'entries'}`;
 }
 
 const relative = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
@@ -49,12 +75,14 @@ export function timeAgo(iso: string): string {
     return 'just now';
 }
 
-export function formatDate(iso: string): string {
-    return new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+/** The day, in the company's timezone when given. */
+export function formatDate(iso: string, timeZone?: string): string {
+    return new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric', timeZone });
 }
 
-export function formatDateTime(iso: string): string {
-    return new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+/** The date and time, in the company's timezone when given. */
+export function formatDateTime(iso: string, timeZone?: string): string {
+    return new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short', timeZone });
 }
 
 export function initials(name: string): string {

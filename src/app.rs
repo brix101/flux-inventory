@@ -3,7 +3,7 @@ use laravel::{Application, inertia, model};
 
 use crate::http::middleware::HandleInertiaRequests;
 use crate::models::User;
-use crate::routes;
+use crate::{listeners, routes};
 
 laravel::db::migrations!(fn migrations = "database/migrations");
 
@@ -14,6 +14,7 @@ pub fn configure() -> ApplicationBuilder {
         .with_auth(|auth, _| {
             auth.session::<model::Users<User>>();
         })
+        .with_events(|events, _| listeners::audit::register(events))
         .with_routing(|routing, _| {
             routing
                 .web(routes::web::routes)

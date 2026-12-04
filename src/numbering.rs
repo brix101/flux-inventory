@@ -1,40 +1,39 @@
-use laravel::db::{self, col, values};
+use laravel::db;
 
 use crate::models::Company;
 
+#[derive(db::FromRow)]
+struct Issued {
+    number: i64,
+}
+
 /// Hands out the company's next document number for `code`, such as `QT-2026-00001`.
 ///
-/// Call it inside the transaction that saves the document: the sequence row stays locked
-/// until that transaction ends, so two saves at the same moment can't get the same number,
-/// and a save that rolls back gives its number back. Each company, code and year counts
-/// from 1; the year is the company's local year.
+/// One statement creates or bumps the sequence row and returns the number, so two saves at the
+/// same moment can't get the same number, inside a transaction or not. Called inside the
+/// transaction that saves the document, the row stays locked until that transaction ends, and a
+/// save that rolls back gives its number back. Each company, code and year counts from 1; the
+/// year is the company's local year. `code` is 1 to 8 uppercase letters.
 pub async fn next(company: &Company, code: &str) -> laravel::Result<String> {
+    if code.is_empty() || code.len() > 8 || !code.bytes().all(|b| b.is_ascii_uppercase()) {
+        return Err(laravel::Error::msg(format!(
+            "Document code {code:?} must be 1 to 8 uppercase letters."
+        )));
+    }
     let year = i32::from(laravel::now().in_tz(&company.timezone)?.year());
-    let row = col("company_id").eq(company.id) & col("code").eq(code) & col("year").eq(year);
+    let company_id = company.id;
     let now = laravel::now().timestamp();
 
-    db::table("document_sequences")
-        .insert_or_ignore([values! {
-            company_id: company.id,
-            code: code,
-            year: year,
-            next_number: 1_i64,
-            created_at: now,
-            updated_at: now,
-        }])
-        .await?;
+    let issued = db::query!(
+        "INSERT INTO document_sequences (company_id, code, year, next_number, created_at, updated_at) \
+         VALUES ({company_id}, {code}, {year}, 2, {now}, {now}) \
+         ON CONFLICT (company_id, code, year) DO UPDATE \
+         SET next_number = document_sequences.next_number + 1, updated_at = excluded.updated_at \
+         RETURNING next_number - 1 AS number"
+    )
+    .insert_returning_as::<Issued>()
+    .await?
+    .ok_or_else(|| laravel::Error::msg("The document sequence returned no number."))?;
 
-    let number: i64 = db::table("document_sequences")
-        .filter(row.clone())
-        .lock_for_update()
-        .value("next_number")
-        .await?
-        .ok_or_else(|| laravel::abort(500))?;
-
-    db::table("document_sequences")
-        .filter(row)
-        .increment("next_number", 1)
-        .await?;
-
-    Ok(format!("{code}-{year}-{number:05}"))
+    Ok(format!("{code}-{year}-{:05}", issued.number))
 }

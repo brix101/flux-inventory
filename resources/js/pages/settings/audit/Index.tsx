@@ -8,6 +8,7 @@ import { Field, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
 import { AppLayout } from '@/layouts/app-layout';
+import { countEntries, eventLabels, recordLabels } from '@/lib/history';
 import type { Company, HistoryEntry } from '@/types';
 
 interface Filters {
@@ -18,11 +19,9 @@ interface Filters {
     to: string | null;
 }
 
+/** A cursor page: previous and next only, no total. */
 interface Page<T> {
     data: T[];
-    current_page: number;
-    last_page: number;
-    total: number;
     prev_page_url: string | null;
     next_page_url: string | null;
 }
@@ -83,7 +82,7 @@ export default function AuditLog({ company, entries, filters, users, events, rec
                                 <NativeSelectOption value="">Any</NativeSelectOption>
                                 {events.map((event) => (
                                     <NativeSelectOption key={event} value={event}>
-                                        {event}
+                                        {eventLabels[event] ?? event}
                                     </NativeSelectOption>
                                 ))}
                             </NativeSelect>
@@ -94,7 +93,7 @@ export default function AuditLog({ company, entries, filters, users, events, rec
                                 <NativeSelectOption value="">Any</NativeSelectOption>
                                 {recordTypes.map((type) => (
                                     <NativeSelectOption key={type} value={type}>
-                                        {type}
+                                        {recordLabels[type] ?? type}
                                     </NativeSelectOption>
                                 ))}
                             </NativeSelect>
@@ -119,15 +118,19 @@ export default function AuditLog({ company, entries, filters, users, events, rec
 
             <Card>
                 <CardHeader>
-                    <CardDescription>{entries.total} entries</CardDescription>
+                    <CardDescription>
+                        {entries.data.length === 0 ? 'No entries' : `${countEntries(entries.data.length)} on this page`}
+                    </CardDescription>
                 </CardHeader>
                 <CardContent className="flex flex-col gap-5">
-                    {entries.data.length === 0 && <p className="text-sm text-muted-foreground">Nothing matches.</p>}
+                    {entries.data.length === 0 && (
+                        <p className="text-sm text-muted-foreground">No entries match these filters.</p>
+                    )}
                     {entries.data.map((entry) => (
-                        <EntryRow key={entry.id} entry={entry} showRecord />
+                        <EntryRow key={entry.id} entry={entry} timeZone={company.timezone} showRecord />
                     ))}
                 </CardContent>
-                {entries.last_page > 1 && (
+                {(entries.prev_page_url || entries.next_page_url) && (
                     <CardFooter className="justify-between text-sm text-muted-foreground">
                         <Button
                             variant="outline"
@@ -137,9 +140,7 @@ export default function AuditLog({ company, entries, filters, users, events, rec
                         >
                             Previous
                         </Button>
-                        <span>
-                            Page {entries.current_page} of {entries.last_page}
-                        </span>
+                        <span>Newest first</span>
                         <Button
                             variant="outline"
                             size="sm"

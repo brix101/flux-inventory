@@ -76,7 +76,7 @@ export default function UsersEdit(props: Props) {
                 </TabsContent>
             </Tabs>
 
-            <HistoryPanel history={props.history} />
+            <HistoryPanel history={props.history} timeZone={company.timezone} />
         </AppLayout>
     );
 }

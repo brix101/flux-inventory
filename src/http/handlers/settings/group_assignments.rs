@@ -37,6 +37,13 @@ pub async fn store(
         invalid!(user_ids => "Some of these people aren't members of this company.");
     }
     let group = Group::find_or_fail(form.group_id).await?;
+    if form.action == "add" {
+        let grantable = access::grantable(&user, company.id).await?;
+        let giving = access::permissions_given_by(company.id, &[group.id]).await?;
+        if let Some(refusal) = access::beyond_own_access(&grantable, giving) {
+            invalid!(group_id => refusal);
+        }
+    }
 
     audit::transaction(async || {
         for member in &members {
