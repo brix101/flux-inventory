@@ -82,22 +82,27 @@ A user can be in **any number of groups** in each company, like Odoo (for exampl
 
 ## Sprint 3 — Audit trail and document numbers
 
-- [ ] Table `audit_logs`: company, user, action, entity, entity_id, `changes` jsonb (`{field: [old, new]}`), context, request_id, ip, created_at
-- [ ] `audit::record(tx, …)` writes in the same transaction as the change; automatic field diffs on audited models (through hooks, or the spike's fallback)
-- [ ] The app's database user has INSERT and SELECT on `audit_logs` only (no UPDATE or DELETE); never log passwords or tokens
-- [ ] Don't use bulk update or insert calls on audited models (they skip hooks)
-- [ ] Named business events (go back and add them to the Sprint 2 admin screens): `user.groups_changed`, `group.changed`, `permission.overridden`, then `stock.*`, `po.*`, `quotation.*` in later sprints
-- [ ] Activity panel on record pages (port `activity-logs.tsx`); audit log screen with filters
+Odoo-style history ("chatter"): each record page shows who created it and who changed what, in words people read.
+
+- [ ] Table `audit_logs`: company (empty for shared catalog edits), user id and a copy of their name, event (`created`, `updated`, `deleted` or a named one such as `user.access_changed`), the record that changed and the record whose history shows it (a quotation line shows on its quotation), `changes` jsonb as readable values (`[{field: "Status", old: "Draft", new: "Sent"}]`), request id, IP, created_at. No foreign keys, so deleting a user or company can't touch the log
+- [ ] Each audited model lists the fields it tracks, with a label each, and how to show a value (a customer id becomes the customer's name). Fields not listed (passwords, tokens, `updated_at`) are never logged
+- [ ] One entry per record per save: `audit::transaction` collects the model events and named changes made inside it, merges them per record, and writes them before commit. A save that changes nothing writes nothing; a failed save writes nothing
+- [ ] A Postgres trigger refuses UPDATE, DELETE and TRUNCATE on `audit_logs`, whatever database user runs them
+- [ ] Don't use bulk update or insert calls on audited models (they skip the model events)
+- [ ] Named changes on the Sprint 2 admin screens: a user's groups and overrides (`user.access_changed`, on the user's history in that company), a group's permissions and included groups (on the group's history), invitations sent and accepted
+- [ ] History panel on record pages (who and when, "Status: Draft → Sent", "Created by Ana · 2 Dec"), loaded after the page as a deferred prop; first used on the user and group pages
+- [ ] Admin → Audit log (needs `audit:view`): every entry in the company, filtered by user, event, record type and date, paginated
 - [ ] `document_sequences` per company with yearly reset → `PO-2026-00001`, `QT-2026-00001`
-- [ ] **Test:** an edit writes one row; an edit that changes nothing writes none; a transaction that fails leaves no row; `UPDATE audit_logs` is refused; 50 numbers fetched at the same time are all different; each company counts from 00001
+- [ ] **Test:** an edit writes one entry with readable values; an edit that changes nothing writes none; a transaction that fails leaves no entry; `UPDATE audit_logs` is refused; one save of a user's groups and overrides gives one entry; company A's log never shows company B's entries; 50 numbers fetched at the same time are all different; each company counts from 00001
 
 ## Sprint 4 — Shared product catalog
 
 - [ ] Shared tables (no `company_id`): `categories` (tree), `units`, `products`, `product_variants` (SKU unique everywhere, barcode)
-- [ ] Table `company_products`: per company, per variant: active, cost, sale price, reorder level, default supplier
+- [ ] Units of measure like Odoo: unit categories (count, weight, volume) and `units` with a factor to the category's reference unit (pcs; Box of 100 = 100 pcs; Sack 50 kg = 50 kg); a product has a stock unit and a default purchase unit from the same category; quantities can have 3 decimals so loose goods work in kg or litres
+- [ ] Table `company_products`: per company, per variant: active, cost (per stock unit), sale price, reorder level, default supplier, purchase unit if different from the shared default
 - [ ] Editing a shared product needs `catalog:edit`; per-company settings need `products:edit`
 - [ ] Product list, detail and new-product screens (port the current products pages and category select)
-- [ ] **Test:** company A deactivating a product doesn't hide it in company B; a price set in A doesn't change B's; a user without `catalog:edit` can't rename a shared product; audit rows appear for both shared and per-company edits
+- [ ] **Test:** a unit from another category (kg for a product counted in pcs) is refused; company A deactivating a product doesn't hide it in company B; a price set in A doesn't change B's; a user without `catalog:edit` can't rename a shared product; audit rows appear for both shared and per-company edits
 
 ## Sprint 5 — Stock
 
@@ -112,9 +117,13 @@ A user can be in **any number of groups** in each company, like Odoo (for exampl
 
 - [ ] Per-company `suppliers`; `requisitions` + lines; `purchase_orders` + lines (money `NUMERIC(14,2)`, unit price `NUMERIC(14,4)`)
 - [ ] `received_by` is optional (it's required now, which blocks draft POs); numbers unique per company, not across all companies
-- [ ] PO flow: draft → approved → partially received → received, or cancelled; receiving creates stock moves through the stock engine
+- [ ] PO lines are ordered in a purchase unit (5 × Box of 100) and keep a copy of its factor when the PO is approved, so changing the unit later doesn't change old POs; unit price is per purchase unit
+- [ ] PO flow: draft → approved → partially received → received, or cancelled
+- [ ] Receipts: each delivery is its own document (date, received by, destination location, lines with quantity in the PO line's unit); confirming it converts to the stock unit and creates stock moves through the stock engine; what's left stays open as a backorder for the next delivery, or the buyer closes it as "no backorder"
+- [ ] Weighed or measured goods: a per-company tolerance (e.g. 2%) lets a receipt go slightly over the ordered quantity; anything above the tolerance is refused
+- [ ] Receive all remaining lines in one click, then adjust the ones that differ
 - [ ] Turn an approved requisition into one PO per supplier
-- [ ] **Test:** receive 6 of 10, then 4 → stock +10 and status received; receiving more than ordered is refused; a cancelled PO can't be received; each step writes a `po.*` audit event
+- [ ] **Test:** receive 6 of 10, then 4 → stock +10 and status received; 5 × Box of 100 received → stock +500 pcs; 100 kg ordered with a 2% tolerance: 101.5 kg is accepted, 103 kg is refused; closing with "no backorder" after 6 of 10 marks the PO received; receiving more than ordered (beyond the tolerance) is refused; a cancelled PO can't be received; each step writes a `po.*` audit event
 
 ## Sprint 7 — Quotations
 
@@ -124,6 +133,7 @@ A user can be in **any number of groups** in each company, like Odoo (for exampl
 - [ ] Lines copy the price, discount and tax when added, so later price changes don't alter old quotations; the server calculates all totals (the client sends only variant, quantity and discount)
 - [ ] Editing a sent quotation keeps the sent version in `sales_order_revisions` (a JSON copy) and increases `revision`
 - [ ] PDF (queued job) and email to the customer (choose a mail provider; dev logs emails); duplicate a quotation
+- [ ] Log notes in the history panel, like Odoo's "Log note": anyone who can see a record can add a note (quotations first, then purchase orders and products); notes show in the same timeline as changes and can't be edited after posting
 - [ ] **Test:** changing a product price doesn't change an existing quotation; totals the client sends are ignored; editing after sending keeps revision 1 as sent and the email shows revision 2; a user without `quotations:send` can't send
 
 ## Sprint 8 — Confirm and deliver
