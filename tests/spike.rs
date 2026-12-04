@@ -118,10 +118,10 @@ async fn s1_scoped_binding_hides_other_companys_item(app: Application) -> larave
     })
     .await?;
 
-    app.get(&format!("/spike/{}/items/{}", alpha.id, alpha_item.id))
+    app.get(format!("/spike/{}/items/{}", alpha.id, alpha_item.id))
         .await
         .assert_ok();
-    app.get(&format!("/spike/{}/items/{}", alpha.id, beta_item.id))
+    app.get(format!("/spike/{}/items/{}", alpha.id, beta_item.id))
         .await
         .assert_not_found();
     Ok(())
