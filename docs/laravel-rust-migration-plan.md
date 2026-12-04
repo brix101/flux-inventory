@@ -64,20 +64,21 @@ volumes:
 
 A user can be in **any number of groups** in each company, like Odoo (for example Sales: Manager + Inventory: User + Purchase: User). What they can do is everything their groups allow put together, then adjusted by per-user overrides. Their groups in one company have no effect in another.
 
-- [ ] Tables `permissions` (seeded from code), `groups` (per company: name, app such as Sales or Inventory, level), `group_permissions`, `group_implies` (a group includes another group: Manager includes User), `user_groups` (company, user, group; many per user), `permission_overrides` (company, user, permission, granted)
-- [ ] Effective permissions = every permission from the user's groups in the active company, including the groups they imply, then add granted overrides and remove denied ones
-- [ ] Reuse the permission names from `packages/contracts/src/permissions/index.ts`; add `catalog:edit`, `quotations:*`, `customers:*`, `pricelists:*`, `audit:view`
-- [ ] A new company gets default groups, one set per app: Inventory (User, Manager), Purchase (User, Manager), Sales (User: own documents, User: all documents, Manager), Settings (Administrator), plus Viewer (read only everywhere)
-- [ ] Record rule for "own documents": Sales "User: own documents" only lists and opens quotations where they are the salesperson (added as a scope in Sprint 7)
-- [ ] Load permissions once per request with no cache shared between requests (fixes the never-cleared cache in `PermissionService.ts:22`)
-- [ ] Send the user's permissions to React to hide buttons; the server still checks every action
-- [ ] Admin → Users (needs `users:manage`): list users in the active company with their groups; click a user to open an editable form
-- [ ] User form, Access Rights tab (like Odoo): one dropdown per app (Inventory, Purchase, Sales, Settings) to pick its level or none, plus checkboxes for any other group; saving updates `user_groups` right away (audit events for these changes are added in Sprint 3)
-- [ ] Assign or remove groups for several users at once from the users list
-- [ ] Admin → Groups (needs `roles:manage`): create, rename and delete groups, tick their permissions (grouped by app), set which groups they include; default groups can be edited but not deleted
-- [ ] Group page shows its members, with add and remove
-- [ ] User form, Overrides tab: grant or deny single permissions; an "effective permissions" view shows which group or override gave each permission
-- [ ] **Test:** a user in Sales: Manager and Inventory: User can confirm quotations and view stock but not adjust it; adding Inventory: Manager lets them adjust on the next request; Manager includes everything User has; the same user with different groups in company B gets company B's access; removing the last Administrator is refused; an admin in company A can't change anyone's groups in company B
+- [x] Tables `groups` (per company: key for defaults, name, app such as Sales or Inventory, level), `group_permissions`, `group_implies` (a group includes another group: Manager includes User), `group_user` (company, group, user; many per user), `permission_overrides` (company, user, permission, granted). Composite foreign keys keep every link inside one company, and leaving a company drops its groups. There is no `permissions` table: the list lives in code (`src/access.rs`) and tables store the name
+- [x] Effective permissions = every permission from the user's groups in the active company, including the groups they imply, then add granted overrides and remove denied ones
+- [x] Reuse the permission names from `packages/contracts/src/permissions/index.ts`; add `catalog:edit`, `quotations:*` (including `quotations:view-all`), `customers:*`, `pricelists:*`, `audit:view`
+- [x] A new company gets default groups, one set per app: Inventory (User, Manager), Purchase (User, Manager), Sales (User: own documents, User: all documents, Manager), Settings (Administrator), plus Viewer (read only everywhere). Call `access::create_default_groups` wherever a company is created
+- [ ] Record rule for "own documents": Sales "User: own documents" only lists and opens quotations where they are the salesperson. The groups exist now (only "all documents" and up have `quotations:view-all`); the scope itself lands in Sprint 7
+- [x] Load permissions once per request with no cache shared between requests (`#[laravel::once]`; fixes the never-cleared cache in `PermissionService.ts:22`)
+- [x] Send the user's permissions to React (`auth.permissions`, `useCan()`) to hide buttons; the server still checks every action (`CompanyPolicy::allows`)
+- [x] Admin → Users (needs `users:view`; changes need `users:manage`): list users in the active company with their groups; click a user to open an editable form. Replaces the Sprint 1 Members page (invites moved here)
+- [x] User form, Access Rights tab (like Odoo): one dropdown per app (Inventory, Purchase, Sales, Settings) to pick its level or none, plus checkboxes for any other group; saving updates the user's groups right away (audit events for these changes are added in Sprint 3)
+- [x] Assign or remove groups for several users at once from the users list
+- [x] Admin → Groups (needs `roles:manage`): create, rename and delete groups, tick their permissions (grouped by app), set which groups they include; default groups can be edited but not deleted
+- [x] Group page shows its members, with add and remove (needs `users:manage`)
+- [x] User form, Overrides tab: grant or deny single permissions; an "effective permissions" view shows which group or override gave each permission
+- [ ] Check the pages by hand in a browser (Users list and bulk assign, user form tabs, Groups list and form)
+- [x] **Test:** a user in Sales: Manager and Inventory: User can confirm quotations and view stock but not adjust it; adding Inventory: Manager lets them adjust on the next request; Manager includes everything User has; the same user with different groups in company B gets company B's access; removing the last Administrator is refused; an admin in company A can't change anyone's groups in company B (`tests/access.rs`)
 
 ## Sprint 3 — Audit trail and document numbers
 

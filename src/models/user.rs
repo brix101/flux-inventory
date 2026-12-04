@@ -4,7 +4,7 @@ use laravel::mail::Address;
 use laravel::model::{BelongsToMany, Faker, IntoCreate, create, factory, model};
 use laravel::time::Timestamp;
 
-use crate::models::{Company, CompanyUser};
+use crate::models::{Company, CompanyUser, Group, GroupUser};
 
 #[model]
 #[derive(Authenticatable)]
@@ -24,6 +24,8 @@ pub struct User {
 
     #[belongs_to_many]
     pub companies: BelongsToMany<Company, CompanyUser>,
+    #[belongs_to_many]
+    pub groups: BelongsToMany<Group, GroupUser>,
 }
 
 impl From<&User> for Address {

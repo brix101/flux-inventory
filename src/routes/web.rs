@@ -30,8 +30,24 @@ pub fn routes(route: &mut Router) {
             .scope_bindings()
             .group(|route| {
                 route.get("/", dashboard::show);
-                route.get("/settings/members", settings::members::index);
-                route.post("/settings/members", settings::members::store);
+                route.get("/settings/users", settings::users::index);
+                route.post("/settings/users", settings::users::store);
+                route.post("/settings/group-assignments", settings::group_assignments::store);
+                route.get("/settings/users/{user}", settings::users::edit);
+                route.put("/settings/users/{user}/groups", settings::user_groups::update);
+                route.put("/settings/users/{user}/overrides", settings::user_overrides::update);
+
+                route.get("/settings/groups", settings::groups::index);
+                route.get("/settings/groups/create", settings::groups::create);
+                route.post("/settings/groups", settings::groups::store);
+                route.get("/settings/groups/{group}", settings::groups::edit);
+                route.put("/settings/groups/{group}", settings::groups::update);
+                route.delete("/settings/groups/{group}", settings::groups::destroy);
+                route.post("/settings/groups/{group}/members", settings::group_members::store);
+                route.delete(
+                    "/settings/groups/{group}/members/{user}",
+                    settings::group_members::destroy,
+                );
             });
     });
 

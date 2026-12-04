@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 
-use app::models::{Company, CompanyUser, User};
+use app::access;
+use app::models::{Company, CompanyUser, Group, GroupUser, User};
 use laravel::model::{create, joined};
 use laravel::testing::prelude::*;
 
@@ -25,6 +26,8 @@ pub async fn two_companies() -> laravel::Result<TwoCompanies> {
     beta.users()
         .attach((&beta_user, joined!(CompanyUser { is_default: true })))
         .await?;
+    access::create_default_groups(&alpha).await?;
+    access::create_default_groups(&beta).await?;
 
     Ok(TwoCompanies {
         alpha,
@@ -43,4 +46,32 @@ pub async fn assert_cannot_reach(app: &Application, user: &User, url: &str) {
         status == 403 || status == 404,
         "expected 403 or 404 for {url}, got {status}"
     );
+}
+
+/// The company's default group with this key, such as `sales_manager`.
+pub async fn group(company: &Company, key: &str) -> laravel::Result<Group> {
+    Group::query()
+        .filter(Group::company_id.eq(company.id) & Group::key.eq(key))
+        .first_or_fail()
+        .await
+}
+
+/// Adds `user` to the company's default groups with these keys.
+pub async fn put_in_groups(company: &Company, user: &User, keys: &[&str]) -> laravel::Result<()> {
+    for key in keys {
+        group(company, key)
+            .await?
+            .users()
+            .attach((user, joined!(GroupUser { company_id: company.id })))
+            .await?;
+    }
+    Ok(())
+}
+
+/// Makes `user` a member of `company` (not their default) with no groups yet.
+pub async fn join(company: &Company, user: &User) -> laravel::Result<()> {
+    company
+        .users()
+        .attach((user, joined!(CompanyUser { is_default: false })))
+        .await
 }

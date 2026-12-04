@@ -14,7 +14,7 @@ export interface SharedCompany {
 export interface SharedProps {
     name: string;
     status: string | null;
-    auth: { user: SharedUser | null };
+    auth: { user: SharedUser | null; permissions: string[] };
     companies: SharedCompany[];
     currentCompanyId: number | null;
     [key: string]: unknown;
@@ -27,4 +27,30 @@ export interface Company {
     currency: string;
     timezone: string;
     is_active: boolean;
+}
+
+export interface GroupSummary {
+    id: number;
+    name: string;
+    fullName: string;
+    app: string | null;
+    level: number;
+    isDefault: boolean;
+}
+
+export interface AppOption {
+    key: string;
+    label: string;
+}
+
+export interface PermissionOption {
+    name: string;
+    label: string;
+    app: string;
+}
+
+export interface Person {
+    id: number;
+    name: string;
+    email: string;
 }

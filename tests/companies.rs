@@ -3,7 +3,7 @@ mod support;
 use app::models::{Invitation, User};
 use laravel::model::create;
 use laravel::testing::prelude::*;
-use support::{assert_cannot_reach, two_companies};
+use support::{assert_cannot_reach, put_in_groups, two_companies};
 
 #[laravel::test]
 async fn home_redirects_to_the_default_company(app: Application) -> laravel::Result<()> {
@@ -50,11 +50,11 @@ async fn non_members_are_refused(app: Application) -> laravel::Result<()> {
     let s = two_companies().await?;
 
     app.get("/beta").acting_as(&s.alpha_user).await.assert_forbidden();
-    app.get("/beta/settings/members")
+    app.get("/beta/settings/users")
         .acting_as(&s.alpha_user)
         .await
         .assert_forbidden();
-    app.post("/beta/settings/members")
+    app.post("/beta/settings/users")
         .acting_as(&s.alpha_user)
         .form([("email", "x@example.com")])
         .await
@@ -90,7 +90,7 @@ async fn a_user_in_two_companies_switches_between_them(app: Application) -> lara
     s.beta.users().attach(&s.alpha_user).await?;
 
     for (code, id) in [("alpha", s.alpha.id), ("beta", s.beta.id)] {
-        app.get(format!("/{code}/settings/members"))
+        app.get(format!("/{code}"))
             .acting_as(&s.alpha_user)
             .await
             .assert_ok()
@@ -122,17 +122,18 @@ async fn members_pages_only_show_their_own_company(app: Application) -> laravel:
         expires_at: laravel::now().plus(7.days()),
     })
     .await?;
+    put_in_groups(&s.alpha, &s.alpha_user, &["settings_admin"]).await?;
 
-    app.get("/alpha/settings/members")
+    app.get("/alpha/settings/users")
         .acting_as(&s.alpha_user)
         .await
         .assert_ok()
         .assert_inertia()
-        .has_count("members", 1)
-        .equals("members.0.email", s.alpha_user.email.as_str())
+        .has_count("users", 1)
+        .equals("users.0.email", s.alpha_user.email.as_str())
         .has_count("invitations", 0);
 
-    assert_cannot_reach(&app, &s.alpha_user, "/beta/settings/members").await;
+    assert_cannot_reach(&app, &s.alpha_user, "/beta/settings/users").await;
 
     Ok(())
 }

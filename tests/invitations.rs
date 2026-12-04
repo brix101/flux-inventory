@@ -6,7 +6,7 @@ use app::models::{Company, Invitation, User};
 use laravel::model::create;
 use laravel::testing::prelude::*;
 use laravel::{mail, url};
-use support::two_companies;
+use support::{put_in_groups, two_companies};
 
 fn path_of(signed: String) -> String {
     let start = signed.find("/invitations/").expect("invitation path");
@@ -26,14 +26,24 @@ async fn open_invitation(company: &Company, email: &str) -> laravel::Result<(Inv
 }
 
 #[laravel::test]
-async fn only_super_admins_can_invite_for_now(app: Application) -> laravel::Result<()> {
+async fn inviting_needs_users_manage(app: Application) -> laravel::Result<()> {
+    let _mail = mail::fake();
     let s = two_companies().await?;
 
-    app.post("/alpha/settings/members")
+    app.post("/alpha/settings/users")
         .acting_as(&s.alpha_user)
         .form([("email", "new@example.com")])
         .await
         .assert_forbidden();
+
+    put_in_groups(&s.alpha, &s.alpha_user, &["settings_admin"]).await?;
+
+    app.post("/alpha/settings/users")
+        .acting_as(&s.alpha_user)
+        .from("/alpha/settings/users")
+        .form([("email", "new@example.com")])
+        .await
+        .assert_redirect_back_without_errors();
 
     Ok(())
 }
@@ -44,9 +54,9 @@ async fn inviting_a_new_email_sends_a_signed_link(app: Application) -> laravel::
     two_companies().await?;
     let admin = User::factory().super_admin().create().await?;
 
-    app.post("/alpha/settings/members")
+    app.post("/alpha/settings/users")
         .acting_as(&admin)
-        .from("/alpha/settings/members")
+        .from("/alpha/settings/users")
         .form([("email", "New@Example.com")])
         .await
         .assert_redirect_back_without_errors();
@@ -67,9 +77,9 @@ async fn inviting_an_existing_user_adds_them_right_away(app: Application) -> lar
     let s = two_companies().await?;
     let admin = User::factory().super_admin().create().await?;
 
-    app.post("/alpha/settings/members")
+    app.post("/alpha/settings/users")
         .acting_as(&admin)
-        .from("/alpha/settings/members")
+        .from("/alpha/settings/users")
         .form([("email", s.beta_user.email.as_str())])
         .await
         .assert_redirect_back_without_errors();
@@ -77,9 +87,9 @@ async fn inviting_an_existing_user_adds_them_right_away(app: Application) -> lar
     app.get("/alpha").acting_as(&s.beta_user).await.assert_ok();
     mail.assert_queued_times::<CompanyInvitation>(0);
 
-    app.post("/alpha/settings/members")
+    app.post("/alpha/settings/users")
         .acting_as(&admin)
-        .from("/alpha/settings/members")
+        .from("/alpha/settings/users")
         .form([("email", s.beta_user.email.as_str())])
         .await
         .assert_redirect_back_with_errors(&["email"]);

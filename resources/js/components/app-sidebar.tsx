@@ -1,5 +1,5 @@
 import { Link, usePage } from '@inertiajs/react';
-import { LayoutDashboardIcon, UsersIcon } from 'lucide-react';
+import { LayoutDashboardIcon, ShieldCheckIcon, UsersIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
 
 import { CompanySwitcher } from '@/components/company-switcher';
@@ -16,23 +16,38 @@ import {
     SidebarMenuItem,
     SidebarRail,
 } from '@/components/ui/sidebar';
+import { useCan } from '@/hooks/use-can';
 import type { SharedProps } from '@/types';
 
 interface NavItem {
     title: string;
     path: string;
     icon: ReactNode;
+    permission?: string;
 }
 
 const sections: { label: string; items: NavItem[] }[] = [
     { label: 'Overview', items: [{ title: 'Dashboard', path: '', icon: <LayoutDashboardIcon /> }] },
-    { label: 'Settings', items: [{ title: 'Members', path: '/settings/members', icon: <UsersIcon /> }] },
+    {
+        label: 'Settings',
+        items: [
+            { title: 'Users', path: '/settings/users', icon: <UsersIcon />, permission: 'users:view' },
+            { title: 'Groups', path: '/settings/groups', icon: <ShieldCheckIcon />, permission: 'roles:manage' },
+        ],
+    },
 ];
 
 export function AppSidebar() {
     const { props, url } = usePage<SharedProps>();
     const company = props.companies.find((item) => item.id === props.currentCompanyId);
     const currentPath = url.split('?')[0];
+    const can = useCan();
+    const visibleSections = sections
+        .map((section) => ({
+            ...section,
+            items: section.items.filter((item) => !item.permission || can(item.permission)),
+        }))
+        .filter((section) => section.items.length > 0);
 
     return (
         <Sidebar collapsible="icon">
@@ -41,7 +56,7 @@ export function AppSidebar() {
             </SidebarHeader>
             <SidebarContent>
                 {company &&
-                    sections.map((section) => (
+                    visibleSections.map((section) => (
                         <SidebarGroup key={section.label}>
                             <SidebarGroupLabel>{section.label}</SidebarGroupLabel>
                             <SidebarMenu>
@@ -52,7 +67,9 @@ export function AppSidebar() {
                                         <SidebarMenuItem key={item.title}>
                                             <SidebarMenuButton
                                                 tooltip={item.title}
-                                                isActive={currentPath === href}
+                                                isActive={
+                                                    item.path ? currentPath.startsWith(href) : currentPath === href
+                                                }
                                                 render={<Link href={href} />}
                                             >
                                                 {item.icon}

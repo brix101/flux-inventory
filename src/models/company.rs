@@ -1,8 +1,9 @@
 use laravel::auth::policy;
-use laravel::model::{BelongsToMany, Faker, IntoCreate, create, factory, join_row, model};
+use laravel::model::{BelongsToMany, Faker, HasMany, IntoCreate, create, factory, join_row, model};
 use laravel::time::Timestamp;
 
-use crate::models::User;
+use crate::access::{self, Permission};
+use crate::models::{Group, User};
 
 #[model(route_key = "code")]
 pub struct Company {
@@ -18,6 +19,8 @@ pub struct Company {
 
     #[belongs_to_many]
     pub users: BelongsToMany<User, CompanyUser>,
+    #[has_many]
+    pub groups: HasMany<Group>,
 }
 
 #[join_row(table = "company_user")]
@@ -58,7 +61,8 @@ impl CompanyPolicy {
             .await
     }
 
-    pub fn manage_members(_user: &User, _company: &Company) -> bool {
-        false
+    /// `user.authorize(CompanyPolicy::allows, (&company, &Permission::UsersManage))`
+    pub async fn allows(user: &User, company: &Company, permission: &Permission) -> laravel::Result<bool> {
+        access::allows(user, company, *permission).await
     }
 }

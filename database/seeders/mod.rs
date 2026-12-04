@@ -1,7 +1,8 @@
 use laravel::db::seeder;
 use laravel::model::{create, joined};
 
-use crate::models::{Company, CompanyUser, User};
+use crate::access::{self, ADMINISTRATOR};
+use crate::models::{Company, CompanyUser, Group, GroupUser, User};
 
 #[seeder(default, without_events)]
 pub async fn database() -> laravel::Result<()> {
@@ -39,5 +40,26 @@ pub async fn database() -> laravel::Result<()> {
         ])
         .await?;
 
+    access::create_default_groups(&alpha).await?;
+    access::create_default_groups(&beta).await?;
+
+    put_in_groups(&alpha, &ana, &[ADMINISTRATOR, "sales_manager", "inventory_user"]).await?;
+    put_in_groups(&beta, &ana, &["sales_own", "inventory_user"]).await?;
+    put_in_groups(&beta, &ben, &[ADMINISTRATOR, "inventory_manager", "purchase_manager"]).await?;
+
+    Ok(())
+}
+
+async fn put_in_groups(company: &Company, user: &User, keys: &[&str]) -> laravel::Result<()> {
+    for key in keys {
+        let group = Group::query()
+            .filter(Group::company_id.eq(company.id) & Group::key.eq(*key))
+            .first_or_fail()
+            .await?;
+        group
+            .users()
+            .attach((user, joined!(GroupUser { company_id: company.id })))
+            .await?;
+    }
     Ok(())
 }

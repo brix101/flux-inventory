@@ -1,0 +1,238 @@
+use laravel::auth::Authenticated;
+use laravel::db;
+use laravel::inertia::{self, Page, props};
+use laravel::model::{create, update};
+use laravel::prelude::*;
+use laravel::validation::invalid;
+use serde::Serialize;
+
+use crate::access::{self, Permission};
+use crate::http::handlers::settings::{GroupSummary, apps, company_groups, parse_permissions, permission_catalogue};
+use crate::models::{Company, CompanyPolicy, Group, GroupPermission, User};
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct GroupForm {
+    #[validate(required, max_length(100))]
+    name: String,
+    #[validate(one_of("inventory", "purchase", "sales", "settings"))]
+    app: Option<String>,
+    #[serde(default)]
+    #[validate(min_value(0), max_value(99))]
+    level: i32,
+    #[serde(default)]
+    #[validate(max_items(100))]
+    permissions: Vec<String>,
+    #[serde(default)]
+    #[validate(
+        bail,
+        max_items(50),
+        each(exists(Group::id, filter = Group::company_id.eq(route::<Company>("company")))),
+    )]
+    implies: Vec<i64>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct GroupRow {
+    #[serde(flatten)]
+    group: GroupSummary,
+    member_count: usize,
+    permission_count: usize,
+}
+
+#[derive(Serialize)]
+struct Member {
+    id: i64,
+    name: String,
+    email: String,
+}
+
+pub async fn index(user: Authenticated<User>, company: Company) -> laravel::Result<Page> {
+    user.authorize(CompanyPolicy::allows, (&company, &Permission::RolesManage))
+        .await?;
+
+    let groups = company_groups(company.id).await?;
+    let counts = Group::query()
+        .filter(Group::company_id.eq(company.id))
+        .with(Group::permissions)
+        .get()
+        .await?;
+    let rows: Vec<GroupRow> = groups
+        .iter()
+        .map(|group| GroupRow {
+            group: GroupSummary::from(group),
+            member_count: group.users.len(),
+            permission_count: counts
+                .iter()
+                .find(|g| g.id == group.id)
+                .map_or(0, |g| g.permissions.len()),
+        })
+        .collect();
+
+    Ok(inertia::render(
+        "settings/groups/Index",
+        props! { "company" => company, "groups" => rows },
+    ))
+}
+
+pub async fn create(user: Authenticated<User>, company: Company) -> laravel::Result<Page> {
+    user.authorize(CompanyPolicy::allows, (&company, &Permission::RolesManage))
+        .await?;
+
+    let groups = company_groups(company.id).await?;
+
+    Ok(inertia::render(
+        "settings/groups/Form",
+        props! {
+            "company" => company,
+            "group" => None::<GroupSummary>,
+            "groupPermissions" => Vec::<String>::new(),
+            "implies" => Vec::<i64>::new(),
+            "members" => Vec::<Member>::new(),
+            "candidates" => Vec::<Member>::new(),
+            "groups" => groups.iter().map(GroupSummary::from).collect::<Vec<_>>(),
+            "apps" => apps(),
+            "permissions" => permission_catalogue(),
+        },
+    ))
+}
+
+pub async fn store(
+    user: Authenticated<User>,
+    company: Company,
+    Valid(form): Valid<GroupForm>,
+) -> laravel::Result<Redirect> {
+    user.authorize(CompanyPolicy::allows, (&company, &Permission::RolesManage))
+        .await?;
+    let permissions = checked_permissions(&form)?;
+    ensure_unique_name(&company, &form, None).await?;
+
+    let group = db::transaction(async |_| {
+        let group = create!(Group {
+            company_id: company.id,
+            name: &form.name,
+            app: form.app.as_deref(),
+            level: form.level,
+        })
+        .await?;
+        access::set_group_permissions(&group, &permissions).await?;
+        access::set_group_implies(&group, &form.implies).await?;
+        Ok(group)
+    })
+    .await?;
+
+    inertia::flash("toast", format!("Group {} created.", group.full_name()))?;
+
+    Ok(Redirect::to(format!("/{}/settings/groups/{}", company.code, group.id)))
+}
+
+pub async fn edit(user: Authenticated<User>, company: Company, group: Group) -> laravel::Result<Page> {
+    user.authorize(CompanyPolicy::allows, (&company, &Permission::RolesManage))
+        .await?;
+
+    let groups = company_groups(company.id).await?;
+    let group_permissions = group.permissions().pluck(GroupPermission::permission).await?;
+    let implies: Vec<i64> = group.implies().get().await?.iter().map(|g| g.id).collect();
+    let members = group.users().query().order_by(User::name).get().await?;
+    let candidates = company
+        .users()
+        .query()
+        .filter(User::id.is_not_in(members.iter().map(|m| m.id).collect::<Vec<_>>()))
+        .order_by(User::name)
+        .get()
+        .await?;
+    let to_member = |u: User| Member {
+        id: u.id,
+        name: u.name,
+        email: u.email,
+    };
+
+    Ok(inertia::render(
+        "settings/groups/Form",
+        props! {
+            "company" => company,
+            "group" => Some(GroupSummary::from(&group)),
+            "groupPermissions" => group_permissions,
+            "implies" => implies,
+            "members" => members.into_iter().map(to_member).collect::<Vec<_>>(),
+            "candidates" => candidates.into_iter().map(to_member).collect::<Vec<_>>(),
+            "groups" => groups.iter().filter(|g| g.id != group.id).map(GroupSummary::from).collect::<Vec<_>>(),
+            "apps" => apps(),
+            "permissions" => permission_catalogue(),
+        },
+    ))
+}
+
+pub async fn update(
+    user: Authenticated<User>,
+    company: Company,
+    group: Group,
+    Valid(form): Valid<GroupForm>,
+) -> laravel::Result<Redirect> {
+    user.authorize(CompanyPolicy::allows, (&company, &Permission::RolesManage))
+        .await?;
+    let permissions = checked_permissions(&form)?;
+    ensure_unique_name(&company, &form, Some(group.id)).await?;
+
+    let group = db::transaction(async |_| {
+        let mut group = group;
+        update!(group {
+            name: &form.name,
+            app: form.app.as_deref(),
+            level: form.level,
+        })
+        .await?;
+        access::set_group_permissions(&group, &permissions).await?;
+        access::set_group_implies(&group, &form.implies).await?;
+        access::ensure_an_administrator(company.id).await?;
+        Ok(group)
+    })
+    .await?;
+
+    inertia::flash("toast", format!("Group {} saved.", group.full_name()))?;
+
+    Ok(Redirect::back())
+}
+
+pub async fn destroy(user: Authenticated<User>, company: Company, group: Group) -> laravel::Result<Redirect> {
+    user.authorize(CompanyPolicy::allows, (&company, &Permission::RolesManage))
+        .await?;
+    if group.is_default() {
+        invalid!(group => "Default groups can be edited but not deleted.");
+    }
+
+    let name = group.full_name();
+    db::transaction(async |_| {
+        group.delete().await?;
+        access::ensure_an_administrator(company.id).await
+    })
+    .await?;
+
+    inertia::flash("toast", format!("Group {name} deleted."))?;
+
+    Ok(Redirect::to(format!("/{}/settings/groups", company.code)))
+}
+
+fn checked_permissions(form: &GroupForm) -> laravel::Result<Vec<Permission>> {
+    match parse_permissions(&form.permissions) {
+        Ok(permissions) => Ok(permissions),
+        Err(name) => invalid!(permissions => format!("Unknown permission {name}.")),
+    }
+}
+
+async fn ensure_unique_name(company: &Company, form: &GroupForm, except: Option<i64>) -> laravel::Result<()> {
+    let app = match &form.app {
+        Some(app) => Group::app.eq(app.as_str()),
+        None => Group::app.is_null(),
+    };
+    let taken = Group::query()
+        .filter(Group::company_id.eq(company.id) & Group::name.eq(&form.name) & app)
+        .filter(Group::id.ne(except.unwrap_or(0)))
+        .exists()
+        .await?;
+    if taken {
+        invalid!(name => "Another group in this app already has this name.");
+    }
+    Ok(())
+}

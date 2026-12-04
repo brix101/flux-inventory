@@ -2,6 +2,7 @@ use laravel::inertia::{self, Props, props};
 use laravel::prelude::*;
 use serde::Serialize;
 
+use crate::access;
 use crate::models::{Company, User};
 
 pub struct HandleInertiaRequests;
@@ -41,6 +42,10 @@ impl inertia::Middleware for HandleInertiaRequests {
             .iter()
             .find(|company| company.code == code_in_path)
             .map(|company| company.id);
+        let permissions = match (&user, current_company_id) {
+            (Some(user), Some(company_id)) => access::effective_names(user, company_id).await?,
+            _ => Vec::new(),
+        };
 
         Ok(props! {
             name => laravel::config().app.name.clone(),
@@ -52,6 +57,7 @@ impl inertia::Middleware for HandleInertiaRequests {
                     email: user.email,
                     is_super_admin: user.is_super_admin,
                 }),
+                permissions => permissions,
             },
             companies => companies,
             currentCompanyId => current_company_id,
