@@ -12,7 +12,7 @@ Laravel Rust is a beta (0.2.0 installed; first released 2026-12-01). Pin the ver
 
 ## Sprint 0 — Setup
 
-App lives in this repo on the `laravel-rust` branch, at the root. The old TypeScript code stays on `main` for reference until cutover.
+App lives in this repo on `main`, at the root. The old TypeScript code is in git history (removed in `07e3a84`) for reference.
 
 - [x] `laravel new flux --rust`; pin `laravel-rust = "=0.2.0"` (with `database-postgres`); add `rust-toolchain.toml` (1.100.1)
 - [x] `docker-compose.yml` with Postgres 18 (below); `.env` / `.env.example` point at it
@@ -25,7 +25,7 @@ App lives in this repo on the `laravel-rust` branch, at the root. The old TypeSc
 
 Notes
 - Tests don't need their own database: `refresh_database` makes numbered copies (`flux_1`, `flux_2`, …) of the dev database per test.
-- Laravel Rust has no SMTP mailer built in, so Mailpit was dropped. Dev mail uses `MAIL_MAILER=log`; pick a real mailer (Resend, SES, Postmark) when quotations need email in Sprint 14.
+- Laravel Rust has no SMTP mailer built in, so Mailpit was dropped. Dev mail uses `MAIL_MAILER=log`; production uses Resend (built in), set up in Sprint 17.
 
 ```yaml
 # docker-compose.yml
@@ -145,11 +145,11 @@ Every later screen is built from these pieces: the sidebar by app, the list page
 ## Sprint 6 — Product images and Excel export
 
 - [ ] Image optimizer, shared by every uploaded image (Sprint 9 reuses it for attachments): a queued job using the `image` crate that writes WebP versions at the sizes it's given; re-encoding also strips photo metadata such as GPS
-- [ ] One main image per product (shared by every company; changing it needs `catalog:edit`): JPEG, PNG or WebP up to 5 MB, stored on the private disk (local now, a private S3-compatible bucket from Sprint 17); the image optimizer makes 96 px and 512 px WebP versions; the history shows "Image: changed"; replacing deletes the old files
+- [ ] One main image per product (shared by every company; changing it needs `catalog:edit`): JPEG, PNG or WebP up to 5 MB, stored on the private disk (local now, a private Cloudflare R2 bucket from Sprint 17); the image optimizer makes 96 px and 512 px WebP versions; the history shows "Image: changed"; replacing deletes the old files
 - [ ] Images are served by `/{company}/products/{product}/image/{size}` (company member with `products:view`) at 96 px or 512 px only, never the original, with a version in the URL so browsers cache them; a package-icon placeholder when there's no image; never on the public disk
 - [ ] **Test:** an SVG or an 8 MB image is refused; a user without `catalog:edit` can't change the image; the same image shows in company A and B; a guest gets redirected to login; the image optimizer writes both sizes; a 4000 px photo upload produces only the smaller versions for display; the product list returns only 96 px images, never the original; replacing the image deletes the old files and changes the URL's version
 - [ ] Dev seeder: a main image on some products (a few small generated images run through the image optimizer), so the list shows both images and placeholders
-- [ ] Export on the shared list page (needs the list's view permission plus a new `data:export`, given to every Manager group and Administrator): downloads exactly the current search, filters and sort, all pages, as `.xlsx`; up to 10,000 rows (more is refused with "narrow the filters" until Sprint 18 queues them). Each list's page and export use one query function
+- [ ] Export on the shared list page (needs the list's view permission plus a new `data:export`, given to every Manager group and Administrator): downloads exactly the current search, filters and sort, all pages, as `.xlsx`; up to 10,000 rows (more is refused with "narrow the filters" until Sprint 19 queues them). Each list's page and export use one query function
 - [ ] Excel cells (`src/export.rs`, `rust_xlsxwriter`): amounts, prices and quantities as numbers formatted `#,##0.00`, `#,##0.0000` and `#,##0.000`, with the currency in the column header; each value goes from its exact decimal text to the nearest double, never through arithmetic; totals are the server's rounded totals, not formulas; SKU, barcode and document numbers as text; dates as Excel dates in the company's timezone (the header names it); text never becomes a formula
 - [ ] Each export writes a `data.exported` history entry in the company's audit log: what was exported, the filters in words, the row count
 - [ ] Users, Groups, Audit log and Products get Export
@@ -161,7 +161,7 @@ Every later screen is built from these pieces: the sidebar by app, the list page
 - [ ] Composite foreign keys `(company_id, location_id)` so a move can't point at another company's location
 - [ ] Carry over the current check constraints: no negative stock, reserved ≤ quantity, a move needs a direction, no move to the same location
 - [ ] Every stock change goes through one stock engine function: lock the stock rows (`FOR UPDATE`), write the move, update the level, write the audit row, all in one transaction
-- [ ] Each stock move keeps the unit cost it moved at and the company's average cost after it (`NUMERIC(14,4)`), so the stock value on any past date can be rebuilt (Sprint 18 valuation, Sprint 19 trend)
+- [ ] Each stock move keeps the unit cost it moved at and the company's average cost after it (`NUMERIC(14,4)`), so the stock value on any past date can be rebuilt (Sprint 19 valuation, Sprint 20 trend)
 - [ ] Screens: stock by location, receive or adjust (with a reason), transfer between locations, move history
 - [ ] Dev seeder: a warehouse with a few locations for Alpha and Beta, and stock levels and moves for the seeded Stocked products, written through the stock engine (so history and average cost are real)
 - [ ] **Test:** two transfers of the last 5 units at the same time leave exactly one succeeding; you can't adjust stock below zero; you can't move stock into another company's location
@@ -236,7 +236,7 @@ Every later screen is built from these pieces: the sidebar by app, the list page
 - [ ] If stock is short: confirm anyway and offer to create a requisition for the missing quantity
 - [ ] Deliver: stock engine moves stock out and releases the reservation; partial deliveries allowed
 - [ ] Scheduled job: past `valid_until` → expired; cancelling a confirmed order releases its reservations
-- [ ] Dashboard: open quotations, low stock, POs waiting to be received (cards and charts come in Sprint 19)
+- [ ] Dashboard: open quotations, low stock, POs waiting to be received (cards and charts come in Sprint 20)
 - [ ] **Test:** two orders confirmed at the same time can't reserve more than is in stock; cancelling releases exactly what was reserved; a shortage creates a requisition with the right quantity; the expiry job only touches quotations in the sent state
 
 ## Sprint 16 — Transfers between companies
@@ -247,15 +247,13 @@ Every later screen is built from these pieces: the sidebar by app, the list page
 - [ ] Needs `stock-movements:transfer` in A to send and `stock-movements:create` in B to receive; each side only sees its own half and its own history
 - [ ] **Test:** sending 10 lowers A's stock by 10 and B's only rises when B receives; B receiving 6 of 10 leaves 4 in transit; a user only in A can't receive in B; B's average cost uses the transfer price; cancelling before receipt puts the stock back in A
 
-## Sprint 17 — Move the data and switch over
+## Sprint 17 — Deploy to Railway
 
-Production runs on Railway, built from a Dockerfile. Deploy first, then move the data and switch over.
-
-**Deploy to Railway**
+Production runs on Railway, built from a Dockerfile, before any real data moves in.
 
 - [ ] Multi-stage `Dockerfile`: a Rust stage on the toolchain from `rust-toolchain.toml` (1.100.1) runs `cargo build --release --locked` (with `CARGO_BUILD_BUILD_DIR` set inside the image, since `.cargo/config.toml` points at a shared local folder); a Node stage runs `npm ci && npm run build`; a slim Debian runtime stage holds only the binary, `public/` (with `public/build`), `resources/views/` and an empty `storage/`, runs as a non-root user, and sets `SERVER_HOST=0.0.0.0` and `SERVER_PORT` from Railway's `PORT`
 - [ ] `.dockerignore`: `target/`, `node_modules/`, `public/build`, `public/hot`, `storage/` contents, `.env*`, `.git`
-- [ ] Railway project from the same image, three services: `web` (the binary, serves the app), `worker` (`flux queue:work`, for the image optimizer, large exports and queued mail) and `scheduler` (`flux schedule:work`, which runs `schedule:run` every minute; a Railway cron service can't run every minute and the scheduler doesn't backfill missed minutes). One instance of each; the scheduled tasks use `on_one_runner` anyway
+- [ ] Railway project from the same image, three services: `web` (the binary, serves the app), `worker` (`flux queue:work`, for the image optimizer, queued mail and, from Sprint 19, large exports) and `scheduler` (`flux schedule:work`, for Sprint 19's export cleanup and later tasks, which runs `schedule:run` every minute; a Railway cron service can't run every minute and the scheduler doesn't backfill missed minutes). One instance of each; the scheduled tasks use `on_one_runner` anyway
 - [ ] Railway Postgres 18 (private network only, no public TCP proxy); queue, sessions and cache on the database (`QUEUE_CONNECTION=database`, `SESSION_DRIVER=database`, `CACHE_STORE=database`), so no Redis
 - [ ] Production env vars, shared by the three services: `APP_ENV=production`, `APP_DEBUG=false`, a new `APP_KEY` (`flux key:generate --show`, never the dev one), `APP_URL` (the HTTPS domain), `DATABASE_URL` (the app's role, below), `LOG_FORMAT=json`, `MAIL_MAILER=resend` with `RESEND_API_KEY` and a verified `MAIL_FROM_ADDRESS` for invitations, the storage bucket's `AWS_*` variables
 - [ ] Migrations on deploy: the `web` service's pre-deploy command runs `flux migrate --force` as the owner role (`DATABASE_URL=$MIGRATE_DATABASE_URL`); a failed migration stops the deploy and the old version keeps serving. Never `migrate:fresh` or the dev seeder in production
@@ -264,14 +262,15 @@ Production runs on Railway, built from a Dockerfile. Deploy first, then move the
 - [ ] The app runs as a database role that isn't the table owner (`flux_app`: `SELECT, INSERT, UPDATE, DELETE` on tables and `USAGE` on sequences through default privileges, no `TRUNCATE`, no `UPDATE`/`DELETE` on `audit_logs`), so it can't drop or bypass the audit trigger; the owner role only runs migrations. The one-time SQL that creates the role lives in the repo
 - [ ] Trusted proxies: trust Railway's edge only (`trust_proxies(["*"])`, since the services are reachable only through it), so `request.ip()` is the client's address and URLs are `https://`; the framework keeps any incoming `X-Request-Id`, so if Railway's edge passes a client's through, the audit middleware replaces it with its own id
 - [ ] `TrustHosts` set to the production domain (and Railway's generated domain until the real one is live); `APP_URL` matches it
-- [ ] Maintenance: 0.2.0 has no maintenance mode, so a global middleware answers every route except `/up` with the 503 Error page while `APP_MAINTENANCE=true` (used for the final migration freeze)
-- [ ] Storage: Railway volumes attach to one service only, and `web` and `worker` both read and write the files, so uploaded images and export files go to a private S3-compatible bucket (Railway Bucket, or Cloudflare R2) through the framework's `s3` disk (add the `s3` Cargo feature, `FILESYSTEM_DISK=s3`, `AWS_ENDPOINT`); files are still served only through the app's routes, never public URLs. Dev and tests keep the local private disk
-- [ ] Backups: Railway's scheduled backups on the Postgres volume (daily, kept 7 days, and weekly, kept 4 weeks), plus a `pg_dump` before each data migration run; restore one backup into a new database once to prove it works
+- [ ] Maintenance: 0.2.0 has no maintenance mode, so a global middleware answers every route except `/up` with the 503 Error page while `APP_MAINTENANCE=true` (used for the data migration runs and the final freeze, Sprint 18)
+- [ ] Storage: Railway volumes attach to one service only, and `web` and `worker` both read and write the files, so uploaded images, attachments and (from Sprint 19) export files go to a private Cloudflare R2 bucket through the framework's `s3` disk (add the `s3` Cargo feature, `FILESYSTEM_DISK=s3`, `AWS_ENDPOINT` set to R2's endpoint, R2 access keys in `AWS_*`); files are still served only through the app's routes, never public URLs. Dev and tests keep the local private disk
+- [ ] Backups: Railway's scheduled backups on the Postgres volume (daily, kept 7 days, and weekly, kept 4 weeks), plus a `pg_dump` before each data migration run (Sprint 18); restore one backup into a new database once to prove it works
 - [ ] CI builds the Docker image on every push and pull request (no push to a registry); Railway's GitHub integration deploys `main` automatically, only after CI is green ("wait for CI"); rolling back is Railway's redeploy of the previous build
-- [ ] **Test (deploy):** the image builds and the container starts against a fresh Postgres 18; migrations run on it with `migrate --force`; `/up` answers 200 and Railway's health check passes; login works over HTTPS (secure session cookie, `https://` links, the client's IP in the login rate limit and audit entries); as `flux_app`, `UPDATE`, `DELETE` and `TRUNCATE` on `audit_logs` are refused and so is dropping the trigger; a queued export completes in the `worker` and downloads from `web`; an uploaded product image is optimized by the `worker` and shown by `web`; a client-sent `X-Request-Id` doesn't reach the audit log; a request for another host is refused; with `APP_MAINTENANCE=true` pages answer 503 and `/up` still 200; an invitation email arrives through the mail provider
+- [ ] **Test (deploy):** the image builds and the container starts against a fresh Postgres 18; migrations run on it with `migrate --force`; `/up` answers 200 and Railway's health check passes; login works over HTTPS (secure session cookie, `https://` links, the client's IP in the login rate limit and audit entries); as `flux_app`, `UPDATE`, `DELETE` and `TRUNCATE` on `audit_logs` are refused and so is dropping the trigger; an uploaded product image is optimized by the `worker`, lands in R2 and is shown by `web`; an Excel export downloads from `web`; a client-sent `X-Request-Id` doesn't reach the audit log; a request for another host is refused; with `APP_MAINTENANCE=true` pages answer 503 and `/up` still 200; an invitation email arrives through the mail provider
 
-**Move the data and switch over**
+## Sprint 18 — Move the data and switch over
 
+- [ ] Before each migration run against production: maintenance mode on (`APP_MAINTENANCE=true`), then a `pg_dump` of the database
 - [ ] Migration command reads the old database and creates one company for its data (the current tables have no `company_id`)
 - [ ] Map old roles: `admin` → every app's Manager group + Administrator, `user` → Viewer, plus the old per-user overrides
 - [ ] Copy categories, products (each old variant becomes its own product with its own SKU), suppliers (as shared partners), locations, stock levels, POs and requisitions; convert integer quantities to decimals
@@ -280,7 +279,7 @@ Production runs on Railway, built from a Dockerfile. Deploy first, then move the
 - [ ] Run both apps side by side for a week, freeze the old one, run a final migration, switch over
 - [ ] **Test:** row counts match per table; stock per product per location matches the old app; a test user logs in with their old email and gets the right access
 
-## Sprint 18 — Reports and large exports
+## Sprint 19 — Reports and large exports
 
 Read-only report pages on the shared list page: filters in the URL, every figure from the server, Export to Excel. A report can combine several of the user's companies.
 
@@ -302,16 +301,16 @@ Read-only report pages on the shared list page: filters in the URL, every figure
 - [ ] A combined export writes a `data.exported` entry in each included company's log: report, filters, rows, and how many other companies it combined (not their names)
 - [ ] **Test (reports):** a user without `purchase-orders:view` gets 403 on Purchases; a Sales "own documents" user gets 403 on Sales; Alpha's valuation never includes Beta's stock; receiving 10 at 10.00 on 1 March and 10 at 12.00 on 10 March values the stock at 100.00 as of 5 March and 220.00 today; 3 × 0.3333 is valued at 1.00 (rounded per line); a PO approved at 23:30 Manila on 31 March counts in March for Alpha; Reorder's on-order quantity converts 5 × Box of 100 to 500 pcs; voided payments don't reduce a supplier's balance
 - [ ] **Test (combined):** a user in Alpha only asking for `?companies=beta` gets 403, and so does a Beta member without the report's permission in Beta; a super admin can combine any companies; the picker lists only allowed companies; Alpha + Beta subtotals each equal that company's own report and the grand total is their sum; with Beta in USD there are two grand totals (PHP, USD) and no mixed one; a move at 20:00 UTC on 31 March counts in April for Alpha (Asia/Manila) and March for Beta (UTC); Alpha sending 10 to Beta changes neither Purchases nor Sales, combined valuation shows the 10 once as in transit before Beta receives and once in Beta after
-- [ ] **Test (large exports):** with the threshold lowered in the test, a bigger export dispatches the job and returns no file; the job writes every row, in the page's order, and marks it ready; another user gets 404 on the download; Beta's export URL from Alpha gets 404; after losing `data:export` the owner gets 403; a failed job marks the export failed; the cleanup task deletes files older than 7 days and marks them expired; a combined export writes one `data.exported` entry in Alpha and one in Beta and none in Gamma; exact money values survive in the queued file too
+- [ ] **Test (large exports):** with the threshold lowered in the test, a bigger export dispatches the job and returns no file; the job writes every row, in the page's order, and marks it ready; another user gets 404 on the download; Beta's export URL from Alpha gets 404; after losing `data:export` the owner gets 403; a failed job marks the export failed; the cleanup task deletes files older than 7 days and marks them expired; a combined export writes one `data.exported` entry in Alpha and one in Beta and none in Gamma; exact money values survive in the queued file too; on Railway, a queued export completes in the `worker`, its file lands in R2 and downloads from `web`
 
-## Sprint 19 — Dashboard with charts
+## Sprint 20 — Dashboard with charts
 
 - [ ] The Dashboard becomes cards, each sent and shown only when the user holds its permission; a user with none sees a short welcome
 - [ ] Figures: stock value and products below reorder (`stock-levels:view`); open POs (count and amount), POs waiting to be received, receipts due this week and supplier balances due (`purchase-orders:view`); sales this month vs last month with % change (`quotations:view-all`); open quotations, count and amount (`quotations:view`, own-documents users see only theirs)
 - [ ] Charts (shadcn `chart`, added with the CLI): stock value at each month end for 12 months, purchases vs sales per month for 12 months, top 5 products by sales this month
-- [ ] Every figure comes from the Sprint 18 report queries, and each card links to its report or list with the same filters
+- [ ] Every figure comes from the Sprint 19 report queries, and each card links to its report or list with the same filters
 - [ ] Chart points carry `value` (the exact string, shown in tiles, tooltips and legends through the money formatter) and `plot` (a number for drawing and axis ticks only, never shown as an amount or added up in React); percentages come from the server as text
-- [ ] "This company / My companies": My companies uses the Sprint 18 company check; a card shows only if the user holds its permission in every chosen company; money is totalled per currency; months are each company's local months
+- [ ] "This company / My companies": My companies uses the Sprint 19 company check; a card shows only if the user holds its permission in every chosen company; money is totalled per currency; months are each company's local months
 - [ ] Each card is a deferred prop in its own group with `.rescue()`, a skeleton while loading and "Couldn't load" on failure; indexes on `(company_id, date)` for moves, POs and orders; no cache or summary tables unless a card takes over 500 ms on a seeded year of data
 - [ ] **Test:** Alpha's cards never include Beta's figures; My companies with a company the user can't see in gets 403; carl (Inventory only) gets stock cards and no purchase or sales props; the stock value card equals the Stock valuation report total, and this month's sales equal the Sales report for this month; amounts in props are strings; an order at 23:30 Manila on the last day of the month counts in that month; a failing card doesn't stop the others loading
 - [ ] **Test (frontend):** tooltips and tiles show the `value` string, never `plot`; the chart data helper keeps `1234.50` exact
@@ -332,9 +331,9 @@ Read-only report pages on the shared list page: filters in the URL, every figure
 - [x] PDF reports? **No**; the quotation PDF (Sprint 14) is the only PDF
 - [x] Scheduled or emailed reports? **No**, not now
 - [x] Who can export and see reports? **`data:export`** (Managers and Administrator) to export, plus each area's view permission; no `reports:view` (Sprints 6 and 18)
-- [x] Reports across companies? **Yes**, only companies where the user holds the report's permission; one that isn't allowed refuses the report with 403 rather than being dropped; different currencies get one total per currency, no conversion (Sprint 18)
+- [x] Reports across companies? **Yes**, only companies where the user holds the report's permission; one that isn't allowed refuses the report with 403 rather than being dropped; different currencies get one total per currency, no conversion (Sprint 19)
 - [x] Are exports logged? **Yes**, a `data.exported` entry in each included company's log (Sprints 6 and 18)
-- [x] How big exports reach the user? **The Exports page**, no email; files kept 7 days (Sprint 18)
-- [x] Dashboard across companies? **"My companies"**, and a card shows only if the user holds its permission in every chosen company (Sprint 19)
-- [x] Stock value on a past date? **Moves keep their cost from Sprint 7**; moves brought over in Sprint 17 have none, so value history starts at cutover
-- [x] Where does production run? **Railway**, built from a Dockerfile: `web`, `worker` and `scheduler` services from one image, Railway Postgres, a private S3-compatible bucket for files, deploys from `main` after CI is green (Sprint 17)
+- [x] How big exports reach the user? **The Exports page**, no email; files kept 7 days (Sprint 19)
+- [x] Dashboard across companies? **"My companies"**, and a card shows only if the user holds its permission in every chosen company (Sprint 20)
+- [x] Stock value on a past date? **Moves keep their cost from Sprint 7**; moves brought over in Sprint 18 have none, so value history starts at cutover
+- [x] Where does production run? **Railway**, built from a Dockerfile: `web`, `worker` and `scheduler` services from one image, Railway Postgres, a private Cloudflare R2 bucket for files (the framework's `s3` disk), Resend for mail, deploys from `main` after CI is green with Railway's redeploy for rollback (Sprint 17)
