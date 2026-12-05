@@ -27,7 +27,7 @@ interface NavItem {
 }
 
 const sections: { label: string; items: NavItem[] }[] = [
-    { label: 'Overview', items: [{ title: 'Dashboard', path: '', icon: <LayoutDashboardIcon /> }] },
+    { label: 'Overview', items: [{ title: 'Dashboard', path: '/dashboard', icon: <LayoutDashboardIcon /> }] },
     {
         label: 'Settings',
         items: [
@@ -68,9 +68,7 @@ export function AppSidebar() {
                                         <SidebarMenuItem key={item.title}>
                                             <SidebarMenuButton
                                                 tooltip={item.title}
-                                                isActive={
-                                                    item.path ? currentPath.startsWith(href) : currentPath === href
-                                                }
+                                                isActive={currentPath.startsWith(href)}
                                                 render={<Link href={href} />}
                                             >
                                                 {item.icon}

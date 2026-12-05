@@ -502,7 +502,7 @@ async fn passwords_and_hashes_never_reach_the_log(app: Application) -> laravel::
             ("password_confirmation", "a-good-password"),
         ])
         .await
-        .assert_redirect_to("/alpha");
+        .assert_redirect_to("/alpha/dashboard");
 
     let invitation = Invitation::query()
         .filter(Invitation::email.eq("new@example.com"))
@@ -541,7 +541,7 @@ async fn accepting_an_invitation_is_logged_as_the_person_who_accepted(app: Appli
             ("password_confirmation", "a-good-password"),
         ])
         .await
-        .assert_redirect_to("/alpha");
+        .assert_redirect_to("/alpha/dashboard");
     let person = User::query()
         .filter(User::email.eq("new@example.com"))
         .first_or_fail()
@@ -583,7 +583,7 @@ async fn accepting_an_invitation_records_the_request_id_and_ip(app: Application)
             ("password_confirmation", "a-good-password"),
         ])
         .await
-        .assert_redirect_to("/alpha");
+        .assert_redirect_to("/alpha/dashboard");
 
     let joined = AuditLog::query()
         .filter(AuditLog::event.eq("user.joined"))

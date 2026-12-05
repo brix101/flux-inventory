@@ -11,7 +11,7 @@ use support::{assert_cannot_reach, group, join, put_in_groups, two_companies};
 /// The permissions React gets for `user` on the company's dashboard.
 async fn permissions(app: &Application, user: &User, company: &str) -> Vec<String> {
     let seen = Mutex::new(Vec::new());
-    app.get(format!("/{company}"))
+    app.get(format!("/{company}/dashboard"))
         .acting_as(user)
         .await
         .assert_ok()

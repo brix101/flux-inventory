@@ -1,6 +1,6 @@
 mod support;
 
-use app::models::{Invitation, User};
+use app::models::{Company, Invitation, User};
 use laravel::model::create;
 use laravel::testing::prelude::*;
 use support::{assert_cannot_reach, put_in_groups, two_companies};
@@ -9,7 +9,10 @@ use support::{assert_cannot_reach, put_in_groups, two_companies};
 async fn home_redirects_to_the_default_company(app: Application) -> laravel::Result<()> {
     let s = two_companies().await?;
 
-    app.get("/").acting_as(&s.alpha_user).await.assert_redirect_to("/alpha");
+    app.get("/")
+        .acting_as(&s.alpha_user)
+        .await
+        .assert_redirect_to("/alpha/dashboard");
 
     Ok(())
 }
@@ -32,7 +35,7 @@ async fn a_user_without_a_company_sees_the_no_company_page(app: Application) -> 
 async fn members_see_their_company_dashboard(app: Application) -> laravel::Result<()> {
     let s = two_companies().await?;
 
-    app.get("/alpha")
+    app.get("/alpha/dashboard")
         .acting_as(&s.alpha_user)
         .await
         .assert_ok()
@@ -49,7 +52,10 @@ async fn members_see_their_company_dashboard(app: Application) -> laravel::Resul
 async fn non_members_are_refused(app: Application) -> laravel::Result<()> {
     let s = two_companies().await?;
 
-    app.get("/beta").acting_as(&s.alpha_user).await.assert_forbidden();
+    app.get("/beta/dashboard")
+        .acting_as(&s.alpha_user)
+        .await
+        .assert_forbidden();
     app.get("/beta/settings/users")
         .acting_as(&s.alpha_user)
         .await
@@ -67,7 +73,18 @@ async fn non_members_are_refused(app: Application) -> laravel::Result<()> {
 async fn guests_are_sent_to_login_from_company_pages(app: Application) -> laravel::Result<()> {
     two_companies().await?;
 
-    app.get("/alpha").await.assert_redirect_to("/login");
+    app.get("/alpha/dashboard").await.assert_redirect_to("/login");
+    app.get("/alpha/settings/users").await.assert_redirect_to("/login");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_bare_company_code_is_not_a_page(app: Application) -> laravel::Result<()> {
+    let s = two_companies().await?;
+
+    app.get("/alpha").await.assert_not_found();
+    app.get("/alpha").acting_as(&s.alpha_user).await.assert_not_found();
 
     Ok(())
 }
@@ -78,8 +95,14 @@ async fn unknown_and_inactive_companies_return_404(app: Application) -> laravel:
     let mut alpha = s.alpha;
     laravel::model::update!(alpha { is_active: false }).await?;
 
-    app.get("/nope").acting_as(&s.alpha_user).await.assert_not_found();
-    app.get("/alpha").acting_as(&s.alpha_user).await.assert_not_found();
+    app.get("/nope/dashboard")
+        .acting_as(&s.alpha_user)
+        .await
+        .assert_not_found();
+    app.get("/alpha/dashboard")
+        .acting_as(&s.alpha_user)
+        .await
+        .assert_not_found();
 
     Ok(())
 }
@@ -90,7 +113,7 @@ async fn a_user_in_two_companies_switches_between_them(app: Application) -> lara
     s.beta.users().attach(&s.alpha_user).await?;
 
     for (code, id) in [("alpha", s.alpha.id), ("beta", s.beta.id)] {
-        app.get(format!("/{code}"))
+        app.get(format!("/{code}/dashboard"))
             .acting_as(&s.alpha_user)
             .await
             .assert_ok()
@@ -108,7 +131,7 @@ async fn super_admins_can_open_any_company(app: Application) -> laravel::Result<
     two_companies().await?;
     let admin = User::factory().super_admin().create().await?;
 
-    app.get("/beta").acting_as(&admin).await.assert_ok();
+    app.get("/beta/dashboard").acting_as(&admin).await.assert_ok();
 
     Ok(())
 }
@@ -134,6 +157,18 @@ async fn members_pages_only_show_their_own_company(app: Application) -> laravel:
         .has_count("invitations", 0);
 
     assert_cannot_reach(&app, &s.alpha_user, "/beta/settings/users").await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn company_codes_must_be_url_slugs(_app: Application) -> laravel::Result<()> {
+    for code in ["favicon.ico", "Alpha", "al pha", "a/b", "-alpha", "alpha-", ""] {
+        let created = create!(Company::factory() { code: code }).await;
+        assert!(created.is_err(), "code {code:?} was accepted");
+    }
+
+    create!(Company::factory() { code: "north-2" }).await?;
 
     Ok(())
 }

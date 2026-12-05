@@ -3,7 +3,7 @@ use laravel::http::middleware::{PreventRequestForgery, ValidateSignature};
 use laravel::prelude::*;
 
 use crate::http::handlers::{dashboard, home, invitation_logins, invitations, passwords, sessions, settings};
-use crate::http::middleware::{ensure_company_member, record_audit_actor};
+use crate::http::middleware::{ensure_company_member, record_audit_actor, redirect_inertia_guests};
 
 pub fn routes(route: &mut Router) {
     route.middleware(RedirectIfAuthenticated).group(|route| {
@@ -21,16 +21,19 @@ pub fn routes(route: &mut Router) {
         route.get("/invitations/{invitation}/login", invitation_logins::show);
     });
 
-    route.middleware((Authenticate, record_audit_actor)).group(|route| {
+    let signed_in = (redirect_inertia_guests, Authenticate, record_audit_actor);
+    route.middleware(signed_in).group(|route| {
         route.get("/", home::show);
         route.post("/logout", sessions::destroy);
 
+        // No route may be `/{company}` alone: routes match before files in `public/`, so it would
+        // catch `/favicon.ico` and send guests to login with the file as their intended URL.
         route
             .prefix("/{company}")
             .middleware(ensure_company_member)
             .scope_bindings()
             .group(|route| {
-                route.get("/", dashboard::show);
+                route.get("/dashboard", dashboard::show);
                 route.get("/settings/users", settings::users::index);
                 route.post("/settings/users", settings::users::store);
                 route.post("/settings/group-assignments", settings::group_assignments::store);

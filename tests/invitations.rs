@@ -97,7 +97,10 @@ async fn inviting_an_existing_account_sends_an_invitation_without_adding_them(ap
     });
     mail.assert_queued_times::<CompanyInvitation>(2);
     assert_eq!(Invitation::query().count().await?, 2);
-    app.get("/alpha").acting_as(&s.beta_user).await.assert_forbidden();
+    app.get("/alpha/dashboard")
+        .acting_as(&s.beta_user)
+        .await
+        .assert_forbidden();
 
     // Someone already in the company can't be invited again.
     app.post("/alpha/settings/users")
@@ -131,7 +134,10 @@ async fn an_existing_account_must_log_in_to_accept(app: Application) -> laravel:
 
     // A guest can't accept for the account.
     app.post(&link).form([("name", "x")]).await.assert_redirect();
-    app.get("/alpha").acting_as(&s.beta_user).await.assert_forbidden();
+    app.get("/alpha/dashboard")
+        .acting_as(&s.beta_user)
+        .await
+        .assert_forbidden();
 
     // "Log in to accept" goes to the login page and comes back to the invitation afterwards.
     let to_login = app.get(&login_link).await;
@@ -168,9 +174,9 @@ async fn the_invited_account_accepts_while_logged_in(app: Application) -> larave
         .with_ip([198, 51, 100, 20])
         .form([("name", "")])
         .await
-        .assert_redirect_to("/alpha");
+        .assert_redirect_to("/alpha/dashboard");
 
-    app.get("/alpha").acting_as(&s.beta_user).await.assert_ok();
+    app.get("/alpha/dashboard").acting_as(&s.beta_user).await.assert_ok();
     let joined = AuditLog::query()
         .filter(AuditLog::event.eq("user.joined") & AuditLog::record_id.eq(s.beta_user.id))
         .first_or_fail()
@@ -208,8 +214,11 @@ async fn another_account_cannot_accept(app: Application) -> laravel::Result<()> 
         .form([("name", "")])
         .await
         .assert_forbidden();
-    app.get("/alpha").acting_as(&s.beta_user).await.assert_forbidden();
-    app.get("/alpha").acting_as(&other).await.assert_forbidden();
+    app.get("/alpha/dashboard")
+        .acting_as(&s.beta_user)
+        .await
+        .assert_forbidden();
+    app.get("/alpha/dashboard").acting_as(&other).await.assert_forbidden();
 
     Ok(())
 }
@@ -234,7 +243,7 @@ async fn accepting_creates_the_account_and_logs_in(app: Application) -> laravel:
             ("password_confirmation", "a-good-password"),
         ])
         .await
-        .assert_redirect_to("/alpha")
+        .assert_redirect_to("/alpha/dashboard")
         .assert_authenticated();
 
     let user = User::query()
@@ -242,8 +251,11 @@ async fn accepting_creates_the_account_and_logs_in(app: Application) -> laravel:
         .first()
         .await?
         .expect("user");
-    app.get("/").acting_as(&user).await.assert_redirect_to("/alpha");
-    app.get("/beta").acting_as(&user).await.assert_forbidden();
+    app.get("/")
+        .acting_as(&user)
+        .await
+        .assert_redirect_to("/alpha/dashboard");
+    app.get("/beta/dashboard").acting_as(&user).await.assert_forbidden();
 
     app.post(&link)
         .form([
@@ -331,7 +343,10 @@ async fn a_new_account_invitation_does_not_replace_a_logged_in_session(app: Appl
             .await?
             .is_none()
     );
-    app.get("/alpha").acting_as(&s.beta_user).await.assert_forbidden();
+    app.get("/alpha/dashboard")
+        .acting_as(&s.beta_user)
+        .await
+        .assert_forbidden();
 
     Ok(())
 }
