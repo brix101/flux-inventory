@@ -6,7 +6,7 @@ Laravel Rust is a beta (0.2.0 installed; first released 2026-12-01). Pin the ver
 
 **Money and quantities (every sprint):** exact decimals only (Postgres `NUMERIC`, Rust `Decimal`), never floats. Amounts, line totals and taxes have 2 decimals (centavos); unit prices and costs have 4; quantities have 3. Round half up (0.005 → 0.01) once per line, then add up the rounded lines, so the printed lines always add up to the printed total. JSON carries amounts as strings; React only formats them (`₱1,234.50`, in the company's currency) and never calculates totals.
 
-**Every sprint is done when:** migrations run on a fresh `docker compose down -v && docker compose up -d`, all tests from earlier sprints still pass, and the sprint's **Test** items pass. From Sprint 1 on, every feature also needs a company-isolation test (company B's data is never visible or editable from company A) and a permission test (refused without the permission, allowed with it). From Sprint 4 on, new screens use the shared list and record pages and add their menu entry in `resources/js/lib/navigation.ts`. From Sprint 6 on, every new list gets Export (the same query as the page).
+**Every sprint is done when:** migrations run on a fresh `docker compose down -v && docker compose up -d`, all tests from earlier sprints still pass, and the sprint's **Test** items pass. From Sprint 1 on, every feature also needs a company-isolation test (company B's data is never visible or editable from company A) and a permission test (refused without the permission, allowed with it). From Sprint 4 on, new screens use the shared list and record pages and add their menu entry in `resources/js/lib/navigation.ts`. From Sprint 7 on, every new list gets Export (the same query as the page).
 
 ---
 
@@ -25,7 +25,7 @@ App lives in this repo on `main`, at the root. The old TypeScript code is in git
 
 Notes
 - Tests don't need their own database: `refresh_database` makes numbered copies (`flux_1`, `flux_2`, …) of the dev database per test.
-- Laravel Rust has no SMTP mailer built in, so Mailpit was dropped. Dev mail uses `MAIL_MAILER=log`; production uses Resend (built in), set up in Sprint 17.
+- Laravel Rust has no SMTP mailer built in, so Mailpit was dropped. Dev mail uses `MAIL_MAILER=log`; production uses Resend (built in), set up in Sprint 18.
 
 ```yaml
 # docker-compose.yml
@@ -60,7 +60,7 @@ volumes:
 - [x] Company switcher in the top bar (links to the same page in the other company); invite a user by email (link expires after 7 days; only super admins can invite until Sprint 2 adds `users:manage`)
 - [x] App shell: sidebar, user menu, dark mode (port from the current `app-sidebar.tsx`)
 - [ ] Check the pages by hand in a browser (login, switcher, members, invite link from the log)
-- [x] **Test:** a user in two companies switches between them and sees only that company's data; opening `/{company}/...` for a company you're not in returns 403; the isolation test helper (`tests/support`) is written once here and reused by every later sprint (the `/{alpha}/products/{beta's product}` → 404 check lands with products in Sprint 5)
+- [x] **Test:** a user in two companies switches between them and sees only that company's data; opening `/{company}/...` for a company you're not in returns 403; the isolation test helper (`tests/support`) is written once here and reused by every later sprint (products are shared, so Sprint 5 checks instead that another company's product settings never show)
 
 ## Sprint 2 — Access groups per company (Odoo-style)
 
@@ -70,7 +70,7 @@ A user can be in **any number of groups** in each company, like Odoo (for exampl
 - [x] Effective permissions = every permission from the user's groups in the active company, including the groups they imply, then add granted overrides and remove denied ones
 - [x] Reuse the permission names from `packages/contracts/src/permissions/index.ts`; add `catalog:edit`, `quotations:*` (including `quotations:view-all`), `customers:*`, `pricelists:*`, `audit:view`
 - [x] A new company gets default groups, one set per app: Inventory (User, Manager), Purchase (User, Manager), Sales (User: own documents, User: all documents, Manager), Settings (Administrator), plus Viewer (read only everywhere). Call `access::create_default_groups` wherever a company is created
-- [ ] Record rule for "own documents": Sales "User: own documents" only lists and opens quotations where they are the salesperson. The groups exist now (only "all documents" and up have `quotations:view-all`); the scope itself lands in Sprint 14
+- [ ] Record rule for "own documents": Sales "User: own documents" only lists and opens quotations where they are the salesperson. The groups exist now (only "all documents" and up have `quotations:view-all`); the scope itself lands in Sprint 15
 - [x] Load permissions once per request with no cache shared between requests (`#[laravel::once]`; fixes the never-cleared cache in `PermissionService.ts:22`)
 - [x] Send the user's permissions to React (`auth.permissions`, `useCan()`) to hide buttons; the server still checks every action (`CompanyPolicy::allows`)
 - [x] Admin → Users (needs `users:view`; changes need `users:manage`): list users in the active company with their groups; click a user to open an editable form. Replaces the Sprint 1 Members page (invites moved here)
@@ -86,16 +86,16 @@ A user can be in **any number of groups** in each company, like Odoo (for exampl
 
 Odoo-style history ("chatter"): each record page shows who created it and who changed what, in words people read.
 
-- [x] Table `audit_logs`: company (empty for shared catalog edits), user id and a copy of their name, event (`created`, `updated`, `deleted` or a named one such as `user.access_changed`), the record that changed and the record whose history shows it (a quotation line shows on its quotation), `changes` jsonb as readable values (`[{field: "Status", old: "Draft", new: "Sent"}]`), request id, IP, created_at. No foreign keys, so deleting a user or company can't touch the log
+- [x] Table `audit_logs`: company (for shared records like products, the company the edit was made from; the record's page shows it in every company, Sprint 5), user id and a copy of their name, event (`created`, `updated`, `deleted` or a named one such as `user.access_changed`), the record that changed and the record whose history shows it (a quotation line shows on its quotation), `changes` jsonb as readable values (`[{field: "Status", old: "Draft", new: "Sent"}]`), request id, IP, created_at. No foreign keys, so deleting a user or company can't touch the log
 - [x] Each audited model lists the fields it tracks, with a label each, and how to show a value (a customer id becomes the customer's name). Fields not listed (passwords, tokens, `updated_at`) are never logged
 - [x] One entry per record per save: `audit::transaction` collects the model events and named changes made inside it, merges them per record, and writes them before commit. A save that changes nothing writes nothing; a failed save writes nothing
-- [x] A Postgres trigger refuses UPDATE, DELETE and TRUNCATE on `audit_logs`, whatever database user runs them (a superuser or the table owner can still drop it: run the app as a non-owner role, Sprint 17)
+- [x] A Postgres trigger refuses UPDATE, DELETE and TRUNCATE on `audit_logs`, whatever database user runs them (a superuser or the table owner can still drop it: run the app as a non-owner role, Sprint 18)
 - [x] Don't use bulk update or insert calls on audited models (they skip the model events)
 - [x] Named changes on the Sprint 2 admin screens: a user's groups and overrides (`user.access_changed`, on the user's history in that company), a group's permissions and included groups (on the group's history), invitations sent and accepted
 - [x] History panel on record pages (who and when, "Status: Draft → Sent", "Created by Ana · 2 Dec"), loaded after the page as a deferred prop; first used on the user and group pages
 - [x] Admin → Audit log (needs `audit:view`): every entry in the company, filtered by user, event, record type and date, paginated
 - [x] `document_sequences` per company with yearly reset → `PO-2026-00001`, `QT-2026-00001`
-- [x] **Test:** an edit writes one entry with readable values; an edit that changes nothing writes none; a transaction that fails leaves no entry; `UPDATE audit_logs` is refused; one save of a user's groups and overrides gives one entry; company A's log never shows company B's entries; 50 numbers fetched at the same time are all different (tests share one connection, so this runs them one after another; check real concurrency against a database in Sprint 7); each company counts from 00001
+- [x] **Test:** an edit writes one entry with readable values; an edit that changes nothing writes none; a transaction that fails leaves no entry; `UPDATE audit_logs` is refused; one save of a user's groups and overrides gives one entry; company A's log never shows company B's entries; 50 numbers fetched at the same time are all different (tests share one connection, so this runs them one after another; check real concurrency against a database in Sprint 8); each company counts from 00001
 
 ## Sprint 4 — UI shell and shared pages
 
@@ -104,17 +104,17 @@ Every later screen is built from these pieces: the sidebar by app, the list page
 - [x] Sidebar by app (shadcn sidebar, `collapsible="icon"`, a sheet on mobile): company switcher at the top, Dashboard (first, not gated: it is the company home), then one collapsible section per app (Settings now: Users, Groups, Audit log; Inventory, Purchase, Sales and Contacts get entries as their screens land, never before), user menu at the bottom only. The current app's section is open and the current item highlighted, both from the URL. Lucide icons, no per-app colours
 - [x] Menus are defined once (`resources/js/lib/navigation.ts`), each item with the permission it needs; a section with no allowed items is hidden. Hiding is only UI: handlers still check `CompanyPolicy::allows`
 - [x] Top bar: breadcrumbs from the menu plus the record ("Settings / Users / Ana Reyes"), and a ⌘K button on the right; no notifications bell yet
-- [x] ⌘K (Ctrl+K) command palette: jump to any page in the user's menu, or switch company; searching records comes with the records (Sprint 5 on)
+- [x] ⌘K (Ctrl+K) command palette: jump to any page in the user's menu, or switch company; searching records comes in Sprint 6 (products), contacts in Sprint 9
 - [x] Shared props add the current company's `currency` and `timezone`
-- [x] List page: title row with the main button (+ New, + Invite), toolbar with search and filter chips (+ Filter), sortable columns, row checkboxes with a bulk action bar ("2 selected [Add to group]"; selection covers the current page only), Previous/Next pagination, an empty state with "Clear filters"; clicking a row opens the record. Group by comes with Products in Sprint 5
+- [x] List page: title row with the main button (+ New, + Invite), toolbar with search and filter chips (+ Filter), sortable columns, row checkboxes with a bulk action bar ("2 selected [Add to group]"; selection covers the current page only), Previous/Next pagination, an empty state with "Clear filters"; clicking a row opens the record. Group by comes in Sprint 6
 - [x] Search, filters, sort and page live in the URL (`?search=ana&group=3&sort=-name&page=2`), so back and bookmarks work. The server filters, sorts and paginates (`#[laravel::query]`, so `?sort=bogus` is ignored), 50 per page, and page links keep the filters
 - [x] Users, Groups and Audit log move onto the list page; inviting moves into a dialog behind "+ Invite"; pending invitations stay as a small section under the Users table
-- [x] Record page: breadcrumbs, a header with action buttons and an optional status bar (Draft ▸ Confirmed ▸ Received, display only), the form in the middle, and the History panel on the right on wide screens, below the form on narrow ones (Notes and Attachments join it in Sprint 9)
+- [x] Record page: breadcrumbs, a header with action buttons and an optional status bar (Draft ▸ Confirmed ▸ Received, display only), the form in the middle, and the History panel on the right on wide screens, below the form on narrow ones (Notes and Attachments join it in Sprint 10)
 - [x] The user and group pages move onto the record page
-- [x] Shared form fields: money input (a string in and out, the company's currency symbol, 2 decimals for amounts or 4 for prices and costs, no JS arithmetic), quantity input (3 decimals, unit after it), date field (`YYYY-MM-DD`, "today" in the company's timezone), record picker (searchable, over options the page sends; server search comes with products in Sprint 5). The record picker replaces the "add member" select on the group page
+- [x] Shared form fields: money input (a string in and out, the company's currency symbol, 2 decimals for amounts or 4 for prices and costs, no JS arithmetic), quantity input (3 decimals, unit after it), date field (`YYYY-MM-DD`, "today" in the company's timezone), record picker (searchable, over options the page sends; server search comes with products in Sprint 6). The record picker replaces the "add member" select on the group page
 - [x] Money formatter (`resources/js/lib/money.ts`): shows an amount string in the company's currency (`₱1,234.50`) without turning it into a JS number
 - [x] Feedback: a confirm dialog for destructive actions (delete a group, remove a member), success and error toasts from flash, a warning before leaving a form with unsaved changes, the progress bar in the theme colour, skeletons while deferred props load, empty states
-- [x] One Error page for 403, 404, 419, 500 and 503 (a 419 on an Inertia form goes back with "This page expired"; 0.2.0 has no maintenance mode, so a 503 page is a Sprint 17 deployment item): plain message, "Back" and "Go to dashboard", light and dark mode, works without shared props
+- [x] One Error page for 403, 404, 419, 500 and 503 (a 419 on an Inertia form goes back with "This page expired"; 0.2.0 has no maintenance mode, so a 503 page is a Sprint 18 deployment item): plain message, "Back" and "Go to dashboard", light and dark mode, works without shared props
 - [x] Frontend unit tests for pure helpers (`npm test` → `vp test`), run in CI with the other checks
 - [x] Check the pages by hand in a browser (the sidebar as ana, carl and dana; mobile sheet; ⌘K; Users filters and the back button; user and group pages wide and narrow; leaving a changed form; a 404 and a 403)
 - [x] **Test:** carl (no `users:view`) gets 403 on Users; shared props carry Alpha's currency and timezone on Alpha's pages and Beta's on Beta's; Users list: search by name and by email, filter by group, sort by name descending, page 2 keeps the filters in its links; filtering Alpha's Users by a Beta group id shows nobody; `?sort=bogus` renders the page; Groups list search and app filter work; audit log filters still work; an unknown URL renders the `Error` page with 404 and another company's page renders it with 403
@@ -122,79 +122,100 @@ Every later screen is built from these pieces: the sidebar by app, the list page
 
 ## Sprint 5 — Shared product catalog
 
-- [ ] Shared tables (no `company_id`): `categories` (tree), `units`, `products`. One product is one SKU (no Odoo-style attribute variants): name, SKU (unique everywhere), barcode, category, type, stock unit, default purchase unit, description, active. Stock, PO lines and quotation lines all point at `product_id`; if sizes or colours are ever needed, an optional product group is added on top without moving data
-- [ ] Product types: Stocked (has stock and moves) and Service (delivery, labour; can go on POs and quotations but never touches stock)
-- [ ] Units of measure like Odoo: unit categories (count, weight, volume) and `units` with a factor to the category's reference unit (pcs; Box of 100 = 100 pcs; Sack 50 kg = 50 kg); a product has a stock unit and a default purchase unit from the same category; quantities can have 3 decimals so loose goods work in kg or litres
-- [ ] Every company sees the whole catalog. Table `company_products`: per company, per product: active (hides it in that company only), average cost (per stock unit), sale price, reorder level, purchase unit if different from the shared default. A company with no row yet uses the defaults (active, no price set); the row is created the first time the company changes a setting
-- [ ] Creating a product checks SKU and barcode against the whole catalog first, so the same item isn't entered twice
-- [ ] Editing a shared product needs `catalog:edit`; per-company settings need `products:edit`
-- [ ] Product list, detail and new-product screens (port the current products pages and category select)
-- [ ] Numbered pages on the shared list page (`components/list/pagination.tsx`, `lib/list-query.ts`), turned on per list: "1–50 of 1,240", page numbers ("1 2 3 … 25") and Previous/Next, from the framework's counting paginator (`paginate`: `total`, `last_page`, `links`)
-- [ ] Page size select (25 / 50 / 100) kept in the URL (`?per_page=100`); the server takes only those values, anything else falls back to 50; changing the page size goes back to page 1
-- [ ] Products uses numbered pages, and Users and Groups switch to them too (small tables). The audit log keeps its cursor Previous/Next (counting a huge log is slow); the big move and ledger tables decide one by one when they land
-- [ ] Dev seeder: about 150 realistic products across several categories, using `ProductFactory`, enough to show numbered pages at 25 and 50 per page; seeding stays fast (a few seconds) and repeatable:
+- [ ] Shared tables (no `company_id`): `unit_categories`, `units`, `categories` (tree), `products`; per company: `company_products`. One product is one SKU (no Odoo-style attribute variants). Stock, PO lines and quotation lines all point at `product_id`; if sizes or colours are ever needed, an optional product group is added on top without moving data
+- [ ] `products`: name, SKU, barcode (optional), category (optional), type, stock unit, default purchase unit, description, active. Composite foreign keys `(unit_category_id, unit_id)` keep both units in the product's unit category
+- [ ] SKU typed by the user, up to 64 characters, unique across the whole catalog ignoring case (archived products count); barcode optional, letters and digits, unique when present. Creating or editing checks both first and names the product that already has it ("Already used by Hex bolt M8 (archived)"); unique indexes back both
+- [ ] Product types: Stocked (has stock and moves) and Service (delivery, labour; can go on POs and quotations but never touches stock, and has no reorder level)
+- [ ] Units of measure like Odoo: unit categories Count, Weight, Volume and Length with their reference units (pcs, kg, L, m), created by the migration and not editable; `units` with a factor to the reference unit (`NUMERIC(14,6)`, above 0: Box of 100 = 100 pcs, Sack 50 kg = 50 kg, g = 0.001 kg). A unit's factor and category can change only while nothing uses it (make a new unit instead); reference units can't be changed or deleted. Quantities have 3 decimals so loose goods work in kg or litres
+- [ ] Categories: a tree of any depth, shown as a path ("Hardware / Fasteners"); names unique under the same parent; a category can't move under itself or its children; one with products or subcategories can't be deleted
+- [ ] Every company sees the whole catalog. `company_products` per company and product: active (hides it in that company only), average cost (`NUMERIC(14,4)` per stock unit, default 0; typed by hand as an opening cost until Sprint 8 locks it), sale price (`NUMERIC(14,4)` per stock unit, empty until set), reorder level (`NUMERIC(14,3)`, stock unit), purchase unit if different from the shared default (same unit category). A company with no row uses the defaults; the row is created the first time the company changes a setting
+- [ ] No relationship from `Company` to products, categories or units: with one, `scope_bindings` would 404 a product the company has no row for
+- [ ] Products are archived, never deleted: Archive (all companies) needs `catalog:edit`; Hide in this company needs `products:delete`. Both still open and keep their history; lists show active products unless the status filter says otherwise
+- [ ] Permissions (no new ones): creating a product needs `products:create`; shared fields and units need `catalog:edit`; this company's settings need `products:edit`; categories need `categories:*`; viewing units needs `products:view`
+- [ ] Menu Inventory → Products, Categories, Units of measure. Products list: search name, SKU and barcode; filters category (with its subcategories), type and status (Active, Hidden here, Archived, All); sort by name, SKU and sale price; this company's sale price in its currency. Product page: the shared details ("All companies") and this company's settings as two forms, plus History. New-product page: shared details only. Categories and Units: list and record page each
+- [ ] History of shared records: an edit to a product, category or unit is logged in the company it was made from (only that company's Audit log shows it) and shows on the record's page in every company, with the person's name but not their company (`audit::SHARED_RECORD_TYPES`). A company's product settings are logged in that company only and show only on its product page; the first save lists only what was set. Events `product.archived`, `product.restored`, `product.hidden`, `product.shown`; record types `product`, `product_settings`, `category`, `unit` in the audit log filters
+- [ ] Dev seeder: about 150 realistic products across a two-level category tree, using `ProductFactory` with fixed name lists, enough to fill several pages at 25 and 50 per page (Sprint 6); seeding stays fast (a few seconds) and repeatable:
   - both types, Stocked and Service
   - several units, including a pack unit (Box of 100) and a weight unit (kg)
   - unique SKUs, and barcodes on some
   - sale prices and costs with 2 to 4 decimals
-  - a few inactive (archived) products
+  - a few archived products, and a few hidden in Beta only
   - per-company settings for Alpha and Beta so their lists differ (for example a reorder level and a sale price in only one company)
-- [ ] **Test (numbered pages):** `per_page` 25, 50 and 100 each give that many rows, and `?per_page=7` or `?per_page=abc` gives 50; the total and every page link keep the search, filters, sort and page size; the list URL builder resets the page to 1 when the page size changes (frontend unit test); the last page shows the remaining rows and no Next; a page past the end renders no rows with the real total; Alpha's Users total counts only Alpha's members, never Beta's; the audit log still pages by cursor
-- [ ] **Test:** a unit from another category (kg for a product counted in pcs) is refused; a new product appears in every company; a duplicate SKU or barcode is refused; a service product can't get stock; company A deactivating a product doesn't hide it in company B; a price set in A doesn't change B's; a user without `catalog:edit` can't rename a shared product; audit rows appear for both shared and per-company edits; the dev seeder (`app.seed(seeders::database)`) gives more than 100 products and the product list's first page shows 50
+- [ ] Check the pages by hand in a browser (Products list search and filters; a product as ben in Beta after ana edits it in Alpha; Archive and Hide here; the categories tree; units)
+- [ ] **Test:** a product created in Alpha appears in Beta's list and opens there with no settings row; a duplicate SKU (in other letter case, or of an archived product) or barcode is refused; a unit from another category (kg for a product counted in pcs) is refused, for the stock unit, the purchase unit and a company's purchase unit; changing the factor of a unit in use is refused; a category can't move under its own child; a service product refuses a reorder level; Alpha hiding a product doesn't hide it in Beta, archiving hides it in both; a price set in Alpha doesn't change Beta's; a price of `0.1235` is stored exactly and `1.23456` is refused; without `catalog:edit` a user can't rename or archive a shared product, without `products:edit` can't set a price, without `products:create` can't create, without `categories:edit` can't rename a category; an Alpha-only user gets 403 on Beta's product page and on `PUT /beta/products/{id}/settings`
+- [ ] **Test (history):** renaming a product writes one entry in the editing company's log; Beta's product page shows Alpha's rename (with the person's name) but Beta's Audit log doesn't; Alpha's price change shows on Alpha's product page and log and never in Beta; the first settings save lists only the price that was set; archiving writes `product.archived`; the dev seeder (`app.seed(seeders::database)`) gives more than 100 products and the product list's first page shows 50
 
-## Sprint 6 — Product images and Excel export
+## Sprint 6 — List upgrades
 
-- [ ] Image optimizer, shared by every uploaded image (Sprint 9 reuses it for attachments): a queued job using the `image` crate that writes WebP versions at the sizes it's given; re-encoding also strips photo metadata such as GPS
-- [ ] One main image per product (shared by every company; changing it needs `catalog:edit`): JPEG, PNG or WebP up to 5 MB, stored on the private disk (local now, a private Cloudflare R2 bucket from Sprint 17); the image optimizer makes 96 px and 512 px WebP versions; the history shows "Image: changed"; replacing deletes the old files
+Numbered pages, page size, Group by and record search on the shared list page and record picker, for every list so far.
+
+- [ ] Numbered pages on the shared list page (`components/list/pagination.tsx`, `lib/list-query.ts`), turned on per list: "1–50 of 1,240", page numbers ("1 2 3 … 25") and Previous/Next, from the framework's counting paginator (`paginate`: `total`, `last_page`, `links`)
+- [ ] Page size select (25 / 50 / 100) kept in the URL (`?per_page=100`); the server takes only those values, anything else falls back to 50; changing the page size goes back to page 1
+- [ ] Products, Categories and Units use numbered pages, and Users and Groups switch to them too (small tables). The audit log keeps its cursor Previous/Next (counting a huge log is slow); the big move and ledger tables decide one by one when they land
+- [ ] Group by on the shared list page, turned on per list with the fields it offers: Products by category and by type, Units by unit category, Groups by app. Kept in the URL (`?group_by=category`); the server takes only the list's own fields (anything else means no grouping); changing it goes back to page 1. The audit log has none
+- [ ] Grouping is done by the server: rows are ordered by the group first, then the chosen sort, and paged as usual (a group can run over to the next page). Each page shows a header row before a group's first row on that page: the group's name ("Hardware / Fasteners", "No category") and its count across all pages, from one counting query with the same filters; React never counts. Headers start expanded; clicking one collapses it on this page only (not kept in the URL)
+- [ ] Product search on the server: `/{company}/products/search?q=` (`products:view`): name, SKU or barcode, active in this company and not archived, an exact SKU or barcode first, at most 20, as picker options (name, SKU as the second line)
+- [ ] Record picker server mode: given a search URL instead of options, it asks the server as you type (debounced) and keeps showing the chosen record's name; first used by the stock screens (Sprint 8)
+- [ ] ⌘K record search: from 2 characters, the palette also lists matching products (up to 5, for users with `products:view`) and opens the product page; contacts join it in Sprint 9
+- [ ] Check the pages by hand in a browser (page numbers and page size on Products, Users and Groups; Products grouped by category over several pages; ⌘K finding a product by SKU and by barcode)
+- [ ] **Test (numbered pages):** `per_page` 25, 50 and 100 each give that many rows, and `?per_page=7` or `?per_page=abc` gives 50; the total and every page link keep the search, filters, sort, page size and group by; the list URL builder resets the page to 1 when the page size or group by changes (frontend unit test); the last page shows the remaining rows and no Next; a page past the end renders no rows with the real total; Alpha's Users total counts only Alpha's members, never Beta's; the audit log still pages by cursor
+- [ ] **Test (group by):** Products grouped by category come ordered by category, then by the sort; each group's count equals its rows across all pages, and the counts add up to the total; a group that runs over to page 2 shows its header on both pages with the same count; grouping keeps the search and filters (counts shrink with them); `?group_by=bogus` renders the list ungrouped; products with no category form one "No category" group; Alpha's hidden products don't count in Alpha's groups but do in Beta's
+- [ ] **Test (search):** a product is found by part of its name, by SKU and by its exact barcode; an archived product and one hidden in this company aren't found; at most 20 results; a user without `products:view` gets 403; an Alpha-only user gets 403 on Beta's search; ⌘K's search results are only products for a user with `products:view`
+
+## Sprint 7 — Product images and Excel export
+
+- [ ] Image optimizer, shared by every uploaded image (Sprint 10 reuses it for attachments): a queued job using the `image` crate that writes WebP versions at the sizes it's given; re-encoding also strips photo metadata such as GPS
+- [ ] One main image per product (shared by every company; changing it needs `catalog:edit`): JPEG, PNG or WebP up to 5 MB, stored on the private disk (local now, a private Cloudflare R2 bucket from Sprint 18); the image optimizer makes 96 px and 512 px WebP versions; the history shows "Image: changed"; replacing deletes the old files
 - [ ] Images are served by `/{company}/products/{product}/image/{size}` (company member with `products:view`) at 96 px or 512 px only, never the original, with a version in the URL so browsers cache them; a package-icon placeholder when there's no image; never on the public disk
 - [ ] **Test:** an SVG or an 8 MB image is refused; a user without `catalog:edit` can't change the image; the same image shows in company A and B; a guest gets redirected to login; the image optimizer writes both sizes; a 4000 px photo upload produces only the smaller versions for display; the product list returns only 96 px images, never the original; replacing the image deletes the old files and changes the URL's version
 - [ ] Dev seeder: a main image on some products (a few small generated images run through the image optimizer), so the list shows both images and placeholders
-- [ ] Export on the shared list page (needs the list's view permission plus a new `data:export`, given to every Manager group and Administrator): downloads exactly the current search, filters and sort, all pages, as `.xlsx`; up to 10,000 rows (more is refused with "narrow the filters" until Sprint 19 queues them). Each list's page and export use one query function
+- [ ] Export on the shared list page (needs the list's view permission plus a new `data:export`, given to every Manager group and Administrator): downloads exactly the current search, filters and sort, all pages, as `.xlsx`; up to 10,000 rows (more is refused with "narrow the filters" until Sprint 20 queues them). Each list's page and export use one query function
 - [ ] Excel cells (`src/export.rs`, `rust_xlsxwriter`): amounts, prices and quantities as numbers formatted `#,##0.00`, `#,##0.0000` and `#,##0.000`, with the currency in the column header; each value goes from its exact decimal text to the nearest double, never through arithmetic; totals are the server's rounded totals, not formulas; SKU, barcode and document numbers as text; dates as Excel dates in the company's timezone (the header names it); text never becomes a formula
 - [ ] Each export writes a `data.exported` history entry in the company's audit log: what was exported, the filters in words, the row count
 - [ ] Users, Groups, Audit log and Products get Export
 - [ ] **Test (export):** the file has the same rows, in the same order, as the page with `?search=…&sort=-name` (all pages); 999,999,999,999.99, 0.10 and a cost of 3.3333 read back from the file equal the exact decimals; amount, price and quantity cells have 2, 4 and 3 decimal formats; SKU `00123` stays text; a cell `=1+1` stays text; a timestamp at 2027-03-31 16:30 UTC shows 2027-04-01 00:30 for an Asia/Manila company; a user without `data:export` gets 403 and one without the list's view permission gets 403; Alpha's export never contains Beta's rows; 10,001 rows are refused; one export writes one `data.exported` entry
 
-## Sprint 7 — Stock
+## Sprint 8 — Stock
 
 - [ ] Per-company tables: `warehouses`, `locations`, `stock_levels`, `stock_moves`; quantities `NUMERIC(14,3)` (the current schema uses integers, which breaks for kg or litres)
 - [ ] Composite foreign keys `(company_id, location_id)` so a move can't point at another company's location
 - [ ] Carry over the current check constraints: no negative stock, reserved ≤ quantity, a move needs a direction, no move to the same location
 - [ ] Every stock change goes through one stock engine function: lock the stock rows (`FOR UPDATE`), write the move, update the level, write the audit row, all in one transaction
-- [ ] Each stock move keeps the unit cost it moved at and the company's average cost after it (`NUMERIC(14,4)`), so the stock value on any past date can be rebuilt (Sprint 19 valuation, Sprint 20 trend)
+- [ ] Each stock move keeps the unit cost it moved at and the company's average cost after it (`NUMERIC(14,4)`), so the stock value on any past date can be rebuilt (Sprint 20 valuation, Sprint 21 trend)
 - [ ] Screens: stock by location, receive or adjust (with a reason), transfer between locations, move history
+- [ ] Once a product has stock moves in any company, its type, unit category and stock unit can't change; once it has moves in a company, that company's average cost changes only through moves
 - [ ] Dev seeder: a warehouse with a few locations for Alpha and Beta, and stock levels and moves for the seeded Stocked products, written through the stock engine (so history and average cost are real)
-- [ ] **Test:** two transfers of the last 5 units at the same time leave exactly one succeeding; you can't adjust stock below zero; you can't move stock into another company's location
+- [ ] **Test:** two transfers of the last 5 units at the same time leave exactly one succeeding; you can't adjust stock below zero; you can't move stock into another company's location; a service product can't get stock; changing the stock unit or type of a product with moves is refused, and so is typing a new average cost in a company where it has moves
 
-## Sprint 8 — Shared contacts
+## Sprint 9 — Shared contacts
 
 - [ ] Shared contacts like Odoo's partners: one `partners` table for all companies (name, tax id, email, phone, address; flagged supplier and/or customer), plus `company_partners` per company (active, payment terms, notes). Creating a contact checks tax id and email first, so the same supplier isn't entered twice. Editing the shared details needs a new `partners:edit` permission; per-company terms need `suppliers:edit` / `customers:edit`. Each company's lists, documents and history stay its own
-- [ ] Contacts list and form (shared details plus this company's terms), with search by name, tax id and email
-- [ ] History panel on the contact page; editing shared details writes an entry with no company, shown in every company that uses the contact
+- [ ] Contacts list and form (shared details plus this company's terms), with search by name, tax id and email; contacts join the ⌘K record search (Sprint 6)
+- [ ] History panel on the contact page; editing shared details is logged in the company it was made from and shows on the contact page in every company (as products, Sprint 5)
 - [ ] **Test:** a contact created in A appears in B; B's payment terms don't change A's; a duplicate tax id or email is refused; a user without `partners:edit` can't change the shared name; editing B's terms never shows in A's history
 
-## Sprint 9 — Notes and attachments
+## Sprint 10 — Notes and attachments
 
 - [ ] `notes` per company: record type and id, body, author (id and a copy of the name), created_at; a trigger refuses UPDATE and DELETE, so a posted note can't be changed
 - [ ] `attachments` per company: record type and id, optional note, original name, stored path (`companies/{id}/attachments/{uuid}.{ext}`), file type, size, uploaded by/at, removed by/at; same private disk as product images; nothing is public
 - [ ] Uploads: JPEG, PNG, WebP or PDF, checked by content (no SVG or HTML); up to 10 MB each, 10 per upload; uploading needs the record's edit permission
-- [ ] Image attachments (JPEG, PNG, WebP) go through the Sprint 6 image optimizer: a 256 px WebP preview for the history panel and a 1600 px WebP "view" version for opening; the original is kept only for "Download original" (evidence such as check photos); PDFs are stored as uploaded
+- [ ] Image attachments (JPEG, PNG, WebP) go through the Sprint 7 image optimizer: a 256 px WebP preview for the history panel and a 1600 px WebP "view" version for opening; the original is kept only for "Download original" (evidence such as check photos); PDFs are stored as uploaded
 - [ ] Viewing and downloading go through `/{company}/attachments/{attachment}`, which checks company membership and the record's view permission; lists and the history panel only ever load previews, never originals
 - [ ] Removing an attachment hides it and keeps the file; the history shows who removed what; only a super admin can delete the file for good
 - [ ] History panel: notes and changes in one timeline; a note's attachments show under it (image previews, PDF chips); a note box with file upload, like Odoo's "Log note". First on products and contacts; POs, payments and quotations get it as they're built
 - [ ] **Test:** a note can't be edited or deleted (no route; the trigger refuses SQL); a 12 MB file, an SVG and a renamed .exe are refused; a user without the record's view permission gets 403 on download; company B's attachment returns 404 from company A; a removed attachment leaves the list but stays in the history and on disk; notes and files from company A never show in company B's history of a shared product; a 4000 px photo upload produces the 256 px and 1600 px versions; the history panel returns only previews; downloading the original returns the exact uploaded file; a page with 20 image attachments loads only previews
 
-## Sprint 10 — Purchase orders and requisitions
+## Sprint 11 — Purchase orders and requisitions
 
 - [ ] `supplier_products` (Odoo's vendor list, per company): supplier, their product code, price per purchase unit, minimum quantity, lead time in days; a new PO line fills in unit and price from it
 - [ ] `requisitions` + lines; `purchase_orders` + lines (money `NUMERIC(14,2)`, unit price `NUMERIC(14,4)`); numbers unique per company (`PO-2026-00001`), not across all companies
 - [ ] PO lines are ordered in a purchase unit (5 × Box of 100) and keep a copy of its factor when the PO is approved, so changing the unit later doesn't change old POs; unit price is per purchase unit
-- [ ] PO flow: draft → approved → partially received → received, or cancelled; `received_by` is no longer required on the PO (it's required now, which blocks draft POs; it moves to the receipt in Sprint 11)
+- [ ] PO flow: draft → approved → partially received → received, or cancelled; `received_by` is no longer required on the PO (it's required now, which blocks draft POs; it moves to the receipt in Sprint 12)
 - [ ] Turn an approved requisition into one PO per supplier
 - [ ] POs have an expected date, filled in from the supplier's lead time and editable until received
 - [ ] **Test:** a PO line picks up the supplier's price and unit; approving copies the unit factor and a later unit change doesn't alter it; an approved requisition with two suppliers makes two POs; a user without `purchase-orders:approve` can't approve; each step writes a `po.*` history entry
 
-## Sprint 11 — Receiving
+## Sprint 12 — Receiving
 
 - [ ] Receipts: each delivery is its own document (number, date, received by, destination location, lines with quantity in the PO line's unit); confirming it converts to the stock unit and creates stock moves through the stock engine; what's left stays open as a backorder for the next delivery, or the buyer closes it as "no backorder"
 - [ ] Weighed or measured goods: a per-company tolerance (e.g. 2%) lets a receipt go slightly over the ordered quantity; anything above the tolerance is refused
@@ -202,7 +223,7 @@ Every later screen is built from these pieces: the sidebar by app, the list page
 - [ ] Average cost: each receipt recalculates the company's cost for the product: (on hand × current cost + received × price paid, both in stock units) ÷ new on hand; the history shows "Cost: 10.00 → 10.40"
 - [ ] **Test:** receive 6 of 10, then 4 → stock +10 and status received; 5 × Box of 100 received → stock +500 pcs; 100 kg ordered with a 2% tolerance: 101.5 kg is accepted, 103 kg is refused; closing with "no backorder" after 6 of 10 marks the PO received; receiving 10 at 12.00 onto 10 at 10.00 sets the average cost to 11.00; a service line is never received into stock; a cancelled PO can't be received
 
-## Sprint 12 — Pricelists and taxes
+## Sprint 13 — Pricelists and taxes
 
 - [ ] Per-company `pricelists` + `pricelist_items` (fixed price or % discount, min quantity, valid dates)
 - [ ] Per-company `taxes` (name, rate, active, default for sales or purchases); a product can set its own default tax per company; each quotation and PO line has exactly one tax (or none), and totals show a breakdown per rate
@@ -210,7 +231,7 @@ Every later screen is built from these pieces: the sidebar by app, the list page
 - [ ] Screens: pricelists with their rules, taxes, and a product's per-company default tax
 - [ ] **Test:** a rule with min quantity 10 applies at 10 and not at 9; an expired rule is ignored; a % discount and a fixed price give the right unit price; a product's default tax is used when the line has none chosen; company B can't use company A's pricelist or tax
 
-## Sprint 13 — Supplier payments
+## Sprint 14 — Supplier payments
 
 - [ ] `supplier_payments` per company: number (`PAY-2026-00001`), PO, supplier, date, amount (`NUMERIC(14,2)`), method (check, bank transfer, cash, e-wallet such as GCash or Maya, other), check number, bank and check date (required for checks), reference, supplier invoice number, paid by, memo, voided at/by/reason. One payment pays one PO; a check covering several POs is entered once per PO with the same check number
 - [ ] A PO can be paid in parts, before or after receiving (deposits allowed); payments that aren't voided can't add up to more than the PO total (with taxes). Payment status (unpaid / partly paid / paid) is calculated from them and shown next to the receiving status
@@ -220,9 +241,9 @@ Every later screen is built from these pieces: the sidebar by app, the list page
 - [ ] History: `po.payment_recorded` and `po.payment_voided` on the PO; the payment's own page has its history
 - [ ] **Test:** paying 600.00 then 400.00 on a 1,000.00 PO goes partly paid → paid; 333.33 + 333.33 + 333.34 counts as exactly paid; paying more than what's left is refused; a check without a number or check date is refused; voiding a payment sets the PO back to partly paid and keeps the payment listed; a cancelled PO can't be paid; a user without `purchase-orders:pay` is refused; company B can't see or pay company A's PO
 
-## Sprint 14 — Quotations
+## Sprint 15 — Quotations
 
-- [ ] Customers are the shared contacts from Sprint 8; prices come from Sprint 12's pricelists and taxes
+- [ ] Customers are the shared contacts from Sprint 9; prices come from Sprint 13's pricelists and taxes
 - [ ] One `sales_orders` table for quotations and orders: number, customer, pricelist, valid_until, state, revision, totals; money is always in the company's currency (no exchange rates)
 - [ ] States: draft → sent → confirmed, or cancelled / expired
 - [ ] Lines copy the price, discount and tax when added, so later price changes don't alter old quotations; the server calculates all totals (the client sends only product, quantity and discount)
@@ -230,16 +251,16 @@ Every later screen is built from these pieces: the sidebar by app, the list page
 - [ ] PDF (queued job) and email to the customer (choose a mail provider; dev logs emails); duplicate a quotation
 - [ ] **Test:** changing a product price doesn't change an existing quotation; totals the client sends are ignored; editing after sending keeps revision 1 as sent and the email shows revision 2; a user without `quotations:send` can't send
 
-## Sprint 15 — Confirm and deliver
+## Sprint 16 — Confirm and deliver
 
 - [ ] Confirm = in one transaction: lock the stock rows, reserve the quantities (`stock_levels.reserved`), state becomes confirmed, audit event
 - [ ] If stock is short: confirm anyway and offer to create a requisition for the missing quantity
 - [ ] Deliver: stock engine moves stock out and releases the reservation; partial deliveries allowed
 - [ ] Scheduled job: past `valid_until` → expired; cancelling a confirmed order releases its reservations
-- [ ] Dashboard: open quotations, low stock, POs waiting to be received (cards and charts come in Sprint 20)
+- [ ] Dashboard: open quotations, low stock, POs waiting to be received (cards and charts come in Sprint 21)
 - [ ] **Test:** two orders confirmed at the same time can't reserve more than is in stock; cancelling releases exactly what was reserved; a shortage creates a requisition with the right quantity; the expiry job only touches quotations in the sent state
 
-## Sprint 16 — Transfers between companies
+## Sprint 17 — Transfers between companies
 
 - [ ] Inter-company transfer document: company A sends products from one of its locations to company B; it has a delivery side (A) and a receipt side (B), numbered in each company (`IT-2026-00001`)
 - [ ] A's confirmation moves stock out of A (through the stock engine, into an "in transit" state); B receives it fully or partly, and what isn't received stays open on both sides
@@ -247,13 +268,13 @@ Every later screen is built from these pieces: the sidebar by app, the list page
 - [ ] Needs `stock-movements:transfer` in A to send and `stock-movements:create` in B to receive; each side only sees its own half and its own history
 - [ ] **Test:** sending 10 lowers A's stock by 10 and B's only rises when B receives; B receiving 6 of 10 leaves 4 in transit; a user only in A can't receive in B; B's average cost uses the transfer price; cancelling before receipt puts the stock back in A
 
-## Sprint 17 — Deploy to Railway
+## Sprint 18 — Deploy to Railway
 
 Production runs on Railway, built from a Dockerfile, before any real data moves in.
 
 - [ ] Multi-stage `Dockerfile`: a Rust stage on the toolchain from `rust-toolchain.toml` (1.100.1) runs `cargo build --release --locked` (with `CARGO_BUILD_BUILD_DIR` set inside the image, since `.cargo/config.toml` points at a shared local folder); a Node stage runs `npm ci && npm run build`; a slim Debian runtime stage holds only the binary, `public/` (with `public/build`), `resources/views/` and an empty `storage/`, runs as a non-root user, and sets `SERVER_HOST=0.0.0.0` and `SERVER_PORT` from Railway's `PORT`
 - [ ] `.dockerignore`: `target/`, `node_modules/`, `public/build`, `public/hot`, `storage/` contents, `.env*`, `.git`
-- [ ] Railway project from the same image, three services: `web` (the binary, serves the app), `worker` (`flux queue:work`, for the image optimizer, queued mail and, from Sprint 19, large exports) and `scheduler` (`flux schedule:work`, for Sprint 19's export cleanup and later tasks, which runs `schedule:run` every minute; a Railway cron service can't run every minute and the scheduler doesn't backfill missed minutes). One instance of each; the scheduled tasks use `on_one_runner` anyway
+- [ ] Railway project from the same image, three services: `web` (the binary, serves the app), `worker` (`flux queue:work`, for the image optimizer, queued mail and, from Sprint 20, large exports) and `scheduler` (`flux schedule:work`, for Sprint 20's export cleanup and later tasks, which runs `schedule:run` every minute; a Railway cron service can't run every minute and the scheduler doesn't backfill missed minutes). One instance of each; the scheduled tasks use `on_one_runner` anyway
 - [ ] Railway Postgres 18 (private network only, no public TCP proxy); queue, sessions and cache on the database (`QUEUE_CONNECTION=database`, `SESSION_DRIVER=database`, `CACHE_STORE=database`), so no Redis
 - [ ] Production env vars, shared by the three services: `APP_ENV=production`, `APP_DEBUG=false`, a new `APP_KEY` (`flux key:generate --show`, never the dev one), `APP_URL` (the HTTPS domain), `DATABASE_URL` (the app's role, below), `LOG_FORMAT=json`, `MAIL_MAILER=resend` with `RESEND_API_KEY` and a verified `MAIL_FROM_ADDRESS` for invitations, the storage bucket's `AWS_*` variables
 - [ ] Migrations on deploy: the `web` service's pre-deploy command runs `flux migrate --force` as the owner role (`DATABASE_URL=$MIGRATE_DATABASE_URL`); a failed migration stops the deploy and the old version keeps serving. Never `migrate:fresh` or the dev seeder in production
@@ -262,13 +283,13 @@ Production runs on Railway, built from a Dockerfile, before any real data moves 
 - [ ] The app runs as a database role that isn't the table owner (`flux_app`: `SELECT, INSERT, UPDATE, DELETE` on tables and `USAGE` on sequences through default privileges, no `TRUNCATE`, no `UPDATE`/`DELETE` on `audit_logs`), so it can't drop or bypass the audit trigger; the owner role only runs migrations. The one-time SQL that creates the role lives in the repo
 - [ ] Trusted proxies: trust Railway's edge only (`trust_proxies(["*"])`, since the services are reachable only through it), so `request.ip()` is the client's address and URLs are `https://`; the framework keeps any incoming `X-Request-Id`, so if Railway's edge passes a client's through, the audit middleware replaces it with its own id
 - [ ] `TrustHosts` set to the production domain (and Railway's generated domain until the real one is live); `APP_URL` matches it
-- [ ] Maintenance: 0.2.0 has no maintenance mode, so a global middleware answers every route except `/up` with the 503 Error page while `APP_MAINTENANCE=true` (used for the data migration runs and the final freeze, Sprint 18)
-- [ ] Storage: Railway volumes attach to one service only, and `web` and `worker` both read and write the files, so uploaded images, attachments and (from Sprint 19) export files go to a private Cloudflare R2 bucket through the framework's `s3` disk (add the `s3` Cargo feature, `FILESYSTEM_DISK=s3`, `AWS_ENDPOINT` set to R2's endpoint, R2 access keys in `AWS_*`); files are still served only through the app's routes, never public URLs. Dev and tests keep the local private disk
-- [ ] Backups: Railway's scheduled backups on the Postgres volume (daily, kept 7 days, and weekly, kept 4 weeks), plus a `pg_dump` before each data migration run (Sprint 18); restore one backup into a new database once to prove it works
+- [ ] Maintenance: 0.2.0 has no maintenance mode, so a global middleware answers every route except `/up` with the 503 Error page while `APP_MAINTENANCE=true` (used for the data migration runs and the final freeze, Sprint 19)
+- [ ] Storage: Railway volumes attach to one service only, and `web` and `worker` both read and write the files, so uploaded images, attachments and (from Sprint 20) export files go to a private Cloudflare R2 bucket through the framework's `s3` disk (add the `s3` Cargo feature, `FILESYSTEM_DISK=s3`, `AWS_ENDPOINT` set to R2's endpoint, R2 access keys in `AWS_*`); files are still served only through the app's routes, never public URLs. Dev and tests keep the local private disk
+- [ ] Backups: Railway's scheduled backups on the Postgres volume (daily, kept 7 days, and weekly, kept 4 weeks), plus a `pg_dump` before each data migration run (Sprint 19); restore one backup into a new database once to prove it works
 - [ ] CI builds the Docker image on every push and pull request (no push to a registry); Railway's GitHub integration deploys `main` automatically, only after CI is green ("wait for CI"); rolling back is Railway's redeploy of the previous build
 - [ ] **Test (deploy):** the image builds and the container starts against a fresh Postgres 18; migrations run on it with `migrate --force`; `/up` answers 200 and Railway's health check passes; login works over HTTPS (secure session cookie, `https://` links, the client's IP in the login rate limit and audit entries); as `flux_app`, `UPDATE`, `DELETE` and `TRUNCATE` on `audit_logs` are refused and so is dropping the trigger; an uploaded product image is optimized by the `worker`, lands in R2 and is shown by `web`; an Excel export downloads from `web`; a client-sent `X-Request-Id` doesn't reach the audit log; a request for another host is refused; with `APP_MAINTENANCE=true` pages answer 503 and `/up` still 200; an invitation email arrives through the mail provider
 
-## Sprint 18 — Move the data and switch over
+## Sprint 19 — Move the data and switch over
 
 - [ ] Before each migration run against production: maintenance mode on (`APP_MAINTENANCE=true`), then a `pg_dump` of the database
 - [ ] Migration command reads the old database and creates one company for its data (the current tables have no `company_id`)
@@ -279,12 +300,12 @@ Production runs on Railway, built from a Dockerfile, before any real data moves 
 - [ ] Run both apps side by side for a week, freeze the old one, run a final migration, switch over
 - [ ] **Test:** row counts match per table; stock per product per location matches the old app; a test user logs in with their old email and gets the right access
 
-## Sprint 19 — Reports and large exports
+## Sprint 20 — Reports and large exports
 
 Read-only report pages on the shared list page: filters in the URL, every figure from the server, Export to Excel. A report can combine several of the user's companies.
 
 - [ ] Reports section in the menu; each report shows only to users holding its view permission
-- [ ] Stock valuation (`stock-levels:view`): per product, location or category: on hand, average cost, value (quantity × cost, rounded per line); as of now or any past date (from the move costs kept since Sprint 7); stock in transit between companies is its own row
+- [ ] Stock valuation (`stock-levels:view`): per product, location or category: on hand, average cost, value (quantity × cost, rounded per line); as of now or any past date (from the move costs kept since Sprint 8); stock in transit between companies is its own row
 - [ ] Reorder (`stock-levels:view`): products at or below their reorder level: on hand, reserved, on order (open PO lines, in stock units), reorder level, shortfall
 - [ ] Purchases (`purchase-orders:view`): approved POs (not cancelled) for a period, grouped by supplier, product, category or month: quantity ordered and received (stock units), untaxed amount, tax, total
 - [ ] Open POs and backorders (`purchase-orders:view`): every PO line still to receive: PO, supplier, product, ordered, received, remaining, order date, days open
@@ -303,14 +324,14 @@ Read-only report pages on the shared list page: filters in the URL, every figure
 - [ ] **Test (combined):** a user in Alpha only asking for `?companies=beta` gets 403, and so does a Beta member without the report's permission in Beta; a super admin can combine any companies; the picker lists only allowed companies; Alpha + Beta subtotals each equal that company's own report and the grand total is their sum; with Beta in USD there are two grand totals (PHP, USD) and no mixed one; a move at 20:00 UTC on 31 March counts in April for Alpha (Asia/Manila) and March for Beta (UTC); Alpha sending 10 to Beta changes neither Purchases nor Sales, combined valuation shows the 10 once as in transit before Beta receives and once in Beta after
 - [ ] **Test (large exports):** with the threshold lowered in the test, a bigger export dispatches the job and returns no file; the job writes every row, in the page's order, and marks it ready; another user gets 404 on the download; Beta's export URL from Alpha gets 404; after losing `data:export` the owner gets 403; a failed job marks the export failed; the cleanup task deletes files older than 7 days and marks them expired; a combined export writes one `data.exported` entry in Alpha and one in Beta and none in Gamma; exact money values survive in the queued file too; on Railway, a queued export completes in the `worker`, its file lands in R2 and downloads from `web`
 
-## Sprint 20 — Dashboard with charts
+## Sprint 21 — Dashboard with charts
 
 - [ ] The Dashboard becomes cards, each sent and shown only when the user holds its permission; a user with none sees a short welcome
 - [ ] Figures: stock value and products below reorder (`stock-levels:view`); open POs (count and amount), POs waiting to be received, receipts due this week and supplier balances due (`purchase-orders:view`); sales this month vs last month with % change (`quotations:view-all`); open quotations, count and amount (`quotations:view`, own-documents users see only theirs)
 - [ ] Charts (shadcn `chart`, added with the CLI): stock value at each month end for 12 months, purchases vs sales per month for 12 months, top 5 products by sales this month
-- [ ] Every figure comes from the Sprint 19 report queries, and each card links to its report or list with the same filters
+- [ ] Every figure comes from the Sprint 20 report queries, and each card links to its report or list with the same filters
 - [ ] Chart points carry `value` (the exact string, shown in tiles, tooltips and legends through the money formatter) and `plot` (a number for drawing and axis ticks only, never shown as an amount or added up in React); percentages come from the server as text
-- [ ] "This company / My companies": My companies uses the Sprint 19 company check; a card shows only if the user holds its permission in every chosen company; money is totalled per currency; months are each company's local months
+- [ ] "This company / My companies": My companies uses the Sprint 20 company check; a card shows only if the user holds its permission in every chosen company; money is totalled per currency; months are each company's local months
 - [ ] Each card is a deferred prop in its own group with `.rescue()`, a skeleton while loading and "Couldn't load" on failure; indexes on `(company_id, date)` for moves, POs and orders; no cache or summary tables unless a card takes over 500 ms on a seeded year of data
 - [ ] **Test:** Alpha's cards never include Beta's figures; My companies with a company the user can't see in gets 403; carl (Inventory only) gets stock cards and no purchase or sales props; the stock value card equals the Stock valuation report total, and this month's sales equal the Sales report for this month; amounts in props are strings; an order at 23:30 Manila on the last day of the month counts in that month; a failing card doesn't stop the others loading
 - [ ] **Test (frontend):** tooltips and tiles show the `value` string, never `plot`; the chart data helper keeps `1234.50` exact
@@ -319,21 +340,29 @@ Read-only report pages on the shared list page: filters in the URL, every figure
 
 ## Open questions
 
-- [x] Suppliers and customers shared across companies, or per company? **Shared** (one `partners` list, per-company terms; Sprint 8)
-- [x] One tax rate per line, or several? **One** (per-company taxes; Sprint 12)
+- [x] Suppliers and customers shared across companies, or per company? **Shared** (one `partners` list, per-company terms; Sprint 9)
+- [x] One tax rate per line, or several? **One** (per-company taxes; Sprint 13)
 - [x] One currency per company, or several? **One**, the company's currency
-- [x] Stock transfers between companies? **Yes** (Sprint 16)
-- [x] Supplier bills as their own document? **No**, payments are recorded on the PO (Sprint 13)
+- [x] Stock transfers between companies? **Yes** (Sprint 17)
+- [x] Supplier bills as their own document? **No**, payments are recorded on the PO (Sprint 14)
 - [x] One payment for several POs? **Not now**; a check covering several POs is entered once per PO with the same check number
-- [x] Product images? **One shared main image** per product, same in every company (Sprint 6); a gallery maybe later
+- [x] Product images? **One shared main image** per product, same in every company (Sprint 7); a gallery maybe later
 - [x] Sprint length (assumed: 2 weeks)
-- [x] Export format? **Excel (`.xlsx`) only**, no CSV (Sprint 6)
-- [x] PDF reports? **No**; the quotation PDF (Sprint 14) is the only PDF
+- [x] Can products be deleted? **No, only archived**: Archive (all companies, `catalog:edit`) or Hide in this company (`products:delete`) (Sprint 5)
+- [x] Categories? **A tree of any depth**, optional on a product; filtering by a category includes its subcategories (Sprint 5)
+- [x] Can a unit's factor change? **Only while nothing uses it**; otherwise make a new unit. The unit categories (Count, Weight, Volume, Length) are fixed (Sprint 5)
+- [x] SKU? **Typed by the user**, unique across the catalog ignoring case (Sprint 5)
+- [x] Who adds products? **`products:create`**; editing a shared product needs `catalog:edit` (Sprint 5)
+- [x] Where do edits to shared records show? **In the Audit log of the company they were made from**, and on the record's page in every company, with the person's name but not their company (Sprint 5)
+- [x] Average cost by hand? **Yes, as an opening cost**, until the product has stock moves in that company (Sprints 5 and 8)
+- [x] Group by, page numbers and record search? **Yes**, in their own sprint (Sprint 6)
+- [x] Export format? **Excel (`.xlsx`) only**, no CSV (Sprint 7)
+- [x] PDF reports? **No**; the quotation PDF (Sprint 15) is the only PDF
 - [x] Scheduled or emailed reports? **No**, not now
-- [x] Who can export and see reports? **`data:export`** (Managers and Administrator) to export, plus each area's view permission; no `reports:view` (Sprints 6 and 18)
-- [x] Reports across companies? **Yes**, only companies where the user holds the report's permission; one that isn't allowed refuses the report with 403 rather than being dropped; different currencies get one total per currency, no conversion (Sprint 19)
-- [x] Are exports logged? **Yes**, a `data.exported` entry in each included company's log (Sprints 6 and 18)
-- [x] How big exports reach the user? **The Exports page**, no email; files kept 7 days (Sprint 19)
-- [x] Dashboard across companies? **"My companies"**, and a card shows only if the user holds its permission in every chosen company (Sprint 20)
-- [x] Stock value on a past date? **Moves keep their cost from Sprint 7**; moves brought over in Sprint 18 have none, so value history starts at cutover
-- [x] Where does production run? **Railway**, built from a Dockerfile: `web`, `worker` and `scheduler` services from one image, Railway Postgres, a private Cloudflare R2 bucket for files (the framework's `s3` disk), Resend for mail, deploys from `main` after CI is green with Railway's redeploy for rollback (Sprint 17)
+- [x] Who can export and see reports? **`data:export`** (Managers and Administrator) to export, plus each area's view permission; no `reports:view` (Sprints 7 and 20)
+- [x] Reports across companies? **Yes**, only companies where the user holds the report's permission; one that isn't allowed refuses the report with 403 rather than being dropped; different currencies get one total per currency, no conversion (Sprint 20)
+- [x] Are exports logged? **Yes**, a `data.exported` entry in each included company's log (Sprints 7 and 20)
+- [x] How big exports reach the user? **The Exports page**, no email; files kept 7 days (Sprint 20)
+- [x] Dashboard across companies? **"My companies"**, and a card shows only if the user holds its permission in every chosen company (Sprint 21)
+- [x] Stock value on a past date? **Moves keep their cost from Sprint 8**; moves brought over in Sprint 19 have none, so value history starts at cutover
+- [x] Where does production run? **Railway**, built from a Dockerfile: `web`, `worker` and `scheduler` services from one image, Railway Postgres, a private Cloudflare R2 bucket for files (the framework's `s3` disk), Resend for mail, deploys from `main` after CI is green with Railway's redeploy for rollback (Sprint 18)

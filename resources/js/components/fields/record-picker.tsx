@@ -15,7 +15,7 @@ export interface RecordOption {
 }
 
 interface Props {
-    /** The records to pick from, sent by the page. Server search comes with products (Sprint 5). */
+    /** The records to pick from, sent by the page. Server search comes with products (Sprint 6). */
     options: RecordOption[];
     value: number | null;
     onChange: (value: number | null) => void;
