@@ -30,3 +30,5 @@ Checked 2026-12-05 against the docs bundled with `laravel-rust` 0.2.0 and 6 test
 - The skeleton's `users.id` is a big integer (`id()`), not a UUID. Keep big integers for all tables (the framework's default; simpler bindings and factories) unless there's a reason to expose unguessable ids. Scoped bindings and policies already block guessing other companies' ids.
 
 **Locking** (Sprint 8): add a test that runs two real transactions at once (outside the test transaction, e.g. a console command or a test using a second connection) to confirm the second waits.
+
+**Locking the shared product row** (Sprints 8 and 12): `CompanyProduct::locked_for` takes `FOR UPDATE` on the shared `products` row, so every company's settings save for that product waits on it. When one transaction locks several products (receiving a PO with many lines), lock them in `product_id` order so two receipts can't deadlock each other. Consider `for no key update` instead: it still serializes the settings saves but doesn't block inserts of rows that reference the product (stock moves, PO lines) through their foreign keys.
