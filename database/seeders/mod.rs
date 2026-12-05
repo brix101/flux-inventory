@@ -22,6 +22,16 @@ pub async fn database() -> laravel::Result<()> {
         email: "ben@flux.test",
     })
     .await?;
+    let carl = create!(User::factory() {
+        name: "Carl Santos",
+        email: "carl@flux.test",
+    })
+    .await?;
+    let dana = create!(User::factory() {
+        name: "Dana Lim",
+        email: "dana@flux.test",
+    })
+    .await?;
 
     let alpha = create!(Company::factory() { name: "Alpha Trading", code: "alpha" }).await?;
     let beta = create!(Company::factory() { name: "Beta Supply", code: "beta" }).await?;
@@ -31,12 +41,15 @@ pub async fn database() -> laravel::Result<()> {
         .attach([
             (&admin, joined!(CompanyUser { is_default: true })),
             (&ana, joined!(CompanyUser { is_default: true })),
+            (&carl, joined!(CompanyUser { is_default: true })),
+            (&dana, joined!(CompanyUser { is_default: true })),
         ])
         .await?;
     beta.users()
         .attach([
             (&ana, joined!(CompanyUser { is_default: false })),
             (&ben, joined!(CompanyUser { is_default: true })),
+            (&dana, joined!(CompanyUser { is_default: false })),
         ])
         .await?;
 
@@ -46,6 +59,9 @@ pub async fn database() -> laravel::Result<()> {
     put_in_groups(&alpha, &ana, &[ADMINISTRATOR, "sales_manager", "inventory_user"]).await?;
     put_in_groups(&beta, &ana, &["sales_own", "inventory_user"]).await?;
     put_in_groups(&beta, &ben, &[ADMINISTRATOR, "inventory_manager", "purchase_manager"]).await?;
+    put_in_groups(&alpha, &carl, &["sales_all", "inventory_user"]).await?;
+    put_in_groups(&alpha, &dana, &["inventory_manager", "purchase_user"]).await?;
+    put_in_groups(&beta, &dana, &["sales_manager", "inventory_user"]).await?;
 
     Ok(())
 }
