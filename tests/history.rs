@@ -99,7 +99,44 @@ async fn a_nested_audit_transaction_joins_the_outer_entry(_app: Application) -> 
             .0
             .contains(&change("Name", Some("Viewer"), Some("Readers")))
     );
-    assert!(logs[before].changes.0.contains(&change("Level", Some("0"), Some("5"))));
+    assert!(
+        logs[before]
+            .changes
+            .0
+            .contains(&change("Level", Some("Level 0"), Some("Level 5")))
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_group_level_change_reads_as_level_n(app: Application) -> laravel::Result<()> {
+    let s = two_companies().await?;
+    let admin = admin_of(&s.alpha).await?;
+    let inventory_user = group(&s.alpha, "inventory_user").await?;
+    assert_eq!(inventory_user.level, 1);
+    let permissions = inventory_user
+        .permissions()
+        .get()
+        .await?
+        .into_iter()
+        .map(|p| p.permission)
+        .collect::<Vec<_>>();
+    let before = entries("group", inventory_user.id).await?.len();
+
+    app.put(format!("/alpha/settings/groups/{}", inventory_user.id))
+        .acting_as(&admin)
+        .json(json!({ "name": "User", "app": "inventory", "level": 3, "permissions": permissions, "implies": [] }))
+        .await
+        .assert_redirect();
+
+    let logs = entries("group", inventory_user.id).await?;
+    assert_eq!(logs.len(), before + 1);
+    assert_eq!(logs[before].event, "updated");
+    assert_eq!(
+        logs[before].changes.0,
+        vec![change("Level", Some("Level 1"), Some("Level 3"))]
+    );
 
     Ok(())
 }

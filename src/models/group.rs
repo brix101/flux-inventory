@@ -60,6 +60,7 @@ impl Audited for Group {
         let text = format.readable(value);
         Ok(match column {
             "app" => text.map(|key| App::from_key(&key).map_or(key, |app| app.label().to_owned())),
+            "level" => text.map(|level| format!("Level {level}")),
             _ => text,
         })
     }
