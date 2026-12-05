@@ -84,7 +84,7 @@ async fn numbers_fetched_at_the_same_time_are_all_different(app: Application) ->
     // Each task runs its own transaction. The test harness gives a test a single database
     // connection, so these run one after another here: this checks that every transaction
     // gets its own number, not that Postgres blocks a second caller. That needs two real
-    // connections (see the Sprint 5 locking note in docs/decisions/framework-spikes.md).
+    // connections (see the Sprint 6 locking note in docs/decisions/framework-spikes.md).
     let handles: Vec<_> = (0..50)
         .map(|_| {
             let company = s.alpha.clone();
