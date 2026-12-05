@@ -1,10 +1,16 @@
 import '../css/app.css';
 import { createInertiaApp, router } from '@inertiajs/react';
 
+import { listenForFlashToasts } from '@/lib/flash';
+
+if (typeof window !== 'undefined') {
+    listenForFlashToasts();
+}
+
 void createInertiaApp({
     serverHead: true,
     progress: {
-        color: '#F53003',
+        color: 'var(--primary)',
     },
 });
 

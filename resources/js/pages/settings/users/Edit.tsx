@@ -1,9 +1,10 @@
-import { Link, router } from '@inertiajs/react';
-import { ArrowLeftIcon } from 'lucide-react';
+import { router } from '@inertiajs/react';
 import { useState } from 'react';
 import { toast } from 'sonner';
 
 import { HistoryPanel } from '@/components/history-panel';
+import { RecordHeader } from '@/components/record/record-header';
+import { RecordPage } from '@/components/record/record-page';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
@@ -12,6 +13,7 @@ import { Field, FieldLabel } from '@/components/ui/field';
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
 import { AppLayout } from '@/layouts/app-layout';
 import type { AppOption, Company, GroupSummary, HistoryEntry, PermissionOption, Person } from '@/types';
 
@@ -41,68 +43,70 @@ const appLabel = (apps: AppOption[], key: string) =>
 
 export default function UsersEdit(props: Props) {
     const { company, member, canManage } = props;
+    // Both forms live here, so switching tabs keeps what was changed and leaving warns about either.
+    const access = useAccessRights(props);
+    const overrides = useOverrides(props);
+    useUnsavedChanges(access.isDirty || overrides.isDirty);
 
     return (
-        <AppLayout title={member.name}>
-            <div className="flex items-center gap-3">
-                <Button
-                    variant="ghost"
-                    size="icon"
-                    render={<Link href={`/${company.code}/settings/users`} />}
-                    aria-label="Back to users"
-                >
-                    <ArrowLeftIcon />
-                </Button>
-                <div className="grid leading-tight">
-                    <span className="font-medium">{member.name}</span>
-                    <span className="text-sm text-muted-foreground">{member.email}</span>
-                </div>
-            </div>
-
-            <Tabs defaultValue="access">
-                <TabsList>
-                    <TabsTrigger value="access">Access rights</TabsTrigger>
-                    <TabsTrigger value="overrides">Overrides</TabsTrigger>
-                    <TabsTrigger value="effective">Effective permissions</TabsTrigger>
-                </TabsList>
-                <TabsContent value="access">
-                    <AccessRights {...props} readOnly={!canManage} />
-                </TabsContent>
-                <TabsContent value="overrides">
-                    <Overrides {...props} readOnly={!canManage} />
-                </TabsContent>
-                <TabsContent value="effective">
-                    <EffectivePermissions {...props} />
-                </TabsContent>
-            </Tabs>
-
-            <HistoryPanel history={props.history} timeZone={company.timezone} />
+        <AppLayout title={member.name} breadcrumbs={[{ label: member.name }]}>
+            <RecordPage
+                header={<RecordHeader title={member.name} description={member.email} />}
+                aside={<HistoryPanel history={props.history} timeZone={company.timezone} />}
+            >
+                <Tabs defaultValue="access">
+                    <TabsList>
+                        <TabsTrigger value="access">Access rights</TabsTrigger>
+                        <TabsTrigger value="overrides">Overrides</TabsTrigger>
+                        <TabsTrigger value="effective">Effective permissions</TabsTrigger>
+                    </TabsList>
+                    <TabsContent value="access">
+                        <AccessRights {...props} form={access} readOnly={!canManage} />
+                    </TabsContent>
+                    <TabsContent value="overrides">
+                        <Overrides {...props} form={overrides} readOnly={!canManage} />
+                    </TabsContent>
+                    <TabsContent value="effective">
+                        <EffectivePermissions {...props} />
+                    </TabsContent>
+                </Tabs>
+            </RecordPage>
         </AppLayout>
     );
 }
 
-function AccessRights({ company, member, groups, memberGroupIds, apps, readOnly }: Props & { readOnly: boolean }) {
-    const appGroups = (app: string) => groups.filter((group) => group.app === app).sort((a, b) => a.level - b.level);
-    const otherGroups = groups.filter((group) => group.app === null);
-
+/** The person's level per app and their other groups, as the page loaded them. */
+function savedAccess({ groups, memberGroupIds, apps }: Props) {
     // Like Odoo: one level per app. If somehow in several, show the highest.
-    const [levels, setLevels] = useState<Record<string, string>>(() =>
-        Object.fromEntries(
-            apps.map((app) => {
-                const chosen = appGroups(app.key).filter((group) => memberGroupIds.includes(group.id));
-                return [app.key, String(chosen.at(-1)?.id ?? '')];
-            }),
-        ),
+    const levels: Record<string, string> = Object.fromEntries(
+        apps.map((app) => {
+            const chosen = groups
+                .filter((group) => group.app === app.key && memberGroupIds.includes(group.id))
+                .sort((a, b) => a.level - b.level);
+            return [app.key, String(chosen.at(-1)?.id ?? '')];
+        }),
     );
-    const [others, setOthers] = useState<number[]>(() =>
-        otherGroups.filter((group) => memberGroupIds.includes(group.id)).map((group) => group.id),
-    );
+    const others = groups
+        .filter((group) => group.app === null && memberGroupIds.includes(group.id))
+        .map((group) => group.id);
+
+    return { levels, others };
+}
+
+function useAccessRights(props: Props) {
+    const saved = savedAccess(props);
+    const [levels, setLevels] = useState(saved.levels);
+    const [others, setOthers] = useState(saved.others);
     const [processing, setProcessing] = useState(false);
+    const isDirty =
+        Object.keys(saved.levels).some((app) => levels[app] !== saved.levels[app]) ||
+        others.length !== saved.others.length ||
+        others.some((id) => !saved.others.includes(id));
 
     const save = () => {
         const groupIds = [...Object.values(levels).filter(Boolean).map(Number), ...others];
         router.put(
-            `/${company.code}/settings/users/${member.id}/groups`,
+            `/${props.company.code}/settings/users/${props.member.id}/groups`,
             { group_ids: groupIds },
             {
                 preserveScroll: true,
@@ -113,6 +117,51 @@ function AccessRights({ company, member, groups, memberGroupIds, apps, readOnly 
         );
     };
 
+    return { levels, setLevels, others, setOthers, processing, isDirty, save };
+}
+
+function savedOverrides({ effective }: Props): Record<string, OverrideChoice> {
+    return Object.fromEntries(
+        effective.map((row) => [row.name, row.override === null ? 'inherit' : row.override ? 'grant' : 'deny']),
+    );
+}
+
+function useOverrides(props: Props) {
+    const saved = savedOverrides(props);
+    const [choices, setChoices] = useState(saved);
+    const [processing, setProcessing] = useState(false);
+    const isDirty = Object.entries(choices).some(([name, choice]) => saved[name] !== choice);
+
+    const save = () => {
+        const pick = (choice: OverrideChoice) =>
+            Object.entries(choices)
+                .filter(([, value]) => value === choice)
+                .map(([name]) => name);
+        router.put(
+            `/${props.company.code}/settings/users/${props.member.id}/overrides`,
+            { granted: pick('grant'), denied: pick('deny') },
+            {
+                preserveScroll: true,
+                onStart: () => setProcessing(true),
+                onFinish: () => setProcessing(false),
+                onError: (errors) => toast.error(Object.values(errors)[0]),
+            },
+        );
+    };
+
+    return { choices, setChoices, processing, isDirty, save };
+}
+
+function AccessRights({
+    groups,
+    apps,
+    form,
+    readOnly,
+}: Props & { form: ReturnType<typeof useAccessRights>; readOnly: boolean }) {
+    const appGroups = (app: string) => groups.filter((group) => group.app === app).sort((a, b) => a.level - b.level);
+    const otherGroups = groups.filter((group) => group.app === null);
+    const { levels, setLevels, others, setOthers } = form;
+
     return (
         <Card>
             <CardHeader>
@@ -121,7 +170,7 @@ function AccessRights({ company, member, groups, memberGroupIds, apps, readOnly 
                     Pick a level for each app. A higher level includes everything the lower ones give.
                 </CardDescription>
             </CardHeader>
-            <CardContent className="grid gap-6 md:grid-cols-2">
+            <CardContent className="grid gap-6 xl:grid-cols-2">
                 <div className="flex flex-col gap-4">
                     {apps.map((app) => (
                         <Field key={app.key} orientation="horizontal" className="justify-between">
@@ -165,7 +214,7 @@ function AccessRights({ company, member, groups, memberGroupIds, apps, readOnly 
             </CardContent>
             {!readOnly && (
                 <CardFooter>
-                    <Button onClick={save} disabled={processing}>
+                    <Button onClick={form.save} disabled={form.processing}>
                         Save access rights
                     </Button>
                 </CardFooter>
@@ -174,31 +223,17 @@ function AccessRights({ company, member, groups, memberGroupIds, apps, readOnly 
     );
 }
 
-function Overrides({ company, member, permissions, effective, apps, readOnly }: Props & { readOnly: boolean }) {
-    const [choices, setChoices] = useState<Record<string, OverrideChoice>>(() =>
-        Object.fromEntries(
-            effective.map((row) => [row.name, row.override === null ? 'inherit' : row.override ? 'grant' : 'deny']),
-        ),
-    );
-    const [processing, setProcessing] = useState(false);
+function Overrides({
+    company,
+    member,
+    permissions,
+    effective,
+    apps,
+    form,
+    readOnly,
+}: Props & { form: ReturnType<typeof useOverrides>; readOnly: boolean }) {
+    const { choices, setChoices } = form;
     const fromGroups = new Set(effective.filter((row) => row.groups.length > 0).map((row) => row.name));
-
-    const save = () => {
-        const pick = (choice: OverrideChoice) =>
-            Object.entries(choices)
-                .filter(([, value]) => value === choice)
-                .map(([name]) => name);
-        router.put(
-            `/${company.code}/settings/users/${member.id}/overrides`,
-            { granted: pick('grant'), denied: pick('deny') },
-            {
-                preserveScroll: true,
-                onStart: () => setProcessing(true),
-                onFinish: () => setProcessing(false),
-                onError: (errors) => toast.error(Object.values(errors)[0]),
-            },
-        );
-    };
 
     return (
         <Card>
@@ -237,7 +272,7 @@ function Overrides({ company, member, permissions, effective, apps, readOnly }: 
             </CardContent>
             {!readOnly && (
                 <CardFooter>
-                    <Button onClick={save} disabled={processing}>
+                    <Button onClick={form.save} disabled={form.processing}>
                         Save overrides
                     </Button>
                 </CardFooter>

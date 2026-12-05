@@ -62,6 +62,8 @@ pub async fn index(
         .cursor_paginate(50)
         .await?
         .with_query_string()
+        // Relative links, so they never carry the request's Host header.
+        .with_path(format!("/{}/settings/audit", company.code))
         .map(HistoryEntry::from);
 
     let users = actors(&company).await?;

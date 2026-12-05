@@ -1,0 +1,102 @@
+import { LayoutDashboardIcon, SettingsIcon, type LucideIcon } from 'lucide-react';
+
+/** A menu page. `path` is relative to the company (`/settings/users`). */
+export interface NavItem {
+    title: string;
+    path: string;
+    permission?: string;
+}
+
+export interface NavApp {
+    key: string;
+    label: string;
+    icon: LucideIcon;
+    items: NavItem[];
+}
+
+export interface Crumb {
+    label: string;
+    href?: string;
+}
+
+export interface CurrentPage {
+    app: NavApp;
+    item: NavItem;
+}
+
+/** The company home: first in the menu and never gated. */
+export const dashboard = { title: 'Dashboard', path: '/dashboard', icon: LayoutDashboardIcon };
+
+/**
+ * The menu, one entry per app. Add an item only when its screen exists, with the permission its
+ * handler checks; hiding it here is only UI.
+ */
+export const apps: NavApp[] = [
+    {
+        key: 'settings',
+        label: 'Settings',
+        icon: SettingsIcon,
+        items: [
+            { title: 'Users', path: '/settings/users', permission: 'users:view' },
+            { title: 'Groups', path: '/settings/groups', permission: 'roles:manage' },
+            { title: 'Audit log', path: '/settings/audit', permission: 'audit:view' },
+        ],
+    },
+];
+
+/** The apps with only the items the user may see; an app left with none is dropped. */
+export function visibleApps(menu: NavApp[], can: (permission: string) => boolean): NavApp[] {
+    return menu
+        .map((app) => ({ ...app, items: app.items.filter((item) => !item.permission || can(item.permission)) }))
+        .filter((app) => app.items.length > 0);
+}
+
+/** The part of a URL after `/{company}`, without the query string: `/alpha/settings/users/5` → `/settings/users/5`. */
+export function pathInCompany(url: string): string {
+    const path = url.split(/[?#]/)[0];
+
+    return '/' + path.split('/').slice(2).join('/');
+}
+
+/** The menu item whose path is the longest match for the URL, and its app. */
+export function findCurrent(menu: NavApp[], url: string): CurrentPage | null {
+    const path = pathInCompany(url);
+    let best: CurrentPage | null = null;
+
+    for (const app of menu) {
+        for (const item of app.items) {
+            const matches = path === item.path || path.startsWith(item.path + '/');
+            if (matches && (!best || item.path.length > best.item.path.length)) {
+                best = { app, item };
+            }
+        }
+    }
+
+    return best;
+}
+
+/** "Settings / Users / Ana Reyes": the app, its menu item, then the crumbs the page adds. */
+export function breadcrumbTrail(
+    companyCode: string,
+    current: CurrentPage | null,
+    extra: Crumb[] | undefined,
+    title: string,
+): Crumb[] {
+    const added = extra ?? [];
+
+    if (!current) {
+        return added.length > 0 ? added : [{ label: title }];
+    }
+
+    const item: Crumb =
+        added.length > 0
+            ? { label: current.item.title, href: `/${companyCode}${current.item.path}` }
+            : { label: current.item.title };
+
+    return [{ label: current.app.label }, item, ...added];
+}
+
+/** Where "switch to company" goes: always the other company's dashboard (the user's decision). */
+export function switchCompanyHref(companyCode: string): string {
+    return `/${companyCode}${dashboard.path}`;
+}

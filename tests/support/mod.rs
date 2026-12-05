@@ -13,11 +13,14 @@ pub struct TwoCompanies {
 }
 
 /// Two companies with one member each, the base for every company-isolation test...
+///
+/// The members get fixed names: the factory's random ones (Aaron, Zelda, Dana, Reyes, ...) would
+/// sort before "Ada Admin", after "Zed Zamora" or match a test's search on some runs.
 pub async fn two_companies() -> laravel::Result<TwoCompanies> {
     let alpha = create!(Company::factory() { name: "Alpha", code: "alpha" }).await?;
     let beta = create!(Company::factory() { name: "Beta", code: "beta" }).await?;
-    let alpha_user = User::factory().create().await?;
-    let beta_user = User::factory().create().await?;
+    let alpha_user = create!(User::factory() { name: "Mia Member", email: "mia@member.test" }).await?;
+    let beta_user = create!(User::factory() { name: "Bea Member", email: "bea@member.test" }).await?;
 
     alpha
         .users()

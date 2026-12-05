@@ -11,7 +11,7 @@ use crate::audit;
 use crate::http::handlers::invitations;
 use crate::http::handlers::settings::{GroupSummary, apps, company_groups, permission_catalogue};
 use crate::mail::CompanyInvitation;
-use crate::models::{Company, CompanyPolicy, Invitation, User};
+use crate::models::{Company, CompanyPolicy, Group, Invitation, User};
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -19,6 +19,16 @@ pub struct InviteMember {
     #[transform(lowercase)]
     #[validate(required, email, max_length(255))]
     email: String,
+}
+
+#[laravel::query]
+#[derive(Serialize)]
+pub struct UserFilters {
+    #[validate(max_length(100))]
+    search: Option<String>,
+    group: Option<i64>,
+    #[validate(one_of("name", "-name"))]
+    sort: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -39,14 +49,35 @@ struct EffectivePermission {
     override_: Option<bool>,
 }
 
-pub async fn index(user: Authenticated<User>, company: Company) -> laravel::Result<Page> {
+pub async fn index(
+    user: Authenticated<User>,
+    company: Company,
+    Query(filters): Query<UserFilters>,
+) -> laravel::Result<Page> {
     user.authorize(CompanyPolicy::allows, (&company, &Permission::UsersView))
         .await?;
 
     let groups = company_groups(company.id).await?;
-    let members = company.users().query().order_by(User::name).get().await?;
-    let rows: Vec<UserRow> = members
-        .into_iter()
+    let name_order = match filters.sort.as_deref() {
+        Some("-name") => User::name.desc(),
+        _ => User::name.asc(),
+    };
+    let members = company
+        .users()
+        .query()
+        .when_some(filters.search.as_deref(), |q, term| {
+            q.filter(User::name.contains(term) | User::email.contains(term))
+        })
+        .when_some(filters.group, |q, id| {
+            q.has_where(User::groups, Group::id.eq(id) & Group::company_id.eq(company.id))
+        })
+        .order_by(name_order)
+        .order_by(User::id)
+        .simple_paginate(50)
+        .await?
+        .appends(&filters)
+        // Relative links, so they never carry the request's Host header.
+        .with_path(format!("/{}/settings/users", company.code))
         .map(|member| UserRow {
             groups: groups
                 .iter()
@@ -56,8 +87,7 @@ pub async fn index(user: Authenticated<User>, company: Company) -> laravel::Resu
             id: member.id,
             name: member.name,
             email: member.email,
-        })
-        .collect();
+        });
 
     let invitations = Invitation::query()
         .filter(Invitation::company_id.eq(company.id) & Invitation::accepted_at.is_null())
@@ -73,7 +103,8 @@ pub async fn index(user: Authenticated<User>, company: Company) -> laravel::Resu
         "settings/users/Index",
         props! {
             "company" => company,
-            "users" => rows,
+            "users" => members,
+            "filters" => filters,
             "groups" => groups.iter().map(GroupSummary::from).collect::<Vec<_>>(),
             "invitations" => invitations,
             "canManage" => can_manage,

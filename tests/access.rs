@@ -285,14 +285,14 @@ async fn admin_pages_need_their_permission(app: Application) -> laravel::Result<
         .assert_ok()
         .assert_inertia()
         .component("settings/users/Index")
-        .has_count("users.0.groups", 2);
+        .has_count("users.data.0.groups", 2);
     app.get("/alpha/settings/groups")
         .acting_as(&s.alpha_user)
         .await
         .assert_ok()
         .assert_inertia()
         .component("settings/groups/Index")
-        .has_count("groups", 9);
+        .has_count("groups.data", 9);
 
     Ok(())
 }

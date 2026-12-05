@@ -152,8 +152,8 @@ async fn members_pages_only_show_their_own_company(app: Application) -> laravel:
         .await
         .assert_ok()
         .assert_inertia()
-        .has_count("users", 1)
-        .equals("users.0.email", s.alpha_user.email.as_str())
+        .has_count("users.data", 1)
+        .equals("users.data.0.email", s.alpha_user.email.as_str())
         .has_count("invitations", 0);
 
     assert_cannot_reach(&app, &s.alpha_user, "/beta/settings/users").await;

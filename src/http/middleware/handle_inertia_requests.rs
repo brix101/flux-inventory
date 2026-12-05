@@ -20,6 +20,8 @@ struct SharedCompany {
     id: i64,
     name: String,
     code: String,
+    currency: String,
+    timezone: String,
 }
 
 impl inertia::Middleware for HandleInertiaRequests {
@@ -33,6 +35,8 @@ impl inertia::Middleware for HandleInertiaRequests {
                     id: company.id,
                     name: company.name,
                     code: company.code,
+                    currency: company.currency,
+                    timezone: company.timezone,
                 })
                 .collect(),
             None => Vec::new(),

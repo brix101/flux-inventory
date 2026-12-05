@@ -1,18 +1,18 @@
 import { ThemeProvider } from 'next-themes';
 import type { ReactNode } from 'react';
 
+import { ConfirmProvider } from '@/components/confirm-dialog';
 import { Toaster } from '@/components/ui/sonner';
 import { TooltipProvider } from '@/components/ui/tooltip';
-import { useFlashToast } from '@/hooks/use-flash-toast';
 
 export function Providers({ children }: { children: ReactNode }) {
-    useFlashToast();
-
     return (
         <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
             <TooltipProvider>
-                {children}
-                <Toaster />
+                <ConfirmProvider>
+                    {children}
+                    <Toaster />
+                </ConfirmProvider>
             </TooltipProvider>
         </ThemeProvider>
     );

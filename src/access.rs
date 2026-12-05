@@ -4,12 +4,12 @@ use std::sync::Arc;
 use laravel::db;
 use laravel::model::{create, joined, update};
 use laravel::validation::invalid;
-use serde::{Serialize, Serializer};
+use serde::{Deserialize, Serialize, Serializer};
 
 use crate::audit::{self, Audited, Record};
 use crate::models::{Company, CompanyUser, Group, GroupPermission, GroupUser, PermissionOverride, User};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, laravel::Enum)]
 #[serde(rename_all = "lowercase")]
 pub enum App {
     General,

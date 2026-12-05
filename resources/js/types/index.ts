@@ -9,6 +9,8 @@ export interface SharedCompany {
     id: number;
     name: string;
     code: string;
+    currency: string;
+    timezone: string;
 }
 
 export interface SharedProps {

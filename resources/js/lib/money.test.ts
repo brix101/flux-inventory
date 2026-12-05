@@ -1,0 +1,93 @@
+import { describe, expect, it } from 'vite-plus/test';
+
+import { currencySymbol, formatMoney } from './money';
+
+describe('formatMoney', () => {
+    it('formats an amount string in the currency', () => {
+        expect(formatMoney('1234.5', 'PHP')).toBe('₱1,234.50');
+        expect(formatMoney('0', 'USD')).toBe('$0.00');
+    });
+
+    it('keeps large amounts exact', () => {
+        expect(formatMoney('999999999999.99', 'PHP')).toBe('₱999,999,999,999.99');
+        expect(formatMoney('9007199254740993.01', 'PHP')).toBe('₱9,007,199,254,740,993.01');
+    });
+
+    it('formats negative amounts', () => {
+        expect(formatMoney('-12.30', 'PHP')).toBe('-₱12.30');
+    });
+
+    it('returns text that is not an amount as it is', () => {
+        expect(formatMoney('', 'PHP')).toBe('');
+        expect(formatMoney('abc', 'PHP')).toBe('abc');
+        expect(formatMoney('1e3', 'PHP')).toBe('1e3');
+    });
+});
+
+describe('currencySymbol', () => {
+    it('gives the narrow symbol of the currency', () => {
+        expect(currencySymbol('PHP')).toBe('₱');
+        expect(currencySymbol('USD')).toBe('$');
+    });
+});
+
+describe('formatMoney edge cases (tester)', () => {
+    it('rounds half up on the decimal string, not through a float', () => {
+        // As a JS number 1.005 is 1.00499…, which would show ₱1.00.
+        expect(formatMoney('1.005', 'PHP')).toBe('₱1.01');
+        expect(formatMoney('2.675', 'PHP')).toBe('₱2.68');
+        expect(formatMoney('0.125', 'PHP')).toBe('₱0.13');
+    });
+
+    it('formats 4-decimal prices from the server to centavos', () => {
+        expect(formatMoney('12.3450', 'PHP')).toBe('₱12.35');
+    });
+
+    it('drops leading zeros', () => {
+        expect(formatMoney('007.50', 'PHP')).toBe('₱7.50');
+    });
+
+    it('formats the largest NUMERIC(14,2) amount exactly', () => {
+        expect(formatMoney('-999999999999.99', 'PHP')).toBe('-₱999,999,999,999.99');
+    });
+
+    it('uses each currency own symbol and decimals', () => {
+        expect(formatMoney('1234.5', 'EUR')).toBe('€1,234.50');
+        expect(formatMoney('1234.5', 'JPY')).toBe('¥1,235');
+    });
+
+    it('leaves half-typed or padded text as it is', () => {
+        for (const text of ['.5', '1.', ' 1', '1 ', '1,000', '+1', 'NaN', 'Infinity']) {
+            expect(formatMoney(text, 'PHP'), text).toBe(text);
+        }
+    });
+});
+
+describe('formatMoney scale', () => {
+    it('shows 4 decimals for unit prices and costs, exactly', () => {
+        expect(formatMoney('12.3456', 'PHP', 4)).toBe('₱12.3456');
+        expect(formatMoney('12.5', 'PHP', 4)).toBe('₱12.5000');
+        expect(formatMoney('99999999999999.9999', 'PHP', 4)).toBe('₱99,999,999,999,999.9999');
+    });
+
+    it("keeps the currency's own decimals by default", () => {
+        expect(formatMoney('12.3456', 'PHP')).toBe('₱12.35');
+        expect(formatMoney('12.3456', 'PHP', 2)).toBe('₱12.35');
+    });
+});
+
+describe('unknown currency codes', () => {
+    it('shows the code instead of failing', () => {
+        // Intl's own output for a well-formed code it doesn't know, with a no-break space.
+        expect(formatMoney('12', 'XYZ')).toBe('XYZ\u00a012.00');
+        expect(formatMoney('1234.5', 'PHPX')).toBe('PHPX 1,234.50');
+        expect(formatMoney('12', 'PHPX', 4)).toBe('PHPX 12.0000');
+        expect(formatMoney('12', '')).toBe('12.00');
+    });
+
+    it('gives the code as the symbol instead of failing', () => {
+        expect(currencySymbol('PHPX')).toBe('PHPX');
+        expect(currencySymbol('XYZ')).toBe('XYZ');
+        expect(currencySymbol('')).toBe('');
+    });
+});

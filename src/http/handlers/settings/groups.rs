@@ -1,11 +1,12 @@
 use laravel::auth::Authenticated;
+use laravel::db;
 use laravel::inertia::{self, Page, props};
 use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::validation::invalid;
 use serde::Serialize;
 
-use crate::access::{self, Permission};
+use crate::access::{self, App, Permission};
 use crate::audit;
 use crate::http::handlers::settings::{GroupSummary, apps, company_groups, parse_permissions, permission_catalogue};
 use crate::models::{Company, CompanyPolicy, Group, GroupPermission, User};
@@ -32,13 +33,21 @@ pub struct GroupForm {
     implies: Vec<i64>,
 }
 
+#[laravel::query]
+#[derive(Serialize)]
+pub struct GroupFilters {
+    #[validate(max_length(100))]
+    search: Option<String>,
+    app: Option<App>,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct GroupRow {
     #[serde(flatten)]
     group: GroupSummary,
-    member_count: usize,
-    permission_count: usize,
+    member_count: u64,
+    permission_count: u64,
 }
 
 #[derive(Serialize)]
@@ -48,31 +57,56 @@ struct Member {
     email: String,
 }
 
-pub async fn index(user: Authenticated<User>, company: Company) -> laravel::Result<Page> {
+pub async fn index(
+    user: Authenticated<User>,
+    company: Company,
+    Query(filters): Query<GroupFilters>,
+) -> laravel::Result<Page> {
     user.authorize(CompanyPolicy::allows, (&company, &Permission::RolesManage))
         .await?;
 
-    let groups = company_groups(company.id).await?;
-    let counts = Group::query()
+    // The list shows "Sales: Manager", so a search for "sales" also finds the Sales groups.
+    let apps_named = |term: &str| -> Vec<&'static str> {
+        let term = term.to_lowercase();
+        App::ALL
+            .into_iter()
+            .filter(|app| app.label().to_lowercase().contains(&term))
+            .map(App::key)
+            .collect()
+    };
+    // In `App` order like `company_groups` (groups outside an app last: Postgres sorts nulls last), then level.
+    let app_order: Vec<&str> = App::ALL.into_iter().map(App::key).collect();
+    let groups = Group::query()
         .filter(Group::company_id.eq(company.id))
-        .with(Group::permissions)
-        .get()
-        .await?;
-    let rows: Vec<GroupRow> = groups
-        .iter()
-        .map(|group| GroupRow {
-            group: GroupSummary::from(group),
-            member_count: group.users.len(),
-            permission_count: counts
-                .iter()
-                .find(|g| g.id == group.id)
-                .map_or(0, |g| g.permissions.len()),
+        .when_some(filters.search.as_deref(), |q, term| {
+            q.filter(Group::name.contains(term) | Group::app.is_in(apps_named(term)))
         })
-        .collect();
+        .when_some(filters.app, |q, app| q.filter(Group::app.eq(app.key())))
+        .with_count(Group::users)
+        .with_count(Group::permissions)
+        .order_by(db::raw!("array_position(array[{...app_order}]::text[], app)"))
+        .order_by(Group::level)
+        .order_by(Group::name)
+        .order_by(Group::id)
+        .simple_paginate(50)
+        .await?
+        .appends(&filters)
+        // Relative links, so they never carry the request's Host header.
+        .with_path(format!("/{}/settings/groups", company.code))
+        .map(|group| GroupRow {
+            member_count: group.users.count(),
+            permission_count: group.permissions.count(),
+            group: GroupSummary::from(&group),
+        });
 
     Ok(inertia::render(
         "settings/groups/Index",
-        props! { "company" => company, "groups" => rows },
+        props! {
+            "company" => company,
+            "groups" => groups,
+            "filters" => filters,
+            "apps" => apps(),
+        },
     ))
 }
 

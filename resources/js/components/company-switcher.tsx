@@ -10,13 +10,15 @@ import {
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem, useSidebar } from '@/components/ui/sidebar';
+import { useCurrentCompany } from '@/hooks/use-company';
+import { switchCompanyHref } from '@/lib/navigation';
 import type { SharedProps } from '@/types';
 
 export function CompanySwitcher() {
-    const { props, url } = usePage<SharedProps>();
+    const { props } = usePage<SharedProps>();
     const { isMobile } = useSidebar();
-    const current = props.companies.find((company) => company.id === props.currentCompanyId);
-    const restOfPath = url.split('?')[0].split('/').slice(2).join('/');
+    const companies = props.companies ?? [];
+    const current = useCurrentCompany();
 
     if (!current) {
         return null;
@@ -44,10 +46,10 @@ export function CompanySwitcher() {
                     >
                         <DropdownMenuGroup>
                             <DropdownMenuLabel className="text-xs text-muted-foreground">Companies</DropdownMenuLabel>
-                            {props.companies.map((company) => (
+                            {companies.map((company) => (
                                 <DropdownMenuItem
                                     key={company.id}
-                                    render={<Link href={`/${company.code}${restOfPath ? `/${restOfPath}` : ''}`} />}
+                                    render={<Link href={switchCompanyHref(company.code)} />}
                                 >
                                     {company.name}
                                     {company.id === current.id && <CheckIcon className="ml-auto" />}
