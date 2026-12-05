@@ -97,6 +97,41 @@ describe('breadcrumbTrail', () => {
     });
 });
 
+describe('Inventory menu', () => {
+    it('comes before Settings', () => {
+        expect(apps.map((app) => app.key)).toEqual(['inventory', 'settings']);
+    });
+
+    it('gates Products and Units of measure on products:view and Categories on categories:view', () => {
+        const inventory = (granted: string[]) =>
+            visibleApps(apps, can(granted))
+                .find((app) => app.key === 'inventory')
+                ?.items.map((item) => item.title);
+
+        expect(inventory(['products:view'])).toEqual(['Products', 'Units of measure']);
+        expect(inventory(['categories:view'])).toEqual(['Categories']);
+        expect(inventory(['products:view', 'categories:view'])).toEqual(['Products', 'Categories', 'Units of measure']);
+        expect(inventory(['catalog:edit'])).toBeUndefined();
+    });
+
+    it('selects Inventory → Categories for a category record', () => {
+        const current = findCurrent(apps, '/alpha/categories/7');
+
+        expect(current?.app.key).toBe('inventory');
+        expect(current?.item.title).toBe('Categories');
+        expect(breadcrumbTrail('alpha', current, [{ label: 'Hardware / Fasteners' }], 'Hardware / Fasteners')).toEqual([
+            { label: 'Inventory' },
+            { label: 'Categories', href: '/alpha/categories' },
+            { label: 'Hardware / Fasteners' },
+        ]);
+    });
+
+    it('selects Units of measure for a new unit and Products for a product', () => {
+        expect(findCurrent(apps, '/alpha/units/create')?.item.title).toBe('Units of measure');
+        expect(findCurrent(apps, '/alpha/products/12')?.item.title).toBe('Products');
+    });
+});
+
 describe('switchCompanyHref', () => {
     it("always opens the other company's dashboard", () => {
         expect(switchCompanyHref('beta')).toBe('/beta/dashboard');
@@ -124,18 +159,21 @@ describe('navigation edge cases (tester)', () => {
     });
 
     it('hides every Settings item for a member with only other apps', () => {
-        expect(visibleApps(apps, can(['products:view', 'quotations:view']))).toEqual([]);
+        expect(visibleApps(apps, can(['products:view', 'quotations:view'])).map((app) => app.key)).toEqual([
+            'inventory',
+        ]);
     });
 
     it('shows every Settings item for a member holding them all', () => {
         const settings = visibleApps(apps, can(['users:view', 'roles:manage', 'audit:view']))[0];
 
+        expect(settings.key).toBe('settings');
         expect(settings.items.map((item) => item.title)).toEqual(['Users', 'Groups', 'Audit log']);
     });
 
     it('does not change the shared menu when filtering', () => {
         visibleApps(apps, can([]));
 
-        expect(apps[0].items).toHaveLength(3);
+        expect(apps.map((app) => app.items.length)).toEqual([3, 3]);
     });
 });

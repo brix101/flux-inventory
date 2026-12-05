@@ -52,3 +52,24 @@ export function currencySymbol(currency: string): string {
             .find((part) => part.type === 'currency')?.value ?? currency
     );
 }
+
+/** An amount string without the zeros that don't change its value: `12.5000` is `12.5`, `0.0` is `0`. */
+function normalizedAmount(amount: string): string {
+    const text = amount.trim();
+    if (!AMOUNT.test(text)) {
+        return text;
+    }
+    const [whole, fraction = ''] = text.split('.');
+    const digits = whole.replace(/^(-?)0+(?=\d)/, '$1');
+    const decimals = fraction.replace(/0+$/, '');
+    const normalized = decimals ? `${digits}.${decimals}` : digits;
+    return normalized === '-0' ? '0' : normalized;
+}
+
+/**
+ * Whether two amount strings are the same amount whatever their scale, as the server compares
+ * prices: `sameAmount('12.5', '12.5000')` is true. Blank is no amount. Text only, no arithmetic.
+ */
+export function sameAmount(a: string, b: string): boolean {
+    return normalizedAmount(a) === normalizedAmount(b);
+}

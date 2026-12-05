@@ -2,7 +2,10 @@ use laravel::auth::{Authenticate, RedirectIfAuthenticated};
 use laravel::http::middleware::{PreventRequestForgery, ValidateSignature};
 use laravel::prelude::*;
 
-use crate::http::handlers::{dashboard, home, invitation_logins, invitations, passwords, sessions, settings};
+use crate::http::handlers::{
+    categories, dashboard, home, invitation_logins, invitations, passwords, product_archives, product_company_archives,
+    product_settings, products, sessions, settings, units,
+};
 use crate::http::middleware::{ensure_company_member, record_audit_actor, redirect_inertia_guests};
 
 pub fn routes(route: &mut Router) {
@@ -34,6 +37,39 @@ pub fn routes(route: &mut Router) {
             .scope_bindings()
             .group(|route| {
                 route.get("/dashboard", dashboard::show);
+
+                route.get("/products", products::index);
+                route.get("/products/create", products::create);
+                route.post("/products", products::store);
+                // Products are shared: scoped through `Product::owner_company`, every company but
+                // the owner would get a 404. Nothing here checks that a child belongs to its
+                // product, so a product child route added later (images in Sprint 7, notes in
+                // Sprint 10) goes in its own `scope_bindings()` group, or its handler checks the
+                // parent itself.
+                route.without_scoped_bindings().group(|route| {
+                    route.get("/products/{product}", products::edit);
+                    route.put("/products/{product}", products::update);
+                    route.put("/products/{product}/settings", product_settings::update);
+                    route.post("/products/{product}/archive", product_archives::store);
+                    route.delete("/products/{product}/archive", product_archives::destroy);
+                    route.post("/products/{product}/company-archive", product_company_archives::store);
+                    route.delete("/products/{product}/company-archive", product_company_archives::destroy);
+                });
+
+                route.get("/categories", categories::index);
+                route.get("/categories/create", categories::create);
+                route.post("/categories", categories::store);
+                route.get("/categories/{category}", categories::edit);
+                route.put("/categories/{category}", categories::update);
+                route.delete("/categories/{category}", categories::destroy);
+
+                route.get("/units", units::index);
+                route.get("/units/create", units::create);
+                route.post("/units", units::store);
+                route.get("/units/{unit}", units::edit);
+                route.put("/units/{unit}", units::update);
+                route.delete("/units/{unit}", units::destroy);
+
                 route.get("/settings/users", settings::users::index);
                 route.post("/settings/users", settings::users::store);
                 route.post("/settings/group-assignments", settings::group_assignments::store);

@@ -1,7 +1,13 @@
+pub mod categories;
 pub mod dashboard;
 pub mod home;
 pub mod invitation_logins;
 pub mod invitations;
 pub mod passwords;
+pub mod product_archives;
+pub mod product_company_archives;
+pub mod product_settings;
+pub mod products;
 pub mod sessions;
 pub mod settings;
+pub mod units;

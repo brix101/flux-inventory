@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vite-plus/test';
 
-import { currencySymbol, formatMoney } from './money';
+import { currencySymbol, formatMoney, sameAmount } from './money';
 
 describe('formatMoney', () => {
     it('formats an amount string in the currency', () => {
@@ -89,5 +89,27 @@ describe('unknown currency codes', () => {
         expect(currencySymbol('PHPX')).toBe('PHPX');
         expect(currencySymbol('XYZ')).toBe('XYZ');
         expect(currencySymbol('')).toBe('');
+    });
+});
+
+describe('sameAmount', () => {
+    it('compares amounts whatever their scale', () => {
+        expect(sameAmount('12.5', '12.5000')).toBe(true);
+        expect(sameAmount('12', '12.00')).toBe(true);
+        expect(sameAmount('012.50', '12.5')).toBe(true);
+        expect(sameAmount('0', '0.0000')).toBe(true);
+        expect(sameAmount('-0.00', '0')).toBe(true);
+    });
+
+    it('tells different amounts apart', () => {
+        expect(sameAmount('12.5', '12.51')).toBe(false);
+        expect(sameAmount('125', '12.5')).toBe(false);
+        expect(sameAmount('-1', '1')).toBe(false);
+    });
+
+    it('treats blank as no amount', () => {
+        expect(sameAmount('', '')).toBe(true);
+        expect(sameAmount(' ', '')).toBe(true);
+        expect(sameAmount('', '0')).toBe(false);
     });
 });

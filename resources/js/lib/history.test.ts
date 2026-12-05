@@ -1,0 +1,44 @@
+import { describe as group, expect, it } from 'vite-plus/test';
+
+import type { HistoryEntry } from '@/types';
+
+import { describe, eventLabels, recordLabels } from './history';
+
+function entry(event: string, recordType: string, recordLabel = 'Hex bolt M8'): HistoryEntry {
+    return {
+        id: 1,
+        event,
+        userName: 'Ana Reyes',
+        recordType,
+        recordLabel,
+        changes: [],
+        createdAt: '2026-12-08T00:00:00Z',
+    };
+}
+
+group('describe', () => {
+    it('names the catalog record types', () => {
+        expect(describe(entry('updated', 'product'))).toBe('changed product Hex bolt M8');
+        expect(describe(entry('updated', 'product_settings'))).toBe('changed product settings Hex bolt M8');
+        expect(describe(entry('created', 'category', 'Hardware'))).toBe('created category Hardware');
+        expect(describe(entry('deleted', 'unit', 'Box of 12'))).toBe('deleted unit Box of 12');
+    });
+
+    it('reads archiving and hiding as people say them', () => {
+        expect(describe(entry('product.archived', 'product'))).toBe('archived product Hex bolt M8');
+        expect(describe(entry('product.restored', 'product'))).toBe('restored product Hex bolt M8');
+        expect(describe(entry('product.hidden', 'product_settings'))).toBe('hid product Hex bolt M8 in this company');
+        expect(describe(entry('product.shown', 'product_settings'), false)).toBe('showed in this company');
+    });
+});
+
+group('labels', () => {
+    it('cover the catalog events and record types', () => {
+        for (const key of ['product.archived', 'product.restored', 'product.hidden', 'product.shown']) {
+            expect(eventLabels[key]).toBeTruthy();
+        }
+        for (const key of ['product', 'product_settings', 'category', 'unit']) {
+            expect(recordLabels[key]).toBeTruthy();
+        }
+    });
+});

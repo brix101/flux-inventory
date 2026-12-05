@@ -95,10 +95,13 @@ export function EntryRow({
     entry,
     timeZone,
     showRecord = false,
+    madeIn = null,
 }: {
     entry: HistoryEntry;
     timeZone: string;
     showRecord?: boolean;
+    /** The company the change was made in, shown after the person's name when it isn't this one. */
+    madeIn?: string | null;
 }) {
     return (
         <div className="flex gap-3">
@@ -108,6 +111,7 @@ export function EntryRow({
             <div className="flex min-w-0 flex-1 flex-col gap-1 text-sm">
                 <div className="flex flex-wrap items-baseline gap-x-2">
                     <span className="font-medium">{entry.userName}</span>
+                    {madeIn && <span className="text-muted-foreground">in {madeIn}</span>}
                     <span className="text-muted-foreground">{describe(entry, showRecord)}</span>
                     <span className="text-xs text-muted-foreground" title={formatDateTime(entry.createdAt, timeZone)}>
                         {timeAgo(entry.createdAt)}

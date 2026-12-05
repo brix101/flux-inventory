@@ -1,0 +1,90 @@
+/** The shared product catalog (Sprint 5). Decimals arrive as strings and keep their scale. */
+
+export type ProductType = 'stocked' | 'service';
+
+export type ProductStatus = 'active' | 'hidden' | 'archived';
+
+/** Where the price used in a company comes from: its own price here, or the shared one. */
+export type PriceSource = 'company' | 'shared';
+
+/** A company, by name, such as a product's owner or another company using it. */
+export interface CompanyName {
+    id: number;
+    name: string;
+}
+
+/**
+ * A row of the products list. `salePrice` is the price used here, per stock unit: this
+ * company's price here, else the shared price when it's in this company's currency.
+ */
+export interface ProductRow {
+    id: number;
+    name: string;
+    sku: string;
+    barcode: string | null;
+    categoryPath: string | null;
+    type: ProductType;
+    stockUnit: string;
+    salePrice: string | null;
+    priceSource: PriceSource | null;
+    status: ProductStatus;
+}
+
+/**
+ * The fields every company shares. `salePrice` is the shared price per stock unit, in
+ * `priceCurrency`. `usedBy` lists the other companies with settings for it (never this one).
+ */
+export interface ProductDetail {
+    id: number;
+    name: string;
+    sku: string;
+    barcode: string | null;
+    categoryId: number | null;
+    type: ProductType;
+    stockUnitId: number;
+    purchaseUnitId: number;
+    description: string | null;
+    active: boolean;
+    ownerCompany: CompanyName;
+    salePrice: string | null;
+    priceCurrency: string | null;
+    usedBy: CompanyName[];
+}
+
+/**
+ * This company's settings for a product (the defaults when it has no row yet). `salePrice` is the
+ * "Sale price here" override. `averageCost` is left out for people without `products:edit` in
+ * the company.
+ */
+export interface CompanySettings {
+    active: boolean;
+    averageCost?: string;
+    salePrice: string | null;
+    reorderLevel: string | null;
+    purchaseUnitId: number | null;
+}
+
+export interface UnitOption {
+    id: number;
+    name: string;
+    unitCategoryId: number;
+    unitCategoryName: string;
+    factor: string;
+    isReference: boolean;
+}
+
+/** A category for a picker; the label is its path ("Hardware / Fasteners"). */
+export interface CategoryOption {
+    value: string;
+    label: string;
+}
+
+/** What the current user may do on the product page. */
+export interface ProductAbilities {
+    create: boolean;
+    editCatalog: boolean;
+    editSettings: boolean;
+    hide: boolean;
+    /** Super admins only. */
+    changeOwner: boolean;
+}

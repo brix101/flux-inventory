@@ -1,11 +1,17 @@
 mod audit_log;
+mod category;
 mod company;
 mod group;
 mod invitation;
+mod product;
+mod unit;
 mod user;
 
 pub use audit_log::AuditLog;
+pub use category::{Category, CategoryFactory};
 pub use company::{Company, CompanyFactory, CompanyPolicy, CompanyUser};
 pub use group::{Group, GroupPermission, GroupUser, PermissionOverride};
 pub use invitation::Invitation;
+pub use product::{CompanyProduct, CompanyProductFactory, PriceSource, Product, ProductFactory, ProductType};
+pub use unit::{Unit, UnitCategory, UnitFactory};
 pub use user::{User, UserFactory};

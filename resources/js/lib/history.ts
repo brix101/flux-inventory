@@ -11,15 +11,23 @@ export const eventLabels: Record<string, string> = {
     'group.changed': 'Group changed',
     'invitation.accepted': 'Invitation accepted',
     'invitation.sent': 'Invitation sent',
+    'product.archived': 'Product archived',
+    'product.hidden': 'Hidden in this company',
+    'product.restored': 'Product restored',
+    'product.shown': 'Shown in this company',
     'user.access_changed': 'Access rights changed',
     'user.joined': 'Added to the company',
 };
 
 /** Labels for the audit log's record filter; the keys match `audit::RECORD_TYPES`. */
 export const recordLabels: Record<string, string> = {
+    category: 'Category',
     company: 'Company',
     group: 'Group',
     invitation: 'Invitation',
+    product: 'Product',
+    product_settings: 'Product settings',
+    unit: 'Unit',
     user: 'User',
 };
 
@@ -27,6 +35,8 @@ const named: Record<string, string> = {
     'user.access_changed': 'changed access rights',
     'user.joined': 'added to the company',
     'group.changed': 'changed',
+    'product.archived': 'archived',
+    'product.restored': 'restored',
 };
 
 /** "created the group Sales: Manager", "invited ana@example.com", ... */
@@ -45,6 +55,10 @@ export function describe(entry: HistoryEntry, showRecord = true): string {
             return `invited ${entry.recordLabel}`;
         case 'invitation.accepted':
             return `accepted the invitation for ${entry.recordLabel}`;
+        case 'product.hidden':
+            return `hid${showRecord ? ` product ${entry.recordLabel}` : ''} in this company`;
+        case 'product.shown':
+            return `showed${showRecord ? ` product ${entry.recordLabel}` : ''} in this company`;
         default:
             return `${named[entry.event] ?? entry.event}${record}`;
     }

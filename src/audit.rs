@@ -39,6 +39,8 @@ pub struct Record {
     pub record_id: i64,
     pub label: String,
     pub company_id: Option<i64>,
+    /// The owning company of a shared record (a product): its Audit log lists the entry too.
+    pub owner_company_id: Option<i64>,
     pub subject_type: &'static str,
     pub subject_id: i64,
 }
@@ -51,9 +53,17 @@ impl Record {
             record_id,
             label: label.into(),
             company_id,
+            owner_company_id: None,
             subject_type: record_type,
             subject_id: record_id,
         }
+    }
+
+    /// Lists the entry in the owning company's Audit log too, as one entry: a product edited from
+    /// Alpha but owned by Beta shows in both logs.
+    pub fn owned_by(mut self, owner_company_id: i64) -> Self {
+        self.owner_company_id = Some(owner_company_id);
+        self
     }
 
     /// Shows the record in another record's history, as a quotation line shows on its quotation.
@@ -87,8 +97,32 @@ pub trait Audited: Model {
     /// The record an entry is about. It may look up names, such as a line's product.
     fn audit_record(&self) -> impl Future<Output = laravel::Result<Record>> + Send;
 
+    /// Whether a column's value is listed in the entry for a new record. Defaults to every tracked
+    /// value that isn't empty; a settings row created on its first change leaves out its defaults.
+    fn logged_on_create(column: &'static str, value: &Value<'static>) -> bool {
+        let _ = (column, value);
+        true
+    }
+
+    /// Whether creating a record reads as a change to it: `updated`, left out like one when it
+    /// has nothing to list. For a settings row made by its first change.
+    const CREATED_AS_CHANGE: bool = false;
+
+    /// Untracked columns logged as part of a tracked one, `(tracked, with)`, such as a price and
+    /// its currency: a change to either logs the tracked column, its value joined by
+    /// [`Audited::shown_with`].
+    const SHOWN_WITH: &'static [(&'static str, &'static str)] = &[];
+
+    /// A tracked column's value joined with its [`Audited::SHOWN_WITH`] column's value, as one
+    /// value ("PHP 12.50"). It's what entries compare and show.
+    fn shown_with(column: &'static str, value: Value<'static>, with: &Value<'static>) -> Value<'static> {
+        let _ = (column, with);
+        value
+    }
+
     /// A named event for this write, such as `invitation.sent`, instead of `created`, `updated`
-    /// or `deleted`. `changed` lists the tracked columns the update changes.
+    /// or `deleted`. `changed` lists the tracked columns the update changes, or those a create
+    /// lists.
     fn audit_event(&self, event: ModelEvent, changed: &[&'static str]) -> Option<&'static str> {
         let _ = (event, changed);
         None
@@ -323,11 +357,11 @@ pub fn set_request(request_id: String, ip: IpAddr) {
 
 pub async fn created<M: Audited>(model: &M) -> laravel::Result<()> {
     let utc = Format::new(TimeZone::UTC);
-    let changes = M::TRACKED
+    let changes: Vec<Pending> = M::TRACKED
         .iter()
         .filter_map(|(column, label)| {
-            let value = column_value(model, column)?;
-            utc.readable(&value).is_some().then(|| Pending {
+            let value = stored_value(model, column)?;
+            (utc.readable(&value).is_some() && M::logged_on_create(column, &value)).then(|| Pending {
                 field: (*label).to_owned(),
                 column,
                 old: None,
@@ -336,31 +370,79 @@ pub async fn created<M: Audited>(model: &M) -> laravel::Result<()> {
             })
         })
         .collect();
-    let event = model.audit_event(ModelEvent::Created, &[]).unwrap_or("created");
+    let columns: Vec<&'static str> = changes.iter().map(|change| change.column).collect();
+    let (kind, event) = match model.audit_event(ModelEvent::Created, &columns) {
+        Some(name) => (Kind::Created, name),
+        None if M::CREATED_AS_CHANGE => (Kind::Updated, "updated"),
+        None => (Kind::Created, "created"),
+    };
     push(Entry {
         record: model.audit_record().await?,
-        kind: Kind::Created,
+        kind,
         event: event.to_owned(),
         changes,
     })
     .await
 }
 
+/// The company of the current request, set by `ensure_company_member`. Shared records (products,
+/// categories, units) are logged in the company they were edited from; outside a request, none.
+pub fn current_company_id() -> Option<i64> {
+    context::get_hidden("company_id")
+}
+
 pub async fn updated<M: Audited>(model: &M, changes: &Changes<M>) -> laravel::Result<()> {
-    let fields: Vec<Pending> = changes
-        .iter()
-        .filter(|change| differs(&change.old, &change.new))
-        .filter_map(|change| {
-            let (column, label) = M::TRACKED.iter().find(|(c, _)| *c == change.column)?;
-            Some(Pending {
+    let change_of = |column: &str| {
+        changes
+            .iter()
+            .find(|change| change.column == column && differs(&change.old, &change.new))
+    };
+    let mut fields: Vec<Pending> = Vec::new();
+    for change in changes.iter() {
+        // A change to a column shown with a tracked one logs the tracked column, once.
+        let column = M::SHOWN_WITH
+            .iter()
+            .find(|(_, with)| *with == change.column)
+            .map_or(change.column, |(tracked, _)| *tracked);
+        let Some((column, label)) = M::TRACKED.iter().find(|(c, _)| *c == column) else {
+            continue;
+        };
+        if fields.iter().any(|field| field.column == *column) {
+            continue;
+        }
+        let with = M::SHOWN_WITH
+            .iter()
+            .find(|(tracked, _)| tracked == column)
+            .map(|(_, with)| *with);
+        if change_of(column).is_none() && with.and_then(change_of).is_none() {
+            continue;
+        }
+        let value = |column: &str, old: bool| {
+            change_of(column).map_or_else(
+                || column_value(model, column),
+                |change| Some(if old { change.old.clone() } else { change.new.clone() }),
+            )
+        };
+        let joined = |old: bool| {
+            let own = value(column, old)?;
+            Some(match with.and_then(|with| value(with, old)) {
+                Some(other) => M::shown_with(column, own, &other),
+                None => own,
+            })
+        };
+        let (Some(old), Some(new)) = (joined(true), joined(false)) else {
+            continue;
+        };
+        if differs(&old, &new) {
+            fields.push(Pending {
                 field: (*label).to_owned(),
                 column,
-                old: Some(change.old.clone()),
-                new: Some(change.new.clone()),
+                old: Some(old),
+                new: Some(new),
                 show: show_model::<M>,
-            })
-        })
-        .collect();
+            });
+        }
+    }
     if fields.is_empty() {
         return Ok(());
     }
@@ -383,7 +465,7 @@ pub async fn deleted<M: Audited>(model: &M) -> laravel::Result<()> {
     let changes = M::TRACKED
         .iter()
         .filter_map(|(column, label)| {
-            let value = column_value(model, column)?;
+            let value = stored_value(model, column)?;
             utc.readable(&value).is_some().then(|| Pending {
                 field: (*label).to_owned(),
                 column,
@@ -401,6 +483,19 @@ pub async fn deleted<M: Audited>(model: &M) -> laravel::Result<()> {
         changes,
     })
     .await
+}
+
+/// A tracked column's value as it's logged: joined with its [`Audited::SHOWN_WITH`] column.
+fn stored_value<M: Audited>(model: &M, column: &'static str) -> Option<Value<'static>> {
+    let value = column_value(model, column)?;
+    let with = M::SHOWN_WITH
+        .iter()
+        .find(|(tracked, _)| *tracked == column)
+        .and_then(|(_, with)| column_value(model, with));
+    Some(match with {
+        Some(other) => M::shown_with(column, value, &other),
+        None => value,
+    })
 }
 
 fn column_value<M: Model>(model: &M, column: &str) -> Option<Value<'static>> {
@@ -493,6 +588,7 @@ fn merge(entries: Vec<Entry>) -> Vec<Entry> {
             existing.event = entry.event;
         }
         existing.record.label = entry.record.label;
+        existing.record.owner_company_id = entry.record.owner_company_id;
         for change in entry.changes {
             match existing.changes.iter_mut().find(|c| c.field == change.field) {
                 Some(field) => field.new = change.new,
@@ -520,6 +616,7 @@ async fn write(record: Record, event: String, changes: Vec<FieldChange>) -> lara
 
     create!(AuditLog {
         company_id: record.company_id,
+        owner_company_id: record.owner_company_id,
         user_id: user_id,
         user_name: user_name.unwrap_or_else(|| "System".to_owned()),
         event: event,
@@ -545,12 +642,29 @@ pub const EVENTS: &[&str] = &[
     "group.changed",
     "invitation.accepted",
     "invitation.sent",
+    "product.archived",
+    "product.hidden",
+    "product.restored",
+    "product.shown",
     "user.access_changed",
     "user.joined",
 ];
 
 /// The record types the audit log can be filtered by. `lib/history.ts` has their labels.
-pub const RECORD_TYPES: &[&str] = &["company", "group", "invitation", "user"];
+pub const RECORD_TYPES: &[&str] = &[
+    "category",
+    "company",
+    "group",
+    "invitation",
+    "product",
+    "product_settings",
+    "unit",
+    "user",
+];
+
+/// Records every company shares. Their entries are logged in the company the edit was made from,
+/// but show in the record's history in every company.
+pub const SHARED_RECORD_TYPES: &[&str] = &["product", "category", "unit"];
 
 /// How many entries a record's history shows.
 pub const HISTORY_LIMIT: u64 = 200;
@@ -581,13 +695,30 @@ impl From<AuditLog> for HistoryEntry {
     }
 }
 
-/// A record's history in one company, newest first, at most [`HISTORY_LIMIT`] entries.
+/// Leaves a field out of a record type's entries, for a viewer who may not see it (a product's
+/// average cost), and drops the entries it leaves with nothing to show.
+pub fn without_field(entries: Vec<HistoryEntry>, record_type: &str, field: &str) -> Vec<HistoryEntry> {
+    entries
+        .into_iter()
+        .filter_map(|mut entry| {
+            if entry.record_type != record_type {
+                return Some(entry);
+            }
+            let listed = entry.changes.len();
+            entry.changes.retain(|change| change.field != field);
+            (entry.changes.len() == listed || !entry.changes.is_empty()).then_some(entry)
+        })
+        .collect()
+}
+
+/// A record's history as one company sees it, newest first, at most [`HISTORY_LIMIT`] entries:
+/// the company's own entries, plus edits to shared records made from any company.
 pub async fn history(company_id: i64, subject_type: &str, subject_id: i64) -> laravel::Result<Vec<HistoryEntry>> {
     let logs = AuditLog::query()
         .filter(
-            AuditLog::company_id.eq(company_id)
-                & AuditLog::subject_type.eq(subject_type)
-                & AuditLog::subject_id.eq(subject_id),
+            AuditLog::subject_type.eq(subject_type)
+                & AuditLog::subject_id.eq(subject_id)
+                & (AuditLog::company_id.eq(company_id) | AuditLog::record_type.is_in(SHARED_RECORD_TYPES.to_vec())),
         )
         .order_by(AuditLog::id.desc())
         .limit(HISTORY_LIMIT)

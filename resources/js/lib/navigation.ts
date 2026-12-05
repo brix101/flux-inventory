@@ -1,4 +1,4 @@
-import { LayoutDashboardIcon, SettingsIcon, type LucideIcon } from 'lucide-react';
+import { LayoutDashboardIcon, PackageIcon, SettingsIcon, type LucideIcon } from 'lucide-react';
 
 /** A menu page. `path` is relative to the company (`/settings/users`). */
 export interface NavItem {
@@ -32,6 +32,16 @@ export const dashboard = { title: 'Dashboard', path: '/dashboard', icon: LayoutD
  * handler checks; hiding it here is only UI.
  */
 export const apps: NavApp[] = [
+    {
+        key: 'inventory',
+        label: 'Inventory',
+        icon: PackageIcon,
+        items: [
+            { title: 'Products', path: '/products', permission: 'products:view' },
+            { title: 'Categories', path: '/categories', permission: 'categories:view' },
+            { title: 'Units of measure', path: '/units', permission: 'products:view' },
+        ],
+    },
     {
         key: 'settings',
         label: 'Settings',

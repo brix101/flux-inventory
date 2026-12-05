@@ -1,8 +1,14 @@
+use std::collections::BTreeMap;
+
 use laravel::db::seeder;
 use laravel::model::{create, joined};
+use laravel::numeric::Decimal;
 
 use crate::access::{self, ADMINISTRATOR};
-use crate::models::{Company, CompanyUser, Group, GroupUser, User};
+use crate::models::{
+    Category, Company, CompanyProduct, CompanyUser, Group, GroupUser, Product, ProductType, Unit, UnitCategory, User,
+};
+use crate::money::round_half_up;
 
 #[seeder(default, without_events)]
 pub async fn database() -> laravel::Result<()> {
@@ -63,6 +69,8 @@ pub async fn database() -> laravel::Result<()> {
     put_in_groups(&alpha, &dana, &["inventory_manager", "purchase_user"]).await?;
     put_in_groups(&beta, &dana, &["sales_manager", "inventory_user"]).await?;
 
+    catalog(&alpha, &beta).await?;
+
     Ok(())
 }
 
@@ -78,4 +86,662 @@ async fn put_in_groups(company: &Company, user: &User, keys: &[&str]) -> laravel
             .await?;
     }
     Ok(())
+}
+
+/// The categories: top level, then its children.
+const CATEGORIES: &[(&str, &[&str])] = &[
+    ("Hardware", &["Fasteners", "Hand tools", "Locks & hinges"]),
+    ("Electrical", &["Wire & cable", "Switches & outlets", "Lighting"]),
+    ("Paint", &["Interior", "Exterior", "Supplies"]),
+    (
+        "Building materials",
+        &["Cement", "Aggregates", "Steel", "Wood & boards"],
+    ),
+    ("Plumbing", &["Pipes & fittings", "Fixtures"]),
+    ("Services", &["Delivery", "Labour"]),
+];
+
+/// Units beyond the four reference units: (category, name, factor to the reference unit).
+const UNITS: &[(i64, &str, &str)] = &[
+    (UnitCategory::COUNT, "Box of 100", "100"),
+    (UnitCategory::COUNT, "Box of 12", "12"),
+    (UnitCategory::WEIGHT, "Sack 50 kg", "50"),
+    (UnitCategory::WEIGHT, "g", "0.001"),
+    (UnitCategory::VOLUME, "Gallon", "3.785"),
+    (UnitCategory::LENGTH, "Roll 150 m", "150"),
+];
+
+/// A family of products: one per variant ("Hex bolt M8"), all priced from `price` up by `step`.
+struct Family {
+    category: Option<&'static str>,
+    sku: &'static str,
+    name: &'static str,
+    variants: &'static [&'static str],
+    unit: &'static str,
+    purchase_unit: &'static str,
+    price: &'static str,
+    step: &'static str,
+    service: bool,
+}
+
+const fn stocked(
+    category: &'static str,
+    sku: &'static str,
+    name: &'static str,
+    variants: &'static [&'static str],
+    units: (&'static str, &'static str),
+    price: &'static str,
+    step: &'static str,
+) -> Family {
+    Family {
+        category: Some(category),
+        sku,
+        name,
+        variants,
+        unit: units.0,
+        purchase_unit: units.1,
+        price,
+        step,
+        service: false,
+    }
+}
+
+const fn service(
+    category: &'static str,
+    sku: &'static str,
+    name: &'static str,
+    variants: &'static [&'static str],
+    price: &'static str,
+) -> Family {
+    Family {
+        category: Some(category),
+        sku,
+        name,
+        variants,
+        unit: "pcs",
+        purchase_unit: "pcs",
+        price,
+        step: "0",
+        service: true,
+    }
+}
+
+const PCS: (&str, &str) = ("pcs", "pcs");
+const BOX_100: (&str, &str) = ("pcs", "Box of 100");
+const BOX_12: (&str, &str) = ("pcs", "Box of 12");
+const KG: (&str, &str) = ("kg", "kg");
+const SACK: (&str, &str) = ("kg", "Sack 50 kg");
+const LITRE: (&str, &str) = ("L", "Gallon");
+const METRE: (&str, &str) = ("m", "Roll 150 m");
+
+const FAMILIES: &[Family] = &[
+    stocked(
+        "Fasteners",
+        "FAS-BLT",
+        "Hex bolt",
+        &["M6", "M8", "M10", "M12", "M16"],
+        BOX_100,
+        "4.25",
+        "1.50",
+    ),
+    stocked(
+        "Fasteners",
+        "FAS-NUT",
+        "Hex nut",
+        &["M6", "M8", "M10", "M12", "M16"],
+        BOX_100,
+        "1.1250",
+        "0.4500",
+    ),
+    stocked(
+        "Fasteners",
+        "FAS-WSH",
+        "Flat washer",
+        &["M6", "M8", "M10", "M12"],
+        BOX_100,
+        "0.6575",
+        "0.2500",
+    ),
+    stocked(
+        "Fasteners",
+        "FAS-WSC",
+        "Wood screw",
+        &["1 in", "1.5 in", "2 in", "2.5 in", "3 in"],
+        BOX_100,
+        "0.85",
+        "0.15",
+    ),
+    stocked(
+        "Fasteners",
+        "FAS-CNL",
+        "Concrete nail",
+        &["1 in", "2 in", "3 in", "4 in"],
+        KG,
+        "98.50",
+        "4.00",
+    ),
+    stocked(
+        "Fasteners",
+        "FAS-CWN",
+        "Common wire nail",
+        &["1 in", "2 in", "3 in", "4 in"],
+        KG,
+        "78.75",
+        "3.25",
+    ),
+    stocked(
+        "Hand tools",
+        "TLS-HAM",
+        "Claw hammer",
+        &["16 oz", "20 oz"],
+        PCS,
+        "385.00",
+        "60.00",
+    ),
+    stocked(
+        "Hand tools",
+        "TLS-SDS",
+        "Screwdriver set",
+        &["6-piece", "12-piece"],
+        PCS,
+        "249.00",
+        "180.00",
+    ),
+    stocked(
+        "Hand tools",
+        "TLS-TPM",
+        "Tape measure",
+        &["5 m", "7.5 m", "10 m"],
+        PCS,
+        "135.00",
+        "45.00",
+    ),
+    stocked("Hand tools", "TLS-HSW", "Hacksaw", &["12 in"], PCS, "295.00", "0"),
+    stocked(
+        "Hand tools",
+        "TLS-PLR",
+        "Pliers",
+        &["combination 8 in", "long nose 6 in", "side cutting 7 in"],
+        PCS,
+        "220.00",
+        "15.00",
+    ),
+    stocked(
+        "Hand tools",
+        "TLS-WRN",
+        "Adjustable wrench",
+        &["8 in", "10 in", "12 in"],
+        PCS,
+        "310.00",
+        "85.00",
+    ),
+    stocked(
+        "Locks & hinges",
+        "LCK-PAD",
+        "Padlock",
+        &["30 mm", "40 mm", "50 mm"],
+        PCS,
+        "165.00",
+        "55.00",
+    ),
+    stocked(
+        "Locks & hinges",
+        "LCK-HNG",
+        "Butt hinge",
+        &["3 in", "4 in"],
+        BOX_12,
+        "48.50",
+        "12.25",
+    ),
+    stocked(
+        "Locks & hinges",
+        "LCK-KNB",
+        "Door knob",
+        &["entrance", "passage", "privacy"],
+        PCS,
+        "450.00",
+        "-60.00",
+    ),
+    stocked(
+        "Wire & cable",
+        "ELC-THN",
+        "THHN wire",
+        &["2.0 mm²", "3.5 mm²", "5.5 mm²", "8.0 mm²"],
+        METRE,
+        "18.4500",
+        "9.7250",
+    ),
+    stocked(
+        "Wire & cable",
+        "ELC-DPX",
+        "Duplex wire",
+        &["#14", "#12"],
+        METRE,
+        "32.75",
+        "11.50",
+    ),
+    stocked("Wire & cable", "ELC-SPK", "Speaker wire", &["#18"], METRE, "14.25", "0"),
+    stocked(
+        "Switches & outlets",
+        "ELC-SW1",
+        "Single switch",
+        &[],
+        BOX_12,
+        "89.00",
+        "0",
+    ),
+    stocked(
+        "Switches & outlets",
+        "ELC-SW2",
+        "Two-gang switch",
+        &[],
+        BOX_12,
+        "129.00",
+        "0",
+    ),
+    stocked(
+        "Switches & outlets",
+        "ELC-SW3",
+        "Three-gang switch",
+        &[],
+        BOX_12,
+        "165.00",
+        "0",
+    ),
+    stocked(
+        "Switches & outlets",
+        "ELC-DOU",
+        "Duplex outlet",
+        &[],
+        BOX_12,
+        "95.00",
+        "0",
+    ),
+    stocked(
+        "Switches & outlets",
+        "ELC-WPO",
+        "Weatherproof outlet",
+        &[],
+        BOX_12,
+        "245.00",
+        "0",
+    ),
+    stocked(
+        "Switches & outlets",
+        "ELC-SOC",
+        "Switch and outlet combo",
+        &[],
+        BOX_12,
+        "155.00",
+        "0",
+    ),
+    stocked(
+        "Switches & outlets",
+        "ELC-UBX",
+        "Utility box",
+        &[],
+        BOX_12,
+        "28.50",
+        "0",
+    ),
+    stocked(
+        "Switches & outlets",
+        "ELC-JBX",
+        "Junction box",
+        &[],
+        BOX_12,
+        "32.25",
+        "0",
+    ),
+    stocked(
+        "Lighting",
+        "LGT-BLB",
+        "LED bulb",
+        &["7 W", "9 W", "12 W", "15 W"],
+        BOX_12,
+        "115.00",
+        "25.00",
+    ),
+    stocked("Lighting", "LGT-TUB", "LED tube T8", &["18 W"], PCS, "235.00", "0"),
+    stocked(
+        "Lighting",
+        "LGT-DWN",
+        "LED downlight",
+        &["4 in", "6 in"],
+        PCS,
+        "320.00",
+        "110.00",
+    ),
+    stocked(
+        "Lighting",
+        "LGT-FLD",
+        "LED flood light",
+        &["50 W", "100 W"],
+        PCS,
+        "1150.00",
+        "850.00",
+    ),
+    stocked(
+        "Interior",
+        "PNT-LTX",
+        "Latex paint",
+        &["white", "ivory", "beige", "sky blue", "mint green"],
+        LITRE,
+        "245.5000",
+        "3.2500",
+    ),
+    stocked(
+        "Interior",
+        "PNT-FWE",
+        "Flat wall enamel",
+        &["white", "gray"],
+        LITRE,
+        "268.25",
+        "0",
+    ),
+    stocked(
+        "Interior",
+        "PNT-PRM",
+        "Primer",
+        &["acrylic", "concrete"],
+        LITRE,
+        "212.75",
+        "18.50",
+    ),
+    stocked(
+        "Exterior",
+        "PNT-ELA",
+        "Elastomeric paint",
+        &["white", "terracotta", "cream"],
+        LITRE,
+        "395.00",
+        "12.50",
+    ),
+    stocked(
+        "Exterior",
+        "PNT-ROF",
+        "Roof paint",
+        &["red", "green", "blue"],
+        LITRE,
+        "310.00",
+        "0",
+    ),
+    stocked(
+        "Supplies",
+        "PNT-BRS",
+        "Paint brush",
+        &["1 in", "2 in", "3 in", "4 in"],
+        BOX_12,
+        "35.00",
+        "18.00",
+    ),
+    stocked(
+        "Supplies",
+        "PNT-ROL",
+        "Paint roller",
+        &["4 in", "7 in", "9 in"],
+        PCS,
+        "95.00",
+        "40.00",
+    ),
+    stocked("Supplies", "PNT-TRY", "Paint tray", &[], PCS, "85.00", "0"),
+    stocked(
+        "Supplies",
+        "PNT-MSK",
+        "Masking tape",
+        &["1 in", "2 in"],
+        PCS,
+        "42.50",
+        "30.00",
+    ),
+    stocked("Supplies", "PNT-THN", "Paint thinner", &[], LITRE, "118.0000", "0"),
+    stocked("Cement", "BLD-PTC", "Portland cement", &[], SACK, "5.6250", "0"),
+    stocked("Cement", "BLD-MSC", "Masonry cement", &[], SACK, "5.1500", "0"),
+    stocked("Cement", "BLD-TAD", "Tile adhesive", &[], SACK, "9.8750", "0"),
+    stocked("Cement", "BLD-GRT", "Tile grout", &["white", "gray"], KG, "62.50", "0"),
+    stocked("Aggregates", "BLD-SND", "Washed sand", &[], SACK, "1.2500", "0"),
+    stocked(
+        "Aggregates",
+        "BLD-GRV",
+        "Gravel",
+        &["3/4 in", "3/8 in"],
+        SACK,
+        "1.4250",
+        "0.1000",
+    ),
+    stocked("Aggregates", "BLD-CRS", "Crushed stone", &[], SACK, "1.6000", "0"),
+    stocked(
+        "Steel",
+        "STL-DBR",
+        "Deformed bar",
+        &["10 mm", "12 mm", "16 mm", "20 mm"],
+        PCS,
+        "185.00",
+        "95.00",
+    ),
+    stocked(
+        "Steel",
+        "STL-ANG",
+        "Angle bar",
+        &["1 in", "1.5 in", "2 in"],
+        PCS,
+        "420.00",
+        "160.00",
+    ),
+    stocked("Steel", "STL-GIW", "GI tie wire #16", &[], KG, "95.50", "0"),
+    stocked(
+        "Wood & boards",
+        "WOD-PLY",
+        "Plywood",
+        &["1/4 in", "1/2 in", "3/4 in"],
+        PCS,
+        "395.00",
+        "320.00",
+    ),
+    stocked(
+        "Wood & boards",
+        "WOD-MPL",
+        "Marine plywood",
+        &["1/2 in", "3/4 in"],
+        PCS,
+        "1250.00",
+        "450.00",
+    ),
+    stocked(
+        "Wood & boards",
+        "WOD-GYP",
+        "Gypsum board",
+        &["9 mm", "12 mm"],
+        PCS,
+        "485.00",
+        "95.00",
+    ),
+    stocked(
+        "Wood & boards",
+        "WOD-CCL",
+        "Coco lumber",
+        &["2x2", "2x3", "2x4"],
+        PCS,
+        "42.00",
+        "21.00",
+    ),
+    stocked(
+        "Pipes & fittings",
+        "PLB-PVC",
+        "PVC pipe",
+        &["1/2 in", "3/4 in", "1 in", "2 in", "4 in"],
+        PCS,
+        "125.00",
+        "85.00",
+    ),
+    stocked(
+        "Pipes & fittings",
+        "PLB-ELB",
+        "PVC elbow",
+        &["1/2 in", "3/4 in", "1 in", "2 in", "4 in"],
+        BOX_12,
+        "12.50",
+        "9.75",
+    ),
+    stocked(
+        "Pipes & fittings",
+        "PLB-TEE",
+        "PVC tee",
+        &["1/2 in", "3/4 in", "1 in"],
+        BOX_12,
+        "15.25",
+        "6.50",
+    ),
+    stocked("Pipes & fittings", "PLB-TFL", "Teflon tape", &[], BOX_12, "18.00", "0"),
+    stocked(
+        "Fixtures",
+        "PLB-FCT",
+        "Faucet",
+        &["lavatory", "kitchen", "garden"],
+        PCS,
+        "650.00",
+        "-150.00",
+    ),
+    stocked("Fixtures", "PLB-SHW", "Shower head", &[], PCS, "780.00", "0"),
+    stocked("Fixtures", "PLB-WCL", "Water closet", &[], PCS, "6850.00", "0"),
+    stocked("Fixtures", "PLB-LAV", "Lavatory sink", &[], PCS, "2450.00", "0"),
+    stocked("Fixtures", "PLB-FDR", "Floor drain", &["4 in"], PCS, "185.00", "0"),
+    service(
+        "Delivery",
+        "SVC-DLV",
+        "Delivery",
+        &["within the city", "outside the city", "same day"],
+        "350.00",
+    ),
+    service("Labour", "SVC-CUT", "Cutting service", &["plywood", "steel"], "75.00"),
+    service(
+        "Labour",
+        "SVC-INS",
+        "Installation labour",
+        &["electrical", "plumbing", "tiles"],
+        "850.00",
+    ),
+    service("Labour", "SVC-MIX", "Paint mixing", &[], "50.00"),
+    Family {
+        category: None,
+        sku: "MSC-KIT",
+        name: "Assorted fasteners kit",
+        variants: &[],
+        unit: "pcs",
+        purchase_unit: "pcs",
+        price: "499.00",
+        step: "0",
+        service: false,
+    },
+];
+
+/// The shared catalog and each company's settings. Fixed lists (no faker), so every seed gives
+/// the same catalog: Alpha owns two thirds of it and Beta the rest; most products have a shared
+/// price, and the rest a price in Alpha only. Alpha keeps costs and reorder levels; Beta keeps
+/// costs for about two thirds, prices a few higher of its own and hides a few.
+async fn catalog(alpha: &Company, beta: &Company) -> laravel::Result<()> {
+    let mut units: BTreeMap<String, Unit> = Unit::query()
+        .get()
+        .await?
+        .into_iter()
+        .map(|unit| (unit.name.clone(), unit))
+        .collect();
+    for (unit_category_id, name, factor) in UNITS {
+        let unit = create!(Unit {
+            unit_category_id: *unit_category_id,
+            name: *name,
+            factor: decimal(factor),
+        })
+        .await?;
+        units.insert(name.to_string(), unit);
+    }
+
+    let mut categories: BTreeMap<&str, i64> = BTreeMap::new();
+    for (parent, children) in CATEGORIES {
+        let top = create!(Category { name: *parent }).await?;
+        for child in *children {
+            let category = create!(Category {
+                parent_id: Some(top.id),
+                name: *child,
+            })
+            .await?;
+            categories.insert(child, category.id);
+        }
+    }
+
+    let mut index = 0;
+    for family in FAMILIES {
+        let names: Vec<String> = if family.variants.is_empty() {
+            vec![family.name.to_owned()]
+        } else {
+            family
+                .variants
+                .iter()
+                .map(|variant| format!("{} {variant}", family.name))
+                .collect()
+        };
+        for (position, name) in names.into_iter().enumerate() {
+            index += 1;
+            let stock_unit = &units[family.unit];
+            let purchase_unit = &units[family.purchase_unit];
+            let price = decimal(family.price) + decimal(family.step) * Decimal::from(position);
+            let owner = if index % 3 == 0 { beta } else { alpha };
+            let shared_price = index % 10 != 0;
+            let product = create!(Product::factory() {
+                owner_company: owner,
+                sale_price: shared_price.then(|| price.clone()),
+                price_currency: shared_price.then(|| owner.currency.clone()),
+                name: name,
+                sku: format!("{}-{:03}", family.sku, position + 1),
+                barcode: (index % 3 == 0).then(|| format!("480{:010}", 1_000_000 + index)),
+                category_id: family.category.map(|category| categories[category]),
+                product_type: if family.service { ProductType::Service } else { ProductType::Stocked },
+                unit_category_id: stock_unit.unit_category_id,
+                stock_unit_id: stock_unit.id,
+                purchase_unit_id: purchase_unit.id,
+                description: (index % 4 == 0).then(|| format!("{} for everyday jobs.", family.name)),
+                active: index % 19 != 7,
+            })
+            .await?;
+
+            let cost = if family.service {
+                decimal("0")
+            } else {
+                up_to_4_places(&price * decimal("0.65"))
+            };
+            create!(CompanyProduct {
+                company_id: alpha.id,
+                product_id: product.id,
+                unit_category_id: product.unit_category_id,
+                average_cost: cost.clone(),
+                sale_price: (!shared_price).then(|| price.clone()),
+                reorder_level: (!family.service && index % 4 == 1).then(|| Decimal::from(10 + index % 7 * 5)),
+            })
+            .await?;
+
+            if index % 3 != 2 {
+                create!(CompanyProduct {
+                    company_id: beta.id,
+                    product_id: product.id,
+                    unit_category_id: product.unit_category_id,
+                    active: index % 29 != 4,
+                    average_cost: up_to_4_places(&cost * decimal("1.02")),
+                    sale_price: (index % 11 == 3).then(|| up_to_4_places(&price * decimal("1.05"))),
+                    purchase_unit_id: (family.unit == "pcs" && family.purchase_unit != "pcs").then_some(Unit::PCS),
+                })
+                .await?;
+            }
+        }
+    }
+
+    Ok(())
+}
+
+fn decimal(text: &str) -> Decimal {
+    text.parse().expect("a decimal in the seed lists")
+}
+
+/// Prices and costs keep 4 decimals, like their columns, rounded half up.
+fn up_to_4_places(value: Decimal) -> Decimal {
+    round_half_up(&value, 4)
 }

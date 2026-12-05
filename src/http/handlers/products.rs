@@ -1,0 +1,629 @@
+use std::collections::{BTreeMap, HashMap};
+
+use laravel::auth::Authenticated;
+use laravel::db::{self, Expr, IntoExpr};
+use laravel::inertia::{self, Page, props};
+use laravel::model::{create, update};
+use laravel::numeric::Decimal;
+use laravel::prelude::*;
+use laravel::validation::{InvalidInput, Sometimes, ValidRequest, invalid};
+use serde::Serialize;
+
+use crate::access::Permission;
+use crate::audit;
+use crate::models::{
+    Category, Company, CompanyPolicy, CompanyProduct, PriceSource, Product, ProductType, Unit, UnitCategory, User,
+};
+use crate::unique::explain_unique_violation;
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct ProductForm {
+    #[validate(required, max_length(255))]
+    name: String,
+    #[validate(required, max_length(64), label = "SKU")]
+    sku: String,
+    #[validate(
+        max_length(64),
+        regex(r"\A[A-Za-z0-9]+\z").message("The barcode may only contain letters and digits.")
+    )]
+    barcode: Option<String>,
+    #[validate(exists(Category::id))]
+    category_id: Option<i64>,
+    #[validate(required)]
+    product_type: ProductType,
+    #[validate(required, exists(UnitCategory::id), label = "unit category")]
+    unit_category_id: i64,
+    #[validate(required, exists(Unit::id), label = "stock unit")]
+    stock_unit_id: i64,
+    #[validate(required, exists(Unit::id), label = "purchase unit")]
+    purchase_unit_id: i64,
+    #[validate(max_length(5000))]
+    description: Option<String>,
+    /// The shared sale price, per stock unit, in the editing company's currency.
+    #[validate(decimal(0, 4), min_value(0), max_value(9999999999), label = "sale price")]
+    sale_price: Option<Decimal>,
+    /// The shared price the page loaded. A posted price equal to it was left alone, so the stored
+    /// price and its currency stay: another company may have changed them since the page opened.
+    /// Left out, the stored price stands in for it.
+    sale_price_loaded: Sometimes<Option<Decimal>>,
+}
+
+/// The owner select, read only from a super admin: from anyone else the field is never decoded,
+/// so whatever it holds can't fail their save.
+#[laravel::input]
+#[validate(authenticated)]
+pub struct OwnerChange {
+    #[validate(label = "owner")]
+    owner_company_id: Option<i64>,
+}
+
+#[laravel::query]
+#[derive(Serialize)]
+pub struct ProductFilters {
+    #[validate(max_length(100))]
+    search: Option<String>,
+    category: Option<i64>,
+    #[serde(rename = "type")]
+    product_type: Option<ProductType>,
+    #[validate(one_of("active", "hidden", "archived", "all"))]
+    status: Option<String>,
+    #[validate(one_of("name", "-name", "sku", "-sku", "price", "-price"))]
+    sort: Option<String>,
+}
+
+/// A row of the products list (`ProductRow` in `types/catalog.ts`).
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ProductRow {
+    id: i64,
+    name: String,
+    sku: String,
+    barcode: Option<String>,
+    category_path: Option<String>,
+    #[serde(rename = "type")]
+    product_type: ProductType,
+    stock_unit: String,
+    /// The price used here: this company's own, else the shared one in this company's currency.
+    sale_price: Option<String>,
+    price_source: Option<PriceSource>,
+    status: &'static str,
+}
+
+/// The fields every company shares (`ProductDetail`).
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ProductDetail {
+    id: i64,
+    name: String,
+    sku: String,
+    barcode: Option<String>,
+    category_id: Option<i64>,
+    #[serde(rename = "type")]
+    product_type: ProductType,
+    stock_unit_id: i64,
+    purchase_unit_id: i64,
+    description: Option<String>,
+    active: bool,
+    owner_company: CompanyName,
+    sale_price: Option<String>,
+    price_currency: Option<String>,
+    /// The other active companies with settings for it, for the "also uses this product" warning.
+    used_by: Vec<CompanyName>,
+}
+
+#[derive(Serialize)]
+struct CompanyName {
+    id: i64,
+    name: String,
+}
+
+impl From<Company> for CompanyName {
+    fn from(company: Company) -> Self {
+        CompanyName {
+            id: company.id,
+            name: company.name,
+        }
+    }
+}
+
+impl ProductDetail {
+    async fn load(product: &Product, company: &Company) -> laravel::Result<Self> {
+        let owner = Company::find_or_fail(product.owner_company_id).await?;
+        let others: Vec<i64> = CompanyProduct::query()
+            .filter(CompanyProduct::product_id.eq(product.id) & CompanyProduct::company_id.ne(company.id))
+            .pluck(CompanyProduct::company_id)
+            .await?;
+        let used_by = Company::query()
+            .filter(Company::id.is_in(others) & Company::is_active.eq(true))
+            .order_by(Company::name)
+            .get()
+            .await?;
+
+        Ok(ProductDetail {
+            id: product.id,
+            name: product.name.clone(),
+            sku: product.sku.clone(),
+            barcode: product.barcode.clone(),
+            category_id: product.category_id,
+            product_type: product.product_type,
+            stock_unit_id: product.stock_unit_id,
+            purchase_unit_id: product.purchase_unit_id,
+            description: product.description.clone(),
+            active: product.active,
+            owner_company: owner.into(),
+            sale_price: product.sale_price.as_ref().map(price_text),
+            price_currency: product.price_currency.clone(),
+            used_by: used_by.into_iter().map(CompanyName::from).collect(),
+        })
+    }
+}
+
+/// This company's settings for the product, or the defaults without a row (`CompanySettings`).
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CompanySettings {
+    active: bool,
+    /// Left out for people without `products:edit` here.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    average_cost: Option<String>,
+    sale_price: Option<String>,
+    reorder_level: Option<String>,
+    purchase_unit_id: Option<i64>,
+}
+
+impl CompanySettings {
+    fn new(row: Option<CompanyProduct>, show_cost: bool) -> Self {
+        let cost = |cost: &Decimal| show_cost.then(|| cost.with_scale(4).to_string());
+        match row {
+            Some(row) => CompanySettings {
+                active: row.active,
+                average_cost: cost(&row.average_cost),
+                sale_price: row.sale_price.as_ref().map(price_text),
+                reorder_level: row.reorder_level.map(|level| level.with_scale(3).to_string()),
+                purchase_unit_id: row.purchase_unit_id,
+            },
+            None => CompanySettings {
+                active: true,
+                average_cost: cost(&Decimal::default()),
+                sale_price: None,
+                reorder_level: None,
+                purchase_unit_id: None,
+            },
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UnitOption {
+    id: i64,
+    name: String,
+    unit_category_id: i64,
+    unit_category_name: String,
+    factor: String,
+    is_reference: bool,
+}
+
+#[derive(Serialize)]
+struct CategoryOption {
+    value: String,
+    label: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Abilities {
+    create: bool,
+    edit_catalog: bool,
+    edit_settings: bool,
+    hide: bool,
+    change_owner: bool,
+}
+
+pub async fn index(
+    user: Authenticated<User>,
+    company: Company,
+    Query(filters): Query<ProductFilters>,
+) -> laravel::Result<Page> {
+    user.authorize(CompanyPolicy::allows, (&company, &Permission::ProductsView))
+        .await?;
+
+    let company_id = company.id;
+    let hidden_here = || {
+        db::raw!(
+            "exists (select 1 from company_products cp where cp.product_id = products.id \
+             and cp.company_id = {company_id} and not cp.active)"
+        )
+    };
+    let status = match filters.status.as_deref() {
+        Some("all") => None,
+        Some("archived") => Some(Product::active.eq(false)),
+        Some("hidden") => Some(Product::active.eq(true) & hidden_here()),
+        _ => Some(Product::active.eq(true) & !hidden_here()),
+    };
+    let all_categories = Category::query().get().await?;
+    let paths = Category::paths(&all_categories);
+    let categories = filters.category.map(|id| Category::descendants(&all_categories, id));
+    let currency = company.currency.as_str();
+    // The price used here, as `Product::price_used` picks it.
+    let price_here = Expr::from(db::raw!(
+        "coalesce((select cp.sale_price from company_products cp where cp.product_id = products.id \
+         and cp.company_id = {company_id}), \
+         case when products.price_currency = {currency} then products.sale_price end)"
+    ));
+    // 0.2.0 has no `nulls last` ordering, so products without a price sort by this key first.
+    let no_price = price_here.clone().is_null().into_expr();
+    let mut query = Product::query()
+        .filter(status)
+        .when_some(filters.search.as_deref(), |q, term| {
+            q.filter(Product::name.contains(term) | Product::sku.contains(term) | Product::barcode.contains(term))
+        })
+        .when_some(categories, |q, ids| q.filter(Product::category_id.is_in(ids)))
+        .when_some(filters.product_type, |q, kind| q.filter(Product::product_type.eq(kind)));
+    query = match filters.sort.as_deref() {
+        Some("-name") => query.order_by(Product::name.desc()),
+        Some("sku") => query.order_by(Product::sku.asc()),
+        Some("-sku") => query.order_by(Product::sku.desc()),
+        // Products without a price here come last either way.
+        Some("price") => query.order_by(no_price).order_by(price_here),
+        Some("-price") => query.order_by(no_price).order_by(price_here.desc()),
+        // By name: the tie-breakers below.
+        _ => query,
+    };
+    let page = query
+        .order_by(Product::name)
+        .order_by(Product::id)
+        .simple_paginate(50)
+        .await?;
+
+    let ids: Vec<i64> = page.items().iter().map(|product| product.id).collect();
+    let settings: HashMap<i64, CompanyProduct> = CompanyProduct::query()
+        .filter(CompanyProduct::company_id.eq(company.id) & CompanyProduct::product_id.is_in(ids))
+        .get()
+        .await?
+        .into_iter()
+        .map(|row| (row.product_id, row))
+        .collect();
+    let unit_names: HashMap<i64, String> = Unit::query()
+        .get()
+        .await?
+        .into_iter()
+        .map(|unit| (unit.id, unit.name))
+        .collect();
+
+    let products = page
+        .appends(&filters)
+        // Relative links, so they never carry the request's Host header.
+        .with_path(format!("/{}/products", company.code))
+        .map(|product| {
+            let row = settings.get(&product.id);
+            let status = match (product.active, row.is_some_and(|row| !row.active)) {
+                (false, _) => "archived",
+                (true, true) => "hidden",
+                (true, false) => "active",
+            };
+            let (sale_price, price_source) = match product.price_used(row, &company.currency) {
+                Some((price, source)) => (Some(price_text(&price)), Some(source)),
+                None => (None, None),
+            };
+            ProductRow {
+                category_path: product.category_id.and_then(|id| paths.get(&id).cloned()),
+                stock_unit: unit_names.get(&product.stock_unit_id).cloned().unwrap_or_default(),
+                sale_price,
+                price_source,
+                status,
+                product_type: product.product_type,
+                id: product.id,
+                name: product.name,
+                sku: product.sku,
+                barcode: product.barcode,
+            }
+        });
+
+    let can_create = user
+        .can(CompanyPolicy::allows, (&company, &Permission::ProductsCreate))
+        .await?;
+
+    Ok(inertia::render(
+        "products/Index",
+        props! {
+            "company" => company,
+            "products" => products,
+            "filters" => filters,
+            "categories" => category_options(&paths),
+            "canCreate" => can_create,
+        },
+    ))
+}
+
+pub async fn create(user: Authenticated<User>, company: Company) -> laravel::Result<Page> {
+    user.authorize(CompanyPolicy::allows, (&company, &Permission::ProductsCreate))
+        .await?;
+
+    Ok(inertia::render(
+        "products/Form",
+        props! {
+            "product" => None::<ProductDetail>,
+            "settings" => None::<CompanySettings>,
+            "units" => unit_options().await?,
+            "categories" => category_options(&Category::category_paths().await?),
+            "can" => abilities(&user, &company).await?,
+            "company" => company,
+        },
+    ))
+}
+
+pub async fn store(
+    user: Authenticated<User>,
+    company: Company,
+    Valid(form): Valid<ProductForm>,
+) -> laravel::Result<Redirect> {
+    user.authorize(CompanyPolicy::allows, (&company, &Permission::ProductsCreate))
+        .await?;
+    check(&form, None).await?;
+
+    let saved = audit::transaction(async || {
+        create!(Product {
+            name: &form.name,
+            sku: &form.sku,
+            barcode: form.barcode.as_deref(),
+            category_id: form.category_id,
+            product_type: form.product_type,
+            unit_category_id: form.unit_category_id,
+            stock_unit_id: form.stock_unit_id,
+            purchase_unit_id: form.purchase_unit_id,
+            description: form.description.as_deref(),
+            owner_company_id: company.id,
+            price_currency: form.sale_price.is_some().then_some(company.currency.as_str()),
+            sale_price: form.sale_price.clone(),
+        })
+        .await
+    })
+    .await;
+    let product = explain_unique_violation(saved, async || check(&form, None).await).await?;
+
+    inertia::flash("toast", format!("Product {} created.", product.name))?;
+
+    Ok(Redirect::to(format!("/{}/products/{}", company.code, product.id)))
+}
+
+pub async fn edit(user: Authenticated<User>, company: Company, product: Product) -> laravel::Result<Page> {
+    user.authorize(CompanyPolicy::allows, (&company, &Permission::ProductsView))
+        .await?;
+
+    let settings = CompanyProduct::for_company(company.id, product.id).await?;
+    // The average cost is for those who keep it: not for sales or viewers.
+    let show_cost = user
+        .can(CompanyPolicy::allows, (&company, &Permission::ProductsEdit))
+        .await?;
+    let (company_id, product_id) = (company.id, product.id);
+    let history = async move || -> laravel::Result<Vec<audit::HistoryEntry>> {
+        let entries = audit::history(company_id, "product", product_id).await?;
+        Ok(if show_cost {
+            entries
+        } else {
+            audit::without_field(entries, "product_settings", CompanyProduct::AVERAGE_COST)
+        })
+    };
+
+    Ok(inertia::render(
+        "products/Form",
+        props! {
+            "history" => inertia::defer(history).rescue(),
+            "product" => Some(ProductDetail::load(&product, &company).await?),
+            "settings" => Some(CompanySettings::new(settings, show_cost)),
+            "units" => unit_options().await?,
+            "categories" => category_options(&Category::category_paths().await?),
+            "can" => abilities(&user, &company).await?,
+            "company" => company,
+        },
+    ))
+}
+
+pub async fn update(
+    user: Authenticated<User>,
+    company: Company,
+    product: Product,
+    input: ValidRequest<ProductForm>,
+) -> laravel::Result<Redirect> {
+    user.authorize(CompanyPolicy::allows, (&company, &Permission::CatalogEdit))
+        .await?;
+    let original = product.clone();
+    check(&input, Some(&original)).await?;
+    let owner_company_id = owner_after_save(&user, &original, input.request()).await?;
+    let (form, _) = input.into_parts();
+    // A price left as the page loaded it keeps what's stored, currency included; a changed one
+    // is in this company's currency.
+    let loaded = form
+        .sale_price_loaded
+        .present()
+        .map_or(original.sale_price.as_ref(), Option::as_ref);
+    let (sale_price, price_currency) = if same_price(form.sale_price.as_ref(), loaded) {
+        (original.sale_price.clone(), original.price_currency.clone())
+    } else {
+        (
+            form.sale_price.clone(),
+            form.sale_price.is_some().then(|| company.currency.clone()),
+        )
+    };
+
+    let saved = audit::transaction(async || {
+        let mut product = product;
+        update!(product {
+            name: &form.name,
+            sku: &form.sku,
+            barcode: form.barcode.as_deref(),
+            category_id: form.category_id,
+            product_type: form.product_type,
+            stock_unit_id: form.stock_unit_id,
+            purchase_unit_id: form.purchase_unit_id,
+            description: form.description.as_deref(),
+            owner_company_id: owner_company_id,
+            sale_price: sale_price.clone(),
+            price_currency: price_currency.clone(),
+        })
+        .await?;
+        Ok(product)
+    })
+    .await;
+    let product = explain_unique_violation(saved, async || check(&form, Some(&original)).await).await?;
+
+    inertia::flash("toast", format!("Product {} saved.", product.name))?;
+
+    Ok(Redirect::back())
+}
+
+async fn abilities(user: &User, company: &Company) -> laravel::Result<Abilities> {
+    let can = async |permission: Permission| user.can(CompanyPolicy::allows, (company, &permission)).await;
+    Ok(Abilities {
+        create: can(Permission::ProductsCreate).await?,
+        edit_catalog: can(Permission::CatalogEdit).await?,
+        edit_settings: can(Permission::ProductsEdit).await?,
+        hide: can(Permission::ProductsDelete).await?,
+        change_owner: user.is_super_admin,
+    })
+}
+
+/// The owner after the save. Only a super admin changes it, and only to an active company; the
+/// current owner stays even when it's no longer active.
+async fn owner_after_save(user: &User, product: &Product, request: &Request) -> laravel::Result<i64> {
+    if !user.is_super_admin {
+        return Ok(product.owner_company_id);
+    }
+    let change: OwnerChange = request.validate().await?;
+    match change.owner_company_id {
+        Some(id) if id != product.owner_company_id => {
+            if !Company::find(id).await?.is_some_and(|company| company.is_active) {
+                invalid!(owner_company_id => "Pick an active company.");
+            }
+            Ok(id)
+        }
+        _ => Ok(product.owner_company_id),
+    }
+}
+
+/// Prices are the same when their amounts are, whatever their scale ("12.5" and "12.5000").
+fn same_price(a: Option<&Decimal>, b: Option<&Decimal>) -> bool {
+    a.map(Decimal::normalized) == b.map(Decimal::normalized)
+}
+
+fn price_text(price: &Decimal) -> String {
+    price.with_scale(4).to_string()
+}
+
+/// Every unit, grouped by unit category and then by factor, for the unit pickers.
+async fn unit_options() -> laravel::Result<Vec<UnitOption>> {
+    let categories: HashMap<i64, String> = UnitCategory::query()
+        .get()
+        .await?
+        .into_iter()
+        .map(|category| (category.id, category.name))
+        .collect();
+    let units = Unit::query()
+        .order_by(Unit::unit_category_id)
+        .order_by(Unit::factor)
+        .order_by(Unit::name)
+        .get()
+        .await?;
+
+    Ok(units
+        .into_iter()
+        .map(|unit| UnitOption {
+            unit_category_name: categories.get(&unit.unit_category_id).cloned().unwrap_or_default(),
+            factor: unit.factor.normalized().to_string(),
+            id: unit.id,
+            name: unit.name,
+            unit_category_id: unit.unit_category_id,
+            is_reference: unit.is_reference,
+        })
+        .collect())
+}
+
+/// Every category with its path as the label, sorted by path.
+fn category_options(paths: &BTreeMap<i64, String>) -> Vec<CategoryOption> {
+    let mut options: Vec<CategoryOption> = paths
+        .iter()
+        .map(|(id, path)| CategoryOption {
+            value: id.to_string(),
+            label: path.clone(),
+        })
+        .collect();
+    options.sort_by_key(|option| option.label.to_lowercase());
+    options
+}
+
+/// Every check of the product form, so all their errors show at once. The composite keys and
+/// unique indexes are the last guard.
+async fn check(form: &ProductForm, product: Option<&Product>) -> laravel::Result<()> {
+    let mut errors = InvalidInput::new();
+    // Other companies' purchase units and (from Sprint 8) stock are in the product's unit category.
+    if product.is_some_and(|product| product.unit_category_id != form.unit_category_id) {
+        errors.add(
+            "unit_category_id",
+            "The unit category can't change once the product exists. Make a new product instead.",
+        );
+    }
+    check_units(form, &mut errors).await?;
+    check_codes(form, product.map(|product| product.id), &mut errors).await?;
+    if !errors.is_empty() {
+        return Err(errors.into());
+    }
+    Ok(())
+}
+
+/// Both units must be in the product's unit category.
+async fn check_units(form: &ProductForm, errors: &mut InvalidInput) -> laravel::Result<()> {
+    let units = Unit::query()
+        .filter(Unit::id.is_in([form.stock_unit_id, form.purchase_unit_id]))
+        .get()
+        .await?;
+    let category = UnitCategory::find_or_fail(form.unit_category_id).await?;
+
+    for (field, id) in [
+        ("stock_unit_id", form.stock_unit_id),
+        ("purchase_unit_id", form.purchase_unit_id),
+    ] {
+        let fits = units
+            .iter()
+            .any(|unit| unit.id == id && unit.unit_category_id == form.unit_category_id);
+        if !fits {
+            errors.add(field, format!("Pick a unit of {}.", category.name.to_lowercase()));
+        }
+    }
+    Ok(())
+}
+
+/// Names the product that already has the SKU (in any letter case) or the barcode, archived
+/// products included.
+async fn check_codes(form: &ProductForm, except: Option<i64>, errors: &mut InvalidInput) -> laravel::Result<()> {
+    let except = except.unwrap_or(0);
+    let sku = form.sku.as_str();
+    let sku_owner = Product::query()
+        .filter(db::raw!("lower(sku) = lower({sku})"))
+        .filter(Product::id.ne(except))
+        .first()
+        .await?;
+    let barcode_owner = match form.barcode.as_deref() {
+        Some(barcode) => {
+            Product::query()
+                .filter(Product::barcode.eq(barcode) & Product::id.ne(except))
+                .first()
+                .await?
+        }
+        None => None,
+    };
+
+    if let Some(owner) = sku_owner {
+        errors.add("sku", already_used_by(&owner));
+    }
+    if let Some(owner) = barcode_owner {
+        errors.add("barcode", already_used_by(&owner));
+    }
+    Ok(())
+}
+
+fn already_used_by(product: &Product) -> String {
+    let archived = if product.active { "" } else { " (archived)" };
+    format!("Already used by {}{archived}.", product.name)
+}

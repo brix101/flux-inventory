@@ -4,10 +4,14 @@
 use laravel::event::Dispatcher;
 
 use crate::audit;
-use crate::models::{Company, Group, Invitation};
+use crate::models::{Category, Company, CompanyProduct, Group, Invitation, Product, Unit};
 
 pub fn register(events: &mut Dispatcher) {
     audit::listen::<Company>(events);
     audit::listen::<Group>(events);
     audit::listen::<Invitation>(events);
+    audit::listen::<Product>(events);
+    audit::listen::<CompanyProduct>(events);
+    audit::listen::<Category>(events);
+    audit::listen::<Unit>(events);
 }

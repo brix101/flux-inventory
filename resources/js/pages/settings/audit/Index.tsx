@@ -21,9 +21,12 @@ type Filters = {
     to: string | null;
 };
 
+/** `madeIn` names the company an edit was made in, when it isn't this one (a product this company owns). */
+type AuditRow = HistoryEntry & { madeIn: string | null };
+
 interface Props {
     company: Company;
-    entries: CursorPage<HistoryEntry>;
+    entries: CursorPage<AuditRow>;
     filters: Filters;
     users: { value: string; label: string }[];
     events: string[];
@@ -52,7 +55,10 @@ export default function AuditLog({ company, entries, filters, users, events, rec
     const filtering = Object.values(filters).some((value) => value !== null && value !== '');
 
     return (
-        <ListPage title="Audit log" description="Every change in this company, newest first. Entries can't be edited.">
+        <ListPage
+            title="Audit log"
+            description="Every change in this company, and other companies' edits to products it owns, newest first. Entries can't be edited."
+        >
             <ListToolbar query={filters} onChange={change} filters={filterDefinitions} />
 
             {entries.data.length === 0 ? (
@@ -79,7 +85,13 @@ export default function AuditLog({ company, entries, filters, users, events, rec
                             {countEntries(entries.data.length)} on this page
                         </p>
                         {entries.data.map((entry) => (
-                            <EntryRow key={entry.id} entry={entry} timeZone={company.timezone} showRecord />
+                            <EntryRow
+                                key={entry.id}
+                                entry={entry}
+                                timeZone={company.timezone}
+                                showRecord
+                                madeIn={entry.madeIn}
+                            />
                         ))}
                     </CardContent>
                 </Card>

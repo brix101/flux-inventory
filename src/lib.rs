@@ -8,10 +8,12 @@ pub mod http;
 pub mod listeners;
 pub mod mail;
 pub mod models;
+pub mod money;
 pub mod numbering;
 pub mod routes;
 #[path = "../database/seeders/mod.rs"]
 pub mod seeders;
 pub mod testing;
+pub mod unique;
 
 pub use app::{PAGE_EXPIRED, configure, create};

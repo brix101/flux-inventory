@@ -10,7 +10,11 @@ use crate::audit::FieldChange;
 #[model]
 pub struct AuditLog {
     pub id: i64,
+    /// The company the change was made from (for shared records), or the record's own.
     pub company_id: Option<i64>,
+    /// For a shared record with an owner (a product), the owning company: its Audit log lists the
+    /// entry too.
+    pub owner_company_id: Option<i64>,
     pub user_id: Option<i64>,
     pub user_name: String,
     pub event: String,
