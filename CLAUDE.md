@@ -96,8 +96,7 @@ The Laravel for Rust skills (backend, models, validation, auth, queues, testing,
 - Shared app components live in `resources/js/components` (e.g. `password-input.tsx`, `app-sidebar.tsx`); pages in `resources/js/pages/<area>/`.
 
 ## Git
-- Work directly on `main`; no feature branches until there is a production deploy.
+- Work directly on `main`; no feature branches until there is a production deploy. Production will run on Railway, built from a Dockerfile (set up at the start of Sprint 17).
 - Commit and push only when the user asks. Stage files by name, and split unrelated changes into separate commits.
 - No `Co-Authored-By` lines in commit messages.
 - Before committing, run what CI runs: `cargo fmt`, `cargo clippy --all-targets` (no warnings), `cargo test`, `npm run check`, `npm run types:check`, `npm run build`, `npm test`.
-- The Netlify deploy preview on GitHub fails because it was set up for the old static app; ignore it until the user disables it.

@@ -145,7 +145,7 @@ Every later screen is built from these pieces: the sidebar by app, the list page
 ## Sprint 6 — Product images and Excel export
 
 - [ ] Image optimizer, shared by every uploaded image (Sprint 9 reuses it for attachments): a queued job using the `image` crate that writes WebP versions at the sizes it's given; re-encoding also strips photo metadata such as GPS
-- [ ] One main image per product (shared by every company; changing it needs `catalog:edit`): JPEG, PNG or WebP up to 5 MB, stored on the private disk (local now, S3-compatible later); the image optimizer makes 96 px and 512 px WebP versions; the history shows "Image: changed"; replacing deletes the old files
+- [ ] One main image per product (shared by every company; changing it needs `catalog:edit`): JPEG, PNG or WebP up to 5 MB, stored on the private disk (local now, a private S3-compatible bucket from Sprint 17); the image optimizer makes 96 px and 512 px WebP versions; the history shows "Image: changed"; replacing deletes the old files
 - [ ] Images are served by `/{company}/products/{product}/image/{size}` (company member with `products:view`) at 96 px or 512 px only, never the original, with a version in the URL so browsers cache them; a package-icon placeholder when there's no image; never on the public disk
 - [ ] **Test:** an SVG or an 8 MB image is refused; a user without `catalog:edit` can't change the image; the same image shows in company A and B; a guest gets redirected to login; the image optimizer writes both sizes; a 4000 px photo upload produces only the smaller versions for display; the product list returns only 96 px images, never the original; replacing the image deletes the old files and changes the URL's version
 - [ ] Dev seeder: a main image on some products (a few small generated images run through the image optimizer), so the list shows both images and placeholders
@@ -249,6 +249,29 @@ Every later screen is built from these pieces: the sidebar by app, the list page
 
 ## Sprint 17 — Move the data and switch over
 
+Production runs on Railway, built from a Dockerfile. Deploy first, then move the data and switch over.
+
+**Deploy to Railway**
+
+- [ ] Multi-stage `Dockerfile`: a Rust stage on the toolchain from `rust-toolchain.toml` (1.100.1) runs `cargo build --release --locked` (with `CARGO_BUILD_BUILD_DIR` set inside the image, since `.cargo/config.toml` points at a shared local folder); a Node stage runs `npm ci && npm run build`; a slim Debian runtime stage holds only the binary, `public/` (with `public/build`), `resources/views/` and an empty `storage/`, runs as a non-root user, and sets `SERVER_HOST=0.0.0.0` and `SERVER_PORT` from Railway's `PORT`
+- [ ] `.dockerignore`: `target/`, `node_modules/`, `public/build`, `public/hot`, `storage/` contents, `.env*`, `.git`
+- [ ] Railway project from the same image, three services: `web` (the binary, serves the app), `worker` (`flux queue:work`, for the image optimizer, large exports and queued mail) and `scheduler` (`flux schedule:work`, which runs `schedule:run` every minute; a Railway cron service can't run every minute and the scheduler doesn't backfill missed minutes). One instance of each; the scheduled tasks use `on_one_runner` anyway
+- [ ] Railway Postgres 18 (private network only, no public TCP proxy); queue, sessions and cache on the database (`QUEUE_CONNECTION=database`, `SESSION_DRIVER=database`, `CACHE_STORE=database`), so no Redis
+- [ ] Production env vars, shared by the three services: `APP_ENV=production`, `APP_DEBUG=false`, a new `APP_KEY` (`flux key:generate --show`, never the dev one), `APP_URL` (the HTTPS domain), `DATABASE_URL` (the app's role, below), `LOG_FORMAT=json`, `MAIL_MAILER=resend` with `RESEND_API_KEY` and a verified `MAIL_FROM_ADDRESS` for invitations, the storage bucket's `AWS_*` variables
+- [ ] Migrations on deploy: the `web` service's pre-deploy command runs `flux migrate --force` as the owner role (`DATABASE_URL=$MIGRATE_DATABASE_URL`); a failed migration stops the deploy and the old version keeps serving. Never `migrate:fresh` or the dev seeder in production
+- [ ] A console command creates the first super admin (email and password from a prompt), since production has no seeder
+- [ ] Health check: Railway checks `/up` on `web` before switching traffic to a new deploy
+- [ ] The app runs as a database role that isn't the table owner (`flux_app`: `SELECT, INSERT, UPDATE, DELETE` on tables and `USAGE` on sequences through default privileges, no `TRUNCATE`, no `UPDATE`/`DELETE` on `audit_logs`), so it can't drop or bypass the audit trigger; the owner role only runs migrations. The one-time SQL that creates the role lives in the repo
+- [ ] Trusted proxies: trust Railway's edge only (`trust_proxies(["*"])`, since the services are reachable only through it), so `request.ip()` is the client's address and URLs are `https://`; the framework keeps any incoming `X-Request-Id`, so if Railway's edge passes a client's through, the audit middleware replaces it with its own id
+- [ ] `TrustHosts` set to the production domain (and Railway's generated domain until the real one is live); `APP_URL` matches it
+- [ ] Maintenance: 0.2.0 has no maintenance mode, so a global middleware answers every route except `/up` with the 503 Error page while `APP_MAINTENANCE=true` (used for the final migration freeze)
+- [ ] Storage: Railway volumes attach to one service only, and `web` and `worker` both read and write the files, so uploaded images and export files go to a private S3-compatible bucket (Railway Bucket, or Cloudflare R2) through the framework's `s3` disk (add the `s3` Cargo feature, `FILESYSTEM_DISK=s3`, `AWS_ENDPOINT`); files are still served only through the app's routes, never public URLs. Dev and tests keep the local private disk
+- [ ] Backups: Railway's scheduled backups on the Postgres volume (daily, kept 7 days, and weekly, kept 4 weeks), plus a `pg_dump` before each data migration run; restore one backup into a new database once to prove it works
+- [ ] CI builds the Docker image on every push and pull request (no push to a registry); Railway's GitHub integration deploys `main` automatically, only after CI is green ("wait for CI"); rolling back is Railway's redeploy of the previous build
+- [ ] **Test (deploy):** the image builds and the container starts against a fresh Postgres 18; migrations run on it with `migrate --force`; `/up` answers 200 and Railway's health check passes; login works over HTTPS (secure session cookie, `https://` links, the client's IP in the login rate limit and audit entries); as `flux_app`, `UPDATE`, `DELETE` and `TRUNCATE` on `audit_logs` are refused and so is dropping the trigger; a queued export completes in the `worker` and downloads from `web`; an uploaded product image is optimized by the `worker` and shown by `web`; a client-sent `X-Request-Id` doesn't reach the audit log; a request for another host is refused; with `APP_MAINTENANCE=true` pages answer 503 and `/up` still 200; an invitation email arrives through the mail provider
+
+**Move the data and switch over**
+
 - [ ] Migration command reads the old database and creates one company for its data (the current tables have no `company_id`)
 - [ ] Map old roles: `admin` → every app's Manager group + Administrator, `user` → Viewer, plus the old per-user overrides
 - [ ] Copy categories, products (each old variant becomes its own product with its own SKU), suppliers (as shared partners), locations, stock levels, POs and requisitions; convert integer quantities to decimals
@@ -314,3 +337,4 @@ Read-only report pages on the shared list page: filters in the URL, every figure
 - [x] How big exports reach the user? **The Exports page**, no email; files kept 7 days (Sprint 18)
 - [x] Dashboard across companies? **"My companies"**, and a card shows only if the user holds its permission in every chosen company (Sprint 19)
 - [x] Stock value on a past date? **Moves keep their cost from Sprint 7**; moves brought over in Sprint 17 have none, so value history starts at cutover
+- [x] Where does production run? **Railway**, built from a Dockerfile: `web`, `worker` and `scheduler` services from one image, Railway Postgres, a private S3-compatible bucket for files, deploys from `main` after CI is green (Sprint 17)
