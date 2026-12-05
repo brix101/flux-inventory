@@ -87,6 +87,7 @@ The Laravel for Rust skills (backend, models, validation, auth, queues, testing,
 - Inertia's `before` event is synchronous, so the unsaved-changes prompt is `window.confirm`; browser Back isn't covered. `router.put/post` keep state by default, so call `form.setDefaults()` on success.
 - The test client doesn't follow redirects unless `.follow_redirects()`; an Inertia request needs `x-inertia-version`. Tests that assert on names must use fixed names, not the factory's random ones.
 - Frontend unit tests: `*.test.ts` next to the file, importing from `vite-plus/test`, run by `npm test` (no DOM: test pure helpers). shadcn CLI output must be formatted with `npx vp fmt <file>`. Declare page filter props as `type`, not `interface`.
+- `laravel-vite-plugin` refuses to start a dev server when `CI=true`, which broke `vp test` in GitHub CI; `vite.config.ts` leaves it out under Vitest (`process.env.VITEST`). Run `CI=true npm test` to reproduce CI locally.
 - There is no `order_by_desc` (use `.order_by(Col.desc())`), and lock SQL is lowercase (`for update`).
 
 ## Dev
