@@ -1,6 +1,6 @@
 # Flux → Laravel Rust: sprint checklist
 
-One Laravel Rust app (Inertia + React), Postgres in Docker Compose for dev. Products, contacts (suppliers and customers), supplier prices and pricelists are shared by all companies, each recording the company that owns it; shared prices keep their currency. Stock, average cost, each company's own sale price, warehouses, taxes, terms, purchasing, sales, payments, document numbers, access groups and audit are per company. Each company works in one currency.
+One Laravel Rust app (Inertia + React), Postgres in Docker Compose for dev. Products, contacts (suppliers and customers), supplier prices, pricelists and bills of materials are shared by all companies, each recording the company that owns it; shared prices keep their currency. Stock, average cost, each company's own sale price, warehouses, taxes, terms, purchasing, sales, payments, document numbers, access groups and audit are per company. Each company works in one currency.
 
 Laravel Rust is a beta (0.2.0 installed; first released 2026-12-01). Pin the version exactly and upgrade on purpose.
 
@@ -188,6 +188,7 @@ Numbered pages, page size, Group by and record search on the shared list page an
 - [ ] Carry over the current check constraints: no negative stock, reserved ≤ quantity, a move needs a direction, no move to the same location
 - [ ] Every stock change goes through one stock engine function: lock the stock rows (`FOR UPDATE`), write the move, update the level, write the audit row, all in one transaction
 - [ ] Each stock move keeps the unit cost it moved at and the company's average cost after it (`NUMERIC(14,4)`), so the stock value on any past date can be rebuilt (Sprint 20 valuation, Sprint 21 trend)
+- [ ] Each move records its kind (receipt, adjustment, transfer; later delivery, inter-company and production) and the document it came from (type and id), so later kinds need no table change
 - [ ] Screens: stock by location, receive or adjust (with a reason), transfer between locations, move history
 - [ ] A product is also used by a company that has stock or stock moves of it (and, from Sprints 11 and 15, a PO or quotation line with it), for the used-by warning on the shared form (Sprint 5)
 - [ ] Once a product has stock moves in any company, its type, unit category and stock unit can't change; once it has moves in a company, that company's average cost changes only through moves
@@ -200,6 +201,8 @@ Numbered pages, page size, Group by and record search on the shared list page an
 - [ ] Used by other companies (as products, Sprint 5): another company has a `company_partners` row for the contact, or (from Sprints 11 and 15) a PO or quotation with it; Save on the shared details first asks "Beta Supply also uses this contact. Change it for every company?"
 - [ ] Contacts list and form (shared details plus this company's terms), with search by name, tax id and email; contacts join the ⌘K record search (Sprint 6)
 - [ ] History panel on the contact page; editing shared details is logged in the company it was made from, shows in the owning company's Audit log too (`owner_company_id`, one entry) and on the contact page in every company (as products, Sprint 5); this company's settings are logged in this company only
+- [ ] Sidebar quick create: a menu item with a create page shows a "+" on hover (shadcn `SidebarMenuAction`) that opens it: Products (`products:create`), Categories (`categories:create`), Units of measure (`catalog:edit`), Users (the Users list with the Invite dialog open, `users:manage`), Groups (`roles:manage`), Contacts (its create permission). `NavItem` gets an optional create path and the permission it needs; the "+" shows only to users holding it (the create handler still checks) and is hidden when the sidebar is collapsed to icons. Later screens (POs, quotations, BOMs, MOs) add their create path when their menu entry lands
+- [ ] **Test (frontend):** the "+" shows only for items with a create path and only when the user holds its create permission (carl sees none on Users or Groups)
 - [ ] **Test:** a contact created in A appears in B and is owned by A; B's payment terms don't change A's; Hide here in B doesn't hide it in A; a duplicate tax id or email is refused; a user without `partners:edit` can't change the shared name, and one with it in B can rename A's contact from B; that rename shows in B's and A's Audit logs as one entry; the used-by prop lists B once B has terms for the contact; editing B's terms never shows in A's history
 
 ## Sprint 10 — Notes and attachments
@@ -254,7 +257,7 @@ Numbered pages, page size, Group by and record search on the shared list page an
 ## Sprint 15 — Quotations
 
 - [ ] Customers are the shared contacts from Sprint 9 (any company can quote any customer); prices come from Sprint 13's price lookup (the customer's pricelist in this company, this company's price, else the shared price in the same currency) and taxes; quotation numbers, lines and history stay per company
-- [ ] One `sales_orders` table for quotations and orders: number, customer, pricelist, valid_until, state, revision, totals; money is always in the company's currency (no exchange rates)
+- [ ] One `sales_orders` table for quotations and orders: number, customer, pricelist, location (where its stock is reserved and delivered from, defaulting to the company's main location), valid_until, state, revision, totals; money is always in the company's currency (no exchange rates)
 - [ ] States: draft → sent → confirmed, or cancelled / expired
 - [ ] Lines copy the price, discount and tax when added, so later price changes don't alter old quotations; the server calculates all totals (the client sends only product, quantity and discount)
 - [ ] Editing a sent quotation keeps the sent version in `sales_order_revisions` (a JSON copy) and increases `revision`
@@ -263,8 +266,8 @@ Numbered pages, page size, Group by and record search on the shared list page an
 
 ## Sprint 16 — Confirm and deliver
 
-- [ ] Confirm = in one transaction: lock the stock rows, reserve the quantities (`stock_levels.reserved`), state becomes confirmed, audit event
-- [ ] If stock is short: confirm anyway and offer to create a requisition for the missing quantity
+- [ ] Confirm = in one transaction: lock the stock rows, reserve the quantities at the order's location (`stock_levels.reserved`), state becomes confirmed, audit event; each order line keeps the quantity reserved for it
+- [ ] If stock is short: confirm anyway and offer, in one dialog listing each short line, to create a requisition for the missing quantity (the requisition remembers the order; Sprint 25 adds a manufacturing order option)
 - [ ] Deliver: stock engine moves stock out and releases the reservation; partial deliveries allowed
 - [ ] Scheduled job: past `valid_until` → expired; cancelling a confirmed order releases its reservations
 - [ ] Dashboard: open quotations, low stock, POs waiting to be received (cards and charts come in Sprint 21)
@@ -359,6 +362,66 @@ Receivables per company: what each customer owes, payments against sales orders,
 - [ ] History: `so.payment_recorded`, `so.payment_voided` and `so.credit_override` on the order; the payment's own page has its history; payment form with attachments (Sprint 10)
 - [ ] **Test:** paying 600.00 then 400.00 on a 1,000.00 order goes partly paid → paid; 333.33 + 333.33 + 333.34 counts as exactly paid; paying more than what's left is refused; a check without a number or check date is refused; voiding a payment sets the order back to partly paid and raises the balance; an order that takes a customer over its limit is refused, and allowed with `quotations:override-credit` (writing `so.credit_override`); B's credit limit and balance for a shared customer never affect A's; a user without `quotations:receive-payment` is refused; company B can't see or pay company A's orders
 
+## Sprint 23 — Bills of materials
+
+What a product is made of, shared by every company like products. Manufacturing orders come in Sprint 24, make to order in Sprint 25.
+
+- [ ] New app Manufacturing (`App::Manufacturing`) with permissions `boms:view`, `boms:create`, `boms:edit` (shared BOMs, any company; includes archive), `manufacturing-orders:view`, `manufacturing-orders:create`, `manufacturing-orders:edit`, `manufacturing-orders:confirm`, `manufacturing-orders:produce`, `manufacturing-orders:cancel`
+- [ ] Default groups Manufacturing: User (`boms:view`; view, create, edit, confirm and produce MOs) and Manufacturing: Manager (includes User; `boms:create`, `boms:edit`, `manufacturing-orders:cancel`, `data:export`); Viewer gets `boms:view` and `manufacturing-orders:view`. The user form's Access Rights tab gets a Manufacturing dropdown
+- [ ] Existing companies: `access::ensure_default_groups` creates any default group missing by key (never changes an edited group) and adds the new view permissions to the Viewer group, logged as System; a one-time console command runs it for every company after the deploy
+- [ ] Shared `boms` (no `company_id`): product (unique: one BOM per product), output quantity in the product's stock unit (makes 1 pcs, or a batch of 20 kg), notes, active, owning company (a label; only a super admin changes it). `bom_lines`: component, quantity (`NUMERIC(14,3)`, above 0), unit in the component's unit category (composite foreign key, as Sprint 5's purchase unit), position
+- [ ] Rules: the product and every component are Stocked; a component appears once per BOM; a product can't contain itself, directly or through sub-assemblies (checked down the whole tree on save, under one transaction-level lock so two saves can't close a loop together); a product in any BOM can't become a Service; `units::is_in_use` counts BOM lines
+- [ ] Sub-assemblies: a component with its own active BOM is a sub-assembly, any depth; each level is made by its own MO (Sprint 24), never exploded silently
+- [ ] Lines save with the BOM form, one model write per line (no bulk writes); editing a BOM changes future MOs only (an MO copies the lines on confirm, Sprint 24); BOMs are archived, never deleted
+- [ ] Used by other companies: a company with an MO for the BOM's product (from Sprint 24); Save first asks "Beta Supply also makes this product. Change it for every company?"
+- [ ] History: `bom` joins `audit::SHARED_RECORD_TYPES` and is owned (editing and owning company's Audit logs, one entry; the BOM page in every company); line changes show on the BOM ("Hex bolt M8: 4 → 6 pcs"); events `bom.archived`, `bom.restored`
+- [ ] Cost to make here (display only, the current company's figures): per line, quantity in stock units × this company's average cost, rounded half up to centavos; the total and the cost per unit of output (4 decimals); a component with no cost here is marked "No cost"; shown only with `products:edit`, like average cost
+- [ ] Product page: a link to its BOM or "+ Create BOM" (`boms:create`), and "Used in" listing the BOMs that use it
+- [ ] Menu Manufacturing → Bills of materials: list (search product name and SKU; filter Active, Archived, All; group by category; numbered pages; Export) and record page (product, output quantity, lines with the record picker in server mode and the quantity input, cost to make here, History)
+- [ ] Dev seeder: a few assembled products with BOMs, one with a two-level sub-assembly, from the seeded catalog
+- [ ] **Test:** a BOM made in Alpha opens in Beta, owned by Alpha; A → B → A is refused, and so is a product in its own BOM; a Service product or component is refused; a line in g for a product counted in pcs is refused; a second BOM for the same product is refused; turning a component into a Service is refused; without `boms:edit` a user can't change a BOM, and one with it in Beta can edit Alpha's BOM from Beta (one entry in Beta's and Alpha's Audit logs); cost to make here uses each company's own average cost (0.3333 × 3 → 1.00) and isn't in the props without `products:edit`; archiving writes `bom.archived`; an Alpha-only user gets 403 on Beta's BOM page; `ensure_default_groups` run twice adds the groups once and never changes an edited Manufacturing group
+
+## Sprint 24 — Manufacturing orders
+
+Make to stock: build a product from its BOM, consuming components and rolling their cost up into it.
+
+- [ ] `manufacturing_orders` per company: number (`MO-2026-00001`, given on create), product, BOM, quantity to make and quantity made (stock unit, `NUMERIC(14,3)`), components location and finished goods location (composite foreign keys), scheduled date, responsible user, state, component cost so far (`NUMERIC(14,2)`), sales order line and parent MO (optional, used from Sprint 25), closed or cancelled by/at
+- [ ] `manufacturing_order_components`: component, quantity needed, reserved and consumed (stock unit), cost consumed (`NUMERIC(14,2)`); composite foreign keys to the MO
+- [ ] States: draft → confirmed → in progress (something made) → done, or cancelled. A draft follows the BOM; Confirm copies its lines scaled to the quantity (quantity in stock units × quantity to make ÷ output quantity, rounded half up to 3 decimals per line), so later BOM edits don't change it
+- [ ] Confirm reserves what's free of each component at the components location (`stock_levels.reserved`, as Sprint 16) and records each line's reserved; "Check availability" reserves more later; the page shows Ready or Waiting (short components)
+- [ ] Produce (`manufacturing-orders:produce`): the quantity made now (partial allowed, up to what's left); consumed quantities filled in proportionally (the last step takes exactly what's left), editable per line for extra or less used; one transaction through the stock engine: lock stock and cost rows in `product_id` order, move components out (`production_consume`) at this company's average cost, move the made quantity in (`production_output`), release the reservation used, write `mo.produced`
+- [ ] Cost roll-up: each consumed line's value = quantity × average cost, rounded half up to centavos; the step's value = their sum; unit cost = value ÷ quantity made, rounded half up to 4 decimals; the product's average cost here updates like a receipt (Sprint 12) and the output move keeps that unit cost; a sub-assembly enters stock at its own rolled-up cost. Components only: no labour or overhead
+- [ ] Close: done when everything is made; "Close" with less made releases the remaining reservations. Cancel only with nothing made (releases reservations). A done MO can't be changed or reopened; fix mistakes with stock adjustments
+- [ ] Scrap: components lost on the line are consumed in the produce step (their cost goes into the product); other scrap uses the Sprint 8 adjustment with reason "Scrap". No by-products
+- [ ] MOs are made by hand from the MO list or the BOM page, sub-assemblies included (Sprint 25 offers them)
+- [ ] A product is used by a company with an MO for it or using it (used-by on the product and BOM pages)
+- [ ] History: `mo.confirmed`, `mo.produced` (quantity, unit cost), `mo.closed`, `mo.cancelled`; component lines show on the MO; notes and attachments (Sprint 10)
+- [ ] Menu Manufacturing → Manufacturing orders: list (search number and product; filters state, scheduled date, Ready/Waiting; group by state and product; numbered pages; Export) and record page (status bar Draft ▸ Confirmed ▸ In progress ▸ Done; components with needed, reserved, consumed and cost; Produce dialog)
+- [ ] Dev seeder: Alpha MOs in each state, produced through the produce action so moves and costs are real
+- [ ] **Test:** confirming an MO for 10 with a BOM making 2 from 3 × 0.5 kg needs 7.500 kg; a later BOM edit doesn't change a confirmed MO; confirm reserves only what's free and Check availability tops it up after a receipt; producing 4 of 10 then 6 consumes exactly the needed quantities; components at 10.00 and 2.50 (× 2) make one unit costing 15.00, and 3 units from 1.00 of components cost 0.3333; producing onto 10 on hand at 20.00 updates the average cost like a receipt and the output move keeps its cost; a two-level build carries the sub-assembly's rolled-up cost into the parent; producing more than is left, or with a component short, is refused and changes nothing; Close after 6 of 10 releases the rest of the reservations; cancelling after producing is refused; two MOs producing from the last components at the same time can't both consume them; a user without `manufacturing-orders:produce` is refused; Beta's MO returns 404 from Alpha and never shows in Alpha's list; each step writes its `mo.*` entry
+
+## Sprint 25 — Make to order and sub-assembly chains
+
+A confirmed sales order short on a made product offers a manufacturing order; an MO short on components offers child MOs and requisitions.
+
+- [ ] Sprint 16's shortage dialog: each short line offers an MO (draft, linked to the order line) when the product has an active BOM, else a requisition; the user can switch a line between the two or skip it
+- [ ] Confirming an MO with short components offers, in the same dialog, a child MO for each sub-assembly (linked to the parent MO) and a requisition for each bought component (remembering the MO)
+- [ ] Shortage = needed − reserved, less what open MOs and requisitions already linked to that line will bring, so offering again never doubles it
+- [ ] The dialog offers only what the user may create (`manufacturing-orders:create`, `requisitions:create`); with neither, the shortage only shows
+- [ ] What an MO linked to an order line makes is reserved for that line (up to what it's short), and a child MO's output for its parent's component line, in the produce transaction
+- [ ] The sales order page lists its MOs and requisitions with their state; the MO page shows its order, parent and children
+- [ ] Cancelling a sales order unlinks its open MOs (with a warning) and doesn't cancel them; their output stays in stock, unreserved; cancelling a parent MO unlinks its children the same way
+- [ ] **Test:** confirming an order for 10 with 4 on hand offers an MO for 6 for a made product and a requisition for 6 for a bought one; confirming that MO offers a child MO for a short sub-assembly and a requisition for a short bought component, with the right quantities; offering again after creating them offers nothing more; a user without `manufacturing-orders:create` sees only the requisition option; producing the MO reserves its output for the order and delivery then succeeds; a child MO's output is reserved for its parent; cancelling the order leaves the MO open and unlinked; two orders confirmed at the same time never get more than one MO's output reserved; Beta's order never offers or links Alpha's MOs
+
+## Sprint 26 — Manufacturing reports and dashboard
+
+- [ ] Production report (`manufacturing-orders:view`, Sprint 20 report page, combinable): produce steps in a period grouped by product, category or month: quantity made, component cost, average unit cost
+- [ ] Open MOs and shortages (`manufacturing-orders:view`): per open MO component: needed, reserved, consumed, short, scheduled date, days late
+- [ ] Component usage (`manufacturing-orders:view`): components consumed in a period by product or month: quantity (stock units) and cost
+- [ ] Reorder (Sprint 20) adds "being made" (open MOs' remaining quantity) and "needed for MOs" (components not yet reserved); Stock valuation needs nothing new (components stay in stock until a produce step consumes them); production moves never count as purchases or sales
+- [ ] Dashboard cards (`manufacturing-orders:view`): open MOs, late MOs (scheduled date passed), MOs waiting for components, value made this month; from the report queries, each a deferred prop with `.rescue()`
+- [ ] **Test:** making 10 at 15.00 on 1 March and 10 at 16.00 on 20 March shows 20 made for 310.00 at 15.5000 in March; a step at 23:30 Manila on 31 March counts in March for Alpha; Reorder's being-made counts an MO of 10 with 4 made as 6; a user without `manufacturing-orders:view` gets 403 and no manufacturing cards; Alpha's report never includes Beta's MOs; combined Alpha + Beta subtotals equal each company's own report; production doesn't change Purchases or Sales; the made-this-month card equals the Production report total
+
 ---
 
 ## Open questions
@@ -400,3 +463,18 @@ Receivables per company: what each customer owes, payments against sales orders,
 - [x] Dashboard across companies? **"My companies"**, and a card shows only if the user holds its permission in every chosen company (Sprint 21)
 - [x] Stock value on a past date? **Moves keep their cost from Sprint 8**; moves brought over in Sprint 19 have none, so value history starts at cutover
 - [x] Where does production run? **Railway**, built from a Dockerfile: `web`, `worker` and `scheduler` services from one image, Railway Postgres, a private Cloudflare R2 bucket for files (the framework's `s3` disk), Resend for mail, deploys from `main` after CI is green with Railway's redeploy for rollback (Sprint 18)
+
+### Manufacturing (Sprints 23–26)
+
+- [x] Bills of materials shared or per company? **Shared, one per product, with an owning company**, like products and pricelists: a recipe describes the product, not the company; two companies can't build the same product differently (Sprint 23)
+- [x] Kits (bundles whose parts leave stock at delivery, never assembled ahead)? **Not now**; they would touch quotations, delivery and the product type, and could come later as their own sprint
+- [x] How many levels of sub-assemblies? **Any depth**, loops refused, one manufacturing order per level; costs roll up through average cost (Sprints 23, 24)
+- [x] Labour or overhead in the cost of a made product? **No, components only for now**; one "other costs" amount per manufacturing order can come later (Sprint 24)
+- [x] Manufacturing orders without a sales order (make to stock)? **Yes**, built first; make to order is a manufacturing order linked to a sales order (Sprints 24, 25)
+- [x] Scrap and by-products? **No by-products**; extra parts used go into the production step and its cost, other scrap is a stock adjustment with reason "Scrap" (Sprint 24)
+- [x] Can one company manufacture for another? **No automatic link**; make it in one company and send it with a transfer between companies (Sprint 17)
+- [x] Shortage offers one level at a time or the whole tree at once? **One level at a time**: confirming each manufacturing order offers its own short parts; planning the whole tree is close to full MRP (Sprint 25)
+- [x] Is what a manufacturing order makes reserved for its sales order? **Yes, automatically**, so another order can't take goods built for this customer (Sprint 25)
+- [x] Partial production and making more than ordered? **Partial yes; more than ordered is refused** (raise the order's quantity instead) (Sprint 24)
+- [x] Who can create manufacturing orders from a sales order's shortage offer? **Only users with `manufacturing-orders:create`**; others see the shortage and the requisition option if they may create requisitions (Sprint 25)
+- [x] Which location does a sales order reserve from? **The order's own location**, defaulting to the company's main location (Sprints 15, 16, 25)
