@@ -10,13 +10,20 @@ publish = false
 name = "app"
 
 [dependencies]
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
 laravel-rust = { version = "=0.2.0", features = ["database-postgres", "redis", "sqs"] }
 mimalloc = "0.1"
+rust_xlsxwriter = "0.105.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
 tokio = { version = "1", features = ["fs", "io-util", "macros"] }
 tracing = "0.1"
+webp = { version = "0.3.1", default-features = false }
+
+[dev-dependencies]
+calamine = "0.40"
+zip = { version = "9.9", default-features = false, features = ["deflate"] }
 
 # Line tables keep panic and backtrace locations while making builds faster and binaries smaller.
 [profile.dev]
@@ -24,3 +31,22 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
+
+# Image decoding and WebP encoding are far too slow unoptimized (seeder, tests).
+[profile.dev.package.image]
+opt-level = 3
+
+[profile.dev.package.zune-jpeg]
+opt-level = 3
+
+[profile.dev.package.png]
+opt-level = 3
+
+[profile.dev.package.fdeflate]
+opt-level = 3
+
+[profile.dev.package.image-webp]
+opt-level = 3
+
+[profile.dev.package.libwebp-sys]
+opt-level = 3

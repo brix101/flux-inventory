@@ -7,6 +7,7 @@ import { useConfirm } from '@/components/confirm-dialog';
 import { EmptyState } from '@/components/empty-state';
 import { BulkBar } from '@/components/list/bulk-bar';
 import { DataTable } from '@/components/list/data-table';
+import { ExportButton } from '@/components/list/export-button';
 import { ListPage } from '@/components/list/list-page';
 import { ListToolbar } from '@/components/list/list-toolbar';
 import { PageNumbers } from '@/components/list/pagination';
@@ -106,7 +107,12 @@ export default function UsersIndex({ company, users, filters, groups, invitation
         <ListPage
             title="Users"
             description={`People with access to ${company.name}.`}
-            action={canManage && <InviteDialog company={company} />}
+            action={
+                <>
+                    <ExportButton path={path} filters={filters} />
+                    {canManage && <InviteDialog company={company} />}
+                </>
+            }
         >
             <ListToolbar
                 query={filters}

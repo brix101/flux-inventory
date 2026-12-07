@@ -176,3 +176,63 @@ pub async fn set_price_here(app: &Application, user: &User, code: &str, product:
         .await
         .assert_redirect();
 }
+
+/// The first sheet of an `.xlsx` file, row by row (the header row first), as calamine reads it.
+pub fn read_sheet(bytes: &[u8]) -> Vec<Vec<calamine::Data>> {
+    use calamine::Reader;
+
+    let mut book: calamine::Xlsx<_> =
+        calamine::open_workbook_from_rs(std::io::Cursor::new(bytes.to_vec())).expect("an xlsx file");
+    let range = book.worksheet_range_at(0).expect("a sheet").expect("a readable sheet");
+    range.rows().map(<[calamine::Data]>::to_vec).collect()
+}
+
+/// The number format of one cell of the first sheet, such as `#,##0.0000` for `"G2"`, read from
+/// the file's XML (calamine reads values, not formats).
+pub fn cell_format(bytes: &[u8], cell: &str) -> String {
+    let sheet = zip_entry(bytes, "xl/worksheets/sheet1.xml");
+    let start = sheet
+        .find(&format!("<c r=\"{cell}\""))
+        .unwrap_or_else(|| panic!("no cell {cell}"));
+    let tag = &sheet[start..start + sheet[start..].find('>').expect("a cell tag")];
+    let style: usize = attribute(tag, "s").map_or(0, |s| s.parse().expect("a style index"));
+
+    let styles = zip_entry(bytes, "xl/styles.xml");
+    let xfs = &styles[styles.find("<cellXfs").expect("cell styles")..];
+    let (at, _) = xfs.match_indices("<xf ").nth(style).expect("the cell's style");
+    let xf = &xfs[at..at + xfs[at..].find('>').expect("a style tag")];
+    let id = attribute(xf, "numFmtId").unwrap_or("0");
+
+    // Excel's built-in formats that rust_xlsxwriter picks instead of writing them out.
+    match id {
+        "0" => "General".to_owned(),
+        "3" => "#,##0".to_owned(),
+        "4" => "#,##0.00".to_owned(),
+        _ => {
+            let custom = format!("<numFmt numFmtId=\"{id}\"");
+            let start = styles.find(&custom).expect("a custom number format");
+            let tag = &styles[start..start + styles[start..].find('>').expect("a format tag")];
+            attribute(tag, "formatCode").expect("a format code").to_owned()
+        }
+    }
+}
+
+/// The text of one file inside an `.xlsx` (zip) archive, e.g. `xl/worksheets/sheet1.xml`.
+pub fn zip_entry(bytes: &[u8], name: &str) -> String {
+    use std::io::Read;
+
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).expect("a zip file");
+    let mut text = String::new();
+    archive
+        .by_name(name)
+        .expect("the entry")
+        .read_to_string(&mut text)
+        .expect("text");
+    text
+}
+
+fn attribute<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+    let key = format!(" {name}=\"");
+    let start = tag.find(&key)? + key.len();
+    Some(&tag[start..start + tag[start..].find('"')?])
+}

@@ -4,6 +4,7 @@ import { useCallback } from 'react';
 
 import { EmptyState } from '@/components/empty-state';
 import { DataTable } from '@/components/list/data-table';
+import { ExportButton } from '@/components/list/export-button';
 import { ListPage } from '@/components/list/list-page';
 import { ListToolbar } from '@/components/list/list-toolbar';
 import { PageNumbers } from '@/components/list/pagination';
@@ -74,10 +75,13 @@ export default function GroupsIndex({ company, groups, groupHeaders, filters, ap
             title="Groups"
             description="A person can be in any number of groups. They get every permission their groups give."
             action={
-                <Button render={<Link href={`${path}/create`} />}>
-                    <PlusIcon />
-                    New group
-                </Button>
+                <>
+                    <ExportButton path={path} filters={filters} />
+                    <Button render={<Link href={`${path}/create`} />}>
+                        <PlusIcon />
+                        New group
+                    </Button>
+                </>
             }
         >
             <ListToolbar

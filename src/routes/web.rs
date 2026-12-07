@@ -1,10 +1,10 @@
 use laravel::auth::{Authenticate, RedirectIfAuthenticated};
-use laravel::http::middleware::{PreventRequestForgery, ValidateSignature};
+use laravel::http::middleware::{PreventRequestForgery, Throttle, ValidateSignature};
 use laravel::prelude::*;
 
 use crate::http::handlers::{
     categories, dashboard, home, invitation_logins, invitations, passwords, product_archives, product_company_archives,
-    product_searches, product_settings, products, sessions, settings, units,
+    product_exports, product_images, product_searches, product_settings, products, sessions, settings, units,
 };
 use crate::http::middleware::{ensure_company_member, record_audit_actor, redirect_inertia_guests};
 
@@ -41,12 +41,15 @@ pub fn routes(route: &mut Router) {
                 route.get("/products", products::index);
                 route.get("/products/create", products::create);
                 route.get("/products/search", product_searches::index);
+                route
+                    .get("/products/export", product_exports::index)
+                    .middleware(exports_limit());
                 route.post("/products", products::store);
                 // Products are shared: scoped through `Product::owner_company`, every company but
-                // the owner would get a 404. Nothing here checks that a child belongs to its
-                // product, so a product child route added later (images in Sprint 7, notes in
-                // Sprint 10) goes in its own `scope_bindings()` group, or its handler checks the
-                // parent itself.
+                // the owner would get a 404. The image is product columns, not a child record, so
+                // its routes live here. Nothing here checks that a child belongs to its product,
+                // so a child record's routes (notes in Sprint 10) go in their own
+                // `scope_bindings()` group, or their handler checks the parent itself.
                 route.without_scoped_bindings().group(|route| {
                     route.get("/products/{product}", products::edit);
                     route.put("/products/{product}", products::update);
@@ -55,6 +58,9 @@ pub fn routes(route: &mut Router) {
                     route.delete("/products/{product}/archive", product_archives::destroy);
                     route.post("/products/{product}/company-archive", product_company_archives::store);
                     route.delete("/products/{product}/company-archive", product_company_archives::destroy);
+                    route.post("/products/{product}/image", product_images::store);
+                    route.delete("/products/{product}/image", product_images::destroy);
+                    route.get("/products/{product}/image/{size}", product_images::show);
                 });
 
                 route.get("/categories", categories::index);
@@ -72,6 +78,9 @@ pub fn routes(route: &mut Router) {
                 route.delete("/units/{unit}", units::destroy);
 
                 route.get("/settings/users", settings::users::index);
+                route
+                    .get("/settings/users/export", settings::user_exports::index)
+                    .middleware(exports_limit());
                 route.post("/settings/users", settings::users::store);
                 route.post("/settings/group-assignments", settings::group_assignments::store);
                 route.get("/settings/users/{user}", settings::users::edit);
@@ -79,8 +88,14 @@ pub fn routes(route: &mut Router) {
                 route.put("/settings/users/{user}/overrides", settings::user_overrides::update);
 
                 route.get("/settings/audit", settings::audit_logs::index);
+                route
+                    .get("/settings/audit/export", settings::audit_exports::index)
+                    .middleware(exports_limit());
 
                 route.get("/settings/groups", settings::groups::index);
+                route
+                    .get("/settings/groups/export", settings::group_exports::index)
+                    .middleware(exports_limit());
                 route.get("/settings/groups/create", settings::groups::create);
                 route.post("/settings/groups", settings::groups::store);
                 route.get("/settings/groups/{group}", settings::groups::edit);
@@ -97,4 +112,9 @@ pub fn routes(route: &mut Router) {
     route
         .fallback(async || laravel::abort(404))
         .without_middleware::<PreventRequestForgery>();
+}
+
+/// The four Excel exports share one count per user: each runs a query of up to 10,000 rows.
+fn exports_limit() -> Throttle {
+    Throttle::per_minute(10).bucket("exports")
 }

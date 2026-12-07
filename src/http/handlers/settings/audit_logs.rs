@@ -10,7 +10,7 @@ use serde::Serialize;
 
 use crate::access::Permission;
 use crate::audit::{self, HistoryEntry};
-use crate::models::{AuditLog, Company, CompanyPolicy, User};
+use crate::models::{AuditLog, Company, CompanyPolicy, CompanyProduct, User};
 
 #[laravel::query]
 #[derive(Serialize)]
@@ -56,22 +56,8 @@ pub async fn index(
     user.authorize(CompanyPolicy::allows, (&company, &Permission::AuditView))
         .await?;
 
-    // A date the calendar can't hold (like the day after 9999-12-31) means no limit on that side.
-    let start_of =
-        |date: Date| -> Option<Timestamp> { Some(date.at(0, 0, 0, 0).in_tz(&company.timezone).ok()?.timestamp()) };
-    let from = filters.from.and_then(start_of);
-    let until = filters.to.and_then(|d| d.tomorrow().ok()).and_then(start_of);
-
-    let entries = AuditLog::query()
-        .filter(AuditLog::company_id.eq(company.id) | AuditLog::owner_company_id.eq(company.id))
-        .when_some(filters.user, |q, id| q.filter(AuditLog::user_id.eq(id)))
-        .when_some(filters.event.clone(), |q, event| q.filter(AuditLog::event.eq(event)))
-        .when_some(filters.record_type.clone(), |q, kind| {
-            q.filter(AuditLog::record_type.eq(kind))
-        })
-        .when_some(from, |q, from| q.filter(AuditLog::created_at.ge(from)))
-        .when_some(until, |q, until| q.filter(AuditLog::created_at.lt(until)))
-        .order_by(AuditLog::id.desc())
+    let show_cost = shows_cost(&user, &company).await?;
+    let entries = query(&company, &filters, show_cost)
         .cursor_paginate(50)
         .await?
         .with_query_string()
@@ -80,7 +66,7 @@ pub async fn index(
     let made_in = other_companies(&company, entries.items()).await?;
     let entries = entries.map(|log| AuditRow {
         made_in: log.company_id.and_then(|id| made_in.get(&id).cloned()),
-        entry: HistoryEntry::from(log),
+        entry: HistoryEntry::from(visible_changes(log, show_cost)),
     });
 
     let users = actors(&company).await?;
@@ -98,8 +84,97 @@ pub async fn index(
     ))
 }
 
-/// The names of the other companies the page's entries were made in, by id.
-async fn other_companies(company: &Company, logs: &[AuditLog]) -> laravel::Result<HashMap<i64, String>> {
+/// Whether the viewer sees average costs in the log: only with `products:edit` here, as on the
+/// product page.
+pub(crate) async fn shows_cost(user: &User, company: &Company) -> laravel::Result<bool> {
+    user.can(CompanyPolicy::allows, (company, &Permission::ProductsEdit))
+        .await
+}
+
+/// The entry without its average cost change when the viewer may not see it (pass each entry of
+/// [`query`] through it). Entries whose only change was the cost are already left out by the query.
+pub(crate) fn visible_changes(mut log: AuditLog, show_cost: bool) -> AuditLog {
+    if !show_cost && log.record_type == COST_RECORD_TYPE {
+        log.changes
+            .0
+            .retain(|change| change.field != CompanyProduct::AVERAGE_COST);
+    }
+    log
+}
+
+const COST_RECORD_TYPE: &str = "product_settings";
+
+/// Every entry made in the company or on a record it owns that matches the filters, newest first:
+/// the Audit log page and its export share it. Without `show_cost`, product settings entries that
+/// changed only the average cost are left out, as in the product page's History.
+pub(crate) fn query(company: &Company, filters: &AuditFilters, show_cost: bool) -> db::Builder<AuditLog> {
+    // A date the calendar can't hold (like the day after 9999-12-31) means no limit on that side.
+    let start_of =
+        |date: Date| -> Option<Timestamp> { Some(date.at(0, 0, 0, 0).in_tz(&company.timezone).ok()?.timestamp()) };
+    let from = filters.from.and_then(start_of);
+    let until = filters.to.and_then(|d| d.tomorrow().ok()).and_then(start_of);
+
+    AuditLog::query()
+        .filter(AuditLog::company_id.eq(company.id) | AuditLog::owner_company_id.eq(company.id))
+        .when_some(filters.user, |q, id| q.filter(AuditLog::user_id.eq(id)))
+        .when_some(filters.event.clone(), |q, event| q.filter(AuditLog::event.eq(event)))
+        .when_some(filters.record_type.clone(), |q, kind| {
+            q.filter(AuditLog::record_type.eq(kind))
+        })
+        .when_some(from, |q, from| q.filter(AuditLog::created_at.ge(from)))
+        .when_some(until, |q, until| q.filter(AuditLog::created_at.lt(until)))
+        .when(!show_cost, |q| q.filter(not_only_a_cost_change()))
+        .order_by(AuditLog::id.desc())
+}
+
+/// Any entry but a product settings one whose every change is the average cost.
+fn not_only_a_cost_change() -> db::Expr {
+    let (record_type, field) = (COST_RECORD_TYPE, CompanyProduct::AVERAGE_COST);
+    db::Expr::from(db::raw!(
+        "not (record_type = {record_type} and jsonb_array_length(changes) > 0 \
+         and not exists (select 1 from jsonb_array_elements(changes) change where change->>'field' <> {field}))"
+    ))
+}
+
+/// The list's filters in words, for the export's history entry: `User Ana Reyes; Event updated;
+/// From 2027-01-01`, or `No filters`.
+pub(crate) async fn describe(company: &Company, filters: &AuditFilters) -> laravel::Result<String> {
+    let mut parts = Vec::new();
+    if let Some(id) = filters.user {
+        // The name from the company's own log, like the filter's options: never a name this
+        // company has no entry for.
+        let latest = AuditLog::query()
+            .filter(AuditLog::company_id.eq(company.id) | AuditLog::owner_company_id.eq(company.id))
+            .filter(AuditLog::user_id.eq(id))
+            .order_by(AuditLog::id.desc())
+            .first()
+            .await?;
+        parts.push(match latest {
+            Some(log) => format!("User {}", log.user_name),
+            None => format!("User #{id}"),
+        });
+    }
+    if let Some(event) = &filters.event {
+        parts.push(format!("Event {event}"));
+    }
+    if let Some(kind) = &filters.record_type {
+        parts.push(format!("Record type {kind}"));
+    }
+    if let Some(from) = filters.from {
+        parts.push(format!("From {from}"));
+    }
+    if let Some(to) = filters.to {
+        parts.push(format!("To {to}"));
+    }
+    Ok(if parts.is_empty() {
+        "No filters".to_owned()
+    } else {
+        parts.join("; ")
+    })
+}
+
+/// The names of the other companies these entries were made in, by id.
+pub(crate) async fn other_companies(company: &Company, logs: &[AuditLog]) -> laravel::Result<HashMap<i64, String>> {
     let mut ids: Vec<i64> = logs
         .iter()
         .filter_map(|log| log.company_id)

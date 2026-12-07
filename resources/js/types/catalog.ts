@@ -28,6 +28,8 @@ export interface ProductRow {
     salePrice: string | null;
     priceSource: PriceSource | null;
     status: ProductStatus;
+    /** The 96 px picture, or `null` when the product has none (React shows a placeholder). */
+    imageUrl: string | null;
     /** The row's group when the list is grouped: a category id, `"none"`, or the type. */
     groupKey?: string;
 }
@@ -51,6 +53,10 @@ export interface ProductDetail {
     salePrice: string | null;
     priceCurrency: string | null;
     usedBy: CompanyName[];
+    /** The 512 px picture shown now, or `null` when there's none. */
+    imageUrl: string | null;
+    /** An upload is still being optimized; `imageUrl` stays the previous picture until it's done. */
+    imagePending: boolean;
 }
 
 /**

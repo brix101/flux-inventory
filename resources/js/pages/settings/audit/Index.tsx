@@ -3,6 +3,7 @@ import { useCallback } from 'react';
 
 import { EmptyState } from '@/components/empty-state';
 import { EntryRow } from '@/components/history-panel';
+import { ExportButton } from '@/components/list/export-button';
 import { ListPage } from '@/components/list/list-page';
 import { ListToolbar } from '@/components/list/list-toolbar';
 import { Pagination } from '@/components/list/pagination';
@@ -58,6 +59,7 @@ export default function AuditLog({ company, entries, filters, users, events, rec
         <ListPage
             title="Audit log"
             description="Every change in this company, and other companies' edits to products it owns, newest first. Entries can't be edited."
+            action={<ExportButton path={path} filters={filters} />}
         >
             <ListToolbar query={filters} onChange={change} filters={filterDefinitions} />
 

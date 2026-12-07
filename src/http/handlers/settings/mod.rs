@@ -1,7 +1,10 @@
+pub mod audit_exports;
 pub mod audit_logs;
 pub mod group_assignments;
+pub mod group_exports;
 pub mod group_members;
 pub mod groups;
+pub mod user_exports;
 pub mod user_groups;
 pub mod user_overrides;
 pub mod users;

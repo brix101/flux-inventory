@@ -1,4 +1,5 @@
 use laravel::auth::Authenticated;
+use laravel::db;
 use laravel::inertia::{self, Page, props};
 use laravel::mail;
 use laravel::model::create;
@@ -61,21 +62,7 @@ pub async fn index(
         .await?;
 
     let groups = company_groups(company.id).await?;
-    let name_order = match filters.sort.as_deref() {
-        Some("-name") => User::name.desc(),
-        _ => User::name.asc(),
-    };
-    let members = company
-        .users()
-        .query()
-        .when_some(filters.search.as_deref(), |q, term| {
-            q.filter(User::name.contains(term) | User::email.contains(term))
-        })
-        .when_some(filters.group, |q, id| {
-            q.has_where(User::groups, Group::id.eq(id) & Group::company_id.eq(company.id))
-        })
-        .order_by(name_order)
-        .order_by(User::id)
+    let members = query(&company, &filters)
         .paginate(page_size(filters.per_page))
         .await?
         .on_each_side(1)
@@ -83,11 +70,7 @@ pub async fn index(
         // Relative links, so they never carry the request's Host header.
         .with_path(format!("/{}/settings/users", company.code))
         .map(|member| UserRow {
-            groups: groups
-                .iter()
-                .filter(|g| g.users.iter().any(|u| u.id == member.id))
-                .map(GroupSummary::from)
-                .collect(),
+            groups: groups_of(&member, &groups).map(GroupSummary::from).collect(),
             id: member.id,
             name: member.name,
             email: member.email,
@@ -114,6 +97,62 @@ pub async fn index(
             "canManage" => can_manage,
         },
     ))
+}
+
+/// The company's members matching the list's search, group and sort, in page order: the Users
+/// page and its export share it.
+pub(crate) fn query(company: &Company, filters: &UserFilters) -> db::Builder<User> {
+    let name_order = match filters.sort.as_deref() {
+        Some("-name") => User::name.desc(),
+        _ => User::name.asc(),
+    };
+    let company_id = company.id;
+    company
+        .users()
+        .query()
+        .when_some(filters.search.as_deref(), |q, term| {
+            q.filter(User::name.contains(term) | User::email.contains(term))
+        })
+        .when_some(filters.group, |q, id| {
+            q.has_where(User::groups, Group::id.eq(id) & Group::company_id.eq(company_id))
+        })
+        .order_by(name_order)
+        .order_by(User::id)
+}
+
+/// The groups `member` is in, from the company's groups (loaded with their users).
+pub(crate) fn groups_of<'a>(member: &User, groups: &'a [Group]) -> impl Iterator<Item = &'a Group> {
+    let member_id = member.id;
+    groups.iter().filter(move |g| g.users.iter().any(|u| u.id == member_id))
+}
+
+/// The list's filters in words, for the export's history entry: `Search "ana"; Group Sales:
+/// Manager; sorted by Name (Z–A)`, or `No filters`.
+pub(crate) async fn describe(company: &Company, filters: &UserFilters) -> laravel::Result<String> {
+    let mut parts = Vec::new();
+    if let Some(term) = &filters.search {
+        parts.push(format!("Search \"{term}\""));
+    }
+    if let Some(id) = filters.group {
+        let group = Group::query()
+            .filter(Group::id.eq(id) & Group::company_id.eq(company.id))
+            .first()
+            .await?;
+        parts.push(match group {
+            Some(group) => format!("Group {}", group.full_name()),
+            None => format!("Group #{id}"),
+        });
+    }
+    match filters.sort.as_deref() {
+        Some("-name") => parts.push("sorted by Name (Z–A)".to_owned()),
+        Some(_) => parts.push("sorted by Name (A–Z)".to_owned()),
+        None => {}
+    }
+    Ok(if parts.is_empty() {
+        "No filters".to_owned()
+    } else {
+        parts.join("; ")
+    })
 }
 
 pub async fn store(

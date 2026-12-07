@@ -70,6 +70,12 @@ pub struct Product {
     pub sale_price: Option<Decimal>,
     /// The currency of the company that saved the shared price; set whenever the price is.
     pub price_currency: Option<String>,
+    /// The main image shown now: its folder under [`Product::image_folder`]. Not tracked: the
+    /// upload writes `product.image_changed` itself.
+    pub image_version: Option<String>,
+    /// An upload the optimizer job is still working on; it becomes `image_version` once both
+    /// sizes are written.
+    pub image_pending_version: Option<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 
@@ -87,6 +93,34 @@ pub struct Product {
     pub company_settings: HasMany<CompanyProduct>,
 }
 
+/// The sizes a product image is served in: each fits inside a square box of that many pixels.
+/// Also the `{size}` route parameter, so any other size is a 404.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+pub enum ImageSize {
+    /// List rows.
+    #[serde(rename = "96")]
+    Small,
+    /// The product page.
+    #[serde(rename = "512")]
+    Large,
+}
+
+impl ImageSize {
+    pub const ALL: [ImageSize; 2] = [ImageSize::Small, ImageSize::Large];
+
+    pub fn pixels(self) -> u32 {
+        match self {
+            ImageSize::Small => 96,
+            ImageSize::Large => 512,
+        }
+    }
+
+    /// The optimized file's name in a version folder, "96.webp".
+    pub fn file_name(self) -> String {
+        format!("{}.webp", self.pixels())
+    }
+}
+
 /// Where the price used in a company comes from (`priceSource` in `types/catalog.ts`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -100,6 +134,28 @@ pub enum PriceSource {
 impl Product {
     /// The shared sale price's label in history entries.
     pub const SHARED_SALE_PRICE: &'static str = "Sale price (all companies)";
+
+    /// The folder of one uploaded image on the private disk: its original while the job runs,
+    /// then its optimized sizes. No company in the path: images are shared.
+    pub fn image_folder(product_id: i64, version: &str) -> String {
+        format!("{}/{version}", Product::images_folder(product_id))
+    }
+
+    /// The folder holding all of a product's image versions.
+    pub fn images_folder(product_id: i64) -> String {
+        format!("products/{product_id}")
+    }
+
+    /// The image's URL in a company, `/alpha/products/7/image/96?v=..`, or none when it has no
+    /// image yet. The version in the URL lets the browser cache it for good.
+    pub fn image_url(&self, code: &str, size: ImageSize) -> Option<String> {
+        let version = self.image_version.as_deref()?;
+        Some(format!(
+            "/{code}/products/{}/image/{}?v={version}",
+            self.id,
+            size.pixels()
+        ))
+    }
 
     /// A condition on `products`: the company hid the product (its `company_products` row is
     /// inactive). Negate it for the products shown there.
@@ -365,6 +421,15 @@ impl CompanyProductFactory {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_image_size_is_its_route_parameter() {
+        for size in ImageSize::ALL {
+            let parsed: ImageSize = serde_json::from_value(size.pixels().to_string().into()).unwrap();
+            assert_eq!(parsed, size);
+        }
+        assert!(serde_json::from_value::<ImageSize>("300".into()).is_err());
+    }
 
     #[test]
     fn a_product_type_key_is_its_serialized_value() {

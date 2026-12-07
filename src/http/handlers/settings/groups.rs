@@ -73,34 +73,8 @@ pub async fn index(
     user.authorize(CompanyPolicy::allows, (&company, &Permission::RolesManage))
         .await?;
 
-    // The list shows "Sales: Manager", so a search for "sales" also finds the Sales groups.
-    let apps_named = |term: &str| -> Vec<&'static str> {
-        let term = term.to_lowercase();
-        App::ALL
-            .into_iter()
-            .filter(|app| app.label().to_lowercase().contains(&term))
-            .map(App::key)
-            .collect()
-    };
-    let filtered = Group::query()
-        .filter(Group::company_id.eq(company.id))
-        .when_some(filters.search.as_deref(), |q, term| {
-            q.filter(Group::name.contains(term) | Group::app.is_in(apps_named(term)))
-        })
-        .when_some(filters.app, |q, app| q.filter(Group::app.eq(app.key())));
-
-    // In `App` order like `company_groups` (groups outside an app last: Postgres sorts nulls last),
-    // then level. That is already the Group by app order, so grouping only adds the headers.
-    let app_order: Vec<&str> = App::ALL.into_iter().map(App::key).collect();
     let grouped = filters.group_by.is_some();
-    let groups = filtered
-        .clone()
-        .with_count(Group::users)
-        .with_count(Group::permissions)
-        .order_by(db::raw!("array_position(array[{...app_order}]::text[], app)"))
-        .order_by(Group::level)
-        .order_by(Group::name)
-        .order_by(Group::id)
+    let groups = query(&company, &filters)
         .paginate(page_size(filters.per_page))
         .await?
         .on_each_side(1)
@@ -116,7 +90,7 @@ pub async fn index(
 
     let group_headers = if grouped {
         let page_keys = groups.items().iter().filter_map(|row| row.group_key.clone());
-        app_headers(filtered, page_keys).await?
+        app_headers(filtered(&company, &filters), page_keys).await?
     } else {
         Vec::new()
     };
@@ -132,6 +106,60 @@ pub async fn index(
             "apps" => apps(),
         },
     ))
+}
+
+/// The company's groups matching the list's search and app filter, unordered.
+fn filtered(company: &Company, filters: &GroupFilters) -> db::Builder<Group> {
+    // The list shows "Sales: Manager", so a search for "sales" also finds the Sales groups.
+    let apps_named = |term: &str| -> Vec<&'static str> {
+        let term = term.to_lowercase();
+        App::ALL
+            .into_iter()
+            .filter(|app| app.label().to_lowercase().contains(&term))
+            .map(App::key)
+            .collect()
+    };
+    Group::query()
+        .filter(Group::company_id.eq(company.id))
+        .when_some(filters.search.as_deref(), |q, term| {
+            q.filter(Group::name.contains(term) | Group::app.is_in(apps_named(term)))
+        })
+        .when_some(filters.app, |q, app| q.filter(Group::app.eq(app.key())))
+}
+
+/// The list's groups in page order, with their member and permission counts: the Groups page and
+/// its export share it.
+pub(crate) fn query(company: &Company, filters: &GroupFilters) -> db::Builder<Group> {
+    // In `App` order like `company_groups` (groups outside an app last: Postgres sorts nulls last),
+    // then level. That is already the Group by app order, so grouping only adds the headers.
+    let app_order: Vec<&str> = App::ALL.into_iter().map(App::key).collect();
+    filtered(company, filters)
+        .with_count(Group::users)
+        .with_count(Group::permissions)
+        .order_by(db::raw!("array_position(array[{...app_order}]::text[], app)"))
+        .order_by(Group::level)
+        .order_by(Group::name)
+        .order_by(Group::id)
+}
+
+/// The list's filters in words, for the export's history entry: `Search "stock"; App Sales;
+/// grouped by App`, or `No filters`.
+pub(crate) fn describe(filters: &GroupFilters) -> String {
+    let mut parts = Vec::new();
+    if let Some(term) = &filters.search {
+        parts.push(format!("Search \"{term}\""));
+    }
+    if let Some(app) = filters.app {
+        parts.push(format!("App {}", app.label()));
+    }
+    if filters.group_by.is_some() {
+        parts.push("grouped by App".to_owned());
+    }
+    if parts.is_empty() {
+        "No filters".to_owned()
+    } else {
+        parts.join("; ")
+    }
 }
 
 /// The headers for the apps on this page, in page order, with their counts across every page

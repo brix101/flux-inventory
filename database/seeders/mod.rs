@@ -1,12 +1,19 @@
 use std::collections::BTreeMap;
+use std::io::Cursor;
 
+use image::{DynamicImage, ImageFormat, Rgb, RgbImage};
+use laravel::config::app::Environment;
 use laravel::db::seeder;
-use laravel::model::{create, joined};
+use laravel::model::{create, joined, update};
 use laravel::numeric::Decimal;
+use laravel::stream::{self, StreamExt, TryStreamExt};
+use laravel::{storage, task};
 
 use crate::access::{self, ADMINISTRATOR};
+use crate::images;
 use crate::models::{
-    Category, Company, CompanyProduct, CompanyUser, Group, GroupUser, Product, ProductType, Unit, UnitCategory, User,
+    Category, Company, CompanyProduct, CompanyUser, Group, GroupUser, ImageSize, Product, ProductType, Unit,
+    UnitCategory, User,
 };
 use crate::money::round_half_up;
 
@@ -70,6 +77,11 @@ pub async fn database() -> laravel::Result<()> {
     put_in_groups(&beta, &dana, &["sales_manager", "inventory_user"]).await?;
 
     catalog(&alpha, &beta).await?;
+    // It first empties `products/` on the default disk, which holds real uploads anywhere but a
+    // developer's machine or the test suite.
+    if matches!(laravel::config().app.env, Environment::Local | Environment::Testing) {
+        product_images().await?;
+    }
 
     Ok(())
 }
@@ -735,6 +747,74 @@ async fn catalog(alpha: &Company, beta: &Company) -> laravel::Result<()> {
     }
 
     Ok(())
+}
+
+/// Every seventh product (about 20) gets a generated picture, run through the image optimizer as
+/// an upload's job would; the rest show the placeholder. Old seeded folders go first, so reseeding
+/// leaves no orphans. The pictures are made several at a time (CPU work, files only); the products
+/// are then saved one by one.
+async fn product_images() -> laravel::Result<()> {
+    storage::delete_directory("products").await?;
+    let products = Product::query().order_by(Product::id).get().await?;
+    let pictured: Vec<(usize, Product)> = products
+        .into_iter()
+        .enumerate()
+        .filter(|(index, _)| index % 7 == 3)
+        .collect();
+
+    let picks: Vec<(usize, i64)> = pictured.iter().map(|(index, product)| (*index, product.id)).collect();
+    let versions: Vec<String> = stream::iter(picks)
+        .map(|(index, product_id)| async move {
+            let version = laravel::str::uuid().to_string();
+            let folder = Product::image_folder(product_id, &version);
+            let original = format!("{folder}/original.png");
+            storage::put(&original, task::spawn_blocking(move || picture(index)).await?).await?;
+            images::optimize(&original, &folder, &ImageSize::ALL.map(ImageSize::pixels)).await?;
+            storage::delete(&original).await?;
+            Ok::<String, laravel::Error>(version)
+        })
+        .buffered(8)
+        .try_collect()
+        .await?;
+
+    for ((_, mut product), version) in pictured.into_iter().zip(versions) {
+        update!(product {
+            image_version: Some(version)
+        })
+        .await?;
+    }
+    Ok(())
+}
+
+/// A 512 px PNG (the largest size, so only the small one is resized): a two-colour gradient with a disc, its colours picked from `seed`.
+fn picture(seed: usize) -> Vec<u8> {
+    const SIZE: u32 = 512;
+    const PALETTE: [[u8; 3]; 6] = [
+        [37, 99, 235],
+        [22, 163, 74],
+        [217, 119, 6],
+        [220, 38, 38],
+        [124, 58, 237],
+        [8, 145, 178],
+    ];
+    let [r, g, b] = PALETTE[seed % PALETTE.len()];
+    let [r2, g2, b2] = PALETTE[(seed / PALETTE.len() + seed + 1) % PALETTE.len()];
+    let centre = (SIZE / 2) as i64;
+    let radius = (SIZE / 4 + (seed as u32 % 5) * 12) as i64;
+    let image = RgbImage::from_fn(SIZE, SIZE, |x, y| {
+        let (dx, dy) = (x as i64 - centre, y as i64 - centre);
+        if dx * dx + dy * dy < radius * radius {
+            return Rgb([250, 250, 250]);
+        }
+        let t = (x + y) * 255 / (2 * SIZE);
+        let mix = |from: u8, to: u8| ((from as u32 * (255 - t) + to as u32 * t) / 255) as u8;
+        Rgb([mix(r, r2), mix(g, g2), mix(b, b2)])
+    });
+    let mut bytes = Cursor::new(Vec::new());
+    DynamicImage::ImageRgb8(image)
+        .write_to(&mut bytes, ImageFormat::Png)
+        .expect("a generated PNG");
+    bytes.into_inner()
 }
 
 fn decimal(text: &str) -> Decimal {

@@ -13,7 +13,8 @@ use crate::access::Permission;
 use crate::audit;
 use crate::list::{GroupCount, GroupHeader, group_key, headers, page_size};
 use crate::models::{
-    Category, Company, CompanyPolicy, CompanyProduct, PriceSource, Product, ProductType, Unit, UnitCategory, User,
+    Category, Company, CompanyPolicy, CompanyProduct, ImageSize, PriceSource, Product, ProductType, Unit, UnitCategory,
+    User,
 };
 use crate::unique::explain_unique_violation;
 
@@ -80,22 +81,48 @@ pub struct ProductFilters {
 /// A row of the products list (`ProductRow` in `types/catalog.ts`).
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct ProductRow {
+pub(crate) struct ProductRow {
     id: i64,
-    name: String,
-    sku: String,
-    barcode: Option<String>,
-    category_path: Option<String>,
+    pub(crate) name: String,
+    pub(crate) sku: String,
+    pub(crate) barcode: Option<String>,
+    pub(crate) category_path: Option<String>,
     #[serde(rename = "type")]
-    product_type: ProductType,
-    stock_unit: String,
+    pub(crate) product_type: ProductType,
+    pub(crate) stock_unit: String,
     /// The price used here: this company's own, else the shared one in this company's currency.
-    sale_price: Option<String>,
-    price_source: Option<PriceSource>,
-    status: &'static str,
+    #[serde(serialize_with = "serialize_price")]
+    pub(crate) sale_price: Option<Decimal>,
+    pub(crate) price_source: Option<PriceSource>,
+    pub(crate) status: ProductStatus,
+    /// The 96 px image, or `None` for the placeholder.
+    image_url: Option<String>,
     /// The row's group when the list is grouped (`"none"` for no category).
     #[serde(skip_serializing_if = "Option::is_none")]
     group_key: Option<String>,
+}
+
+/// A product's status here: archived for every company, hidden in this one, or active.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum ProductStatus {
+    Active,
+    Hidden,
+    Archived,
+}
+
+impl ProductStatus {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            ProductStatus::Active => "Active",
+            ProductStatus::Hidden => "Hidden",
+            ProductStatus::Archived => "Archived",
+        }
+    }
+}
+
+fn serialize_price<S: serde::Serializer>(price: &Option<Decimal>, serializer: S) -> Result<S::Ok, S::Error> {
+    price.as_ref().map(price_text).serialize(serializer)
 }
 
 /// The fields every company shares (`ProductDetail`).
@@ -118,6 +145,10 @@ struct ProductDetail {
     price_currency: Option<String>,
     /// The other active companies with settings for it, for the "also uses this product" warning.
     used_by: Vec<CompanyName>,
+    /// The 512 px image, or `None` for the placeholder.
+    image_url: Option<String>,
+    /// An upload is still being optimized.
+    image_pending: bool,
 }
 
 #[derive(Serialize)]
@@ -137,6 +168,7 @@ impl From<Company> for CompanyName {
 
 impl ProductDetail {
     async fn load(product: &Product, company: &Company) -> laravel::Result<Self> {
+        let image_url = product.image_url(&company.code, ImageSize::Large);
         let owner = Company::find_or_fail(product.owner_company_id).await?;
         let others: Vec<i64> = CompanyProduct::query()
             .filter(CompanyProduct::product_id.eq(product.id) & CompanyProduct::company_id.ne(company.id))
@@ -163,6 +195,8 @@ impl ProductDetail {
             sale_price: product.sale_price.as_ref().map(price_text),
             price_currency: product.price_currency.clone(),
             used_by: used_by.into_iter().map(CompanyName::from).collect(),
+            image_url,
+            image_pending: product.image_pending_version.is_some(),
         })
     }
 }
@@ -237,6 +271,73 @@ pub async fn index(
     user.authorize(CompanyPolicy::allows, (&company, &Permission::ProductsView))
         .await?;
 
+    let list = query(&company, &filters).await?;
+    let page = list
+        .ordered
+        .clone()
+        .paginate(page_size(filters.per_page))
+        .await?
+        .on_each_side(1);
+    let rows = Rows::load(&company, &list, page.items()).await?;
+
+    let page_keys: Vec<String> = page
+        .items()
+        .iter()
+        .filter_map(|product| list.group_of(product))
+        .collect();
+    // Counted on the same filters, before any ordering reaches the grouped query.
+    let groups = match list.grouping {
+        Grouping::Category => category_headers(list.filtered.clone(), page_keys, &list.paths).await?,
+        Grouping::Type => type_headers(list.filtered.clone(), page_keys).await?,
+        Grouping::None => Vec::new(),
+    };
+
+    let products = page
+        .appends(&filters)
+        // Relative links, so they never carry the request's Host header.
+        .with_path(format!("/{}/products", company.code))
+        .map(|product| rows.row(product));
+
+    let can_create = user
+        .can(CompanyPolicy::allows, (&company, &Permission::ProductsCreate))
+        .await?;
+
+    Ok(inertia::render(
+        "products/Index",
+        props! {
+            "company" => company,
+            "products" => products,
+            "groups" => groups,
+            "filters" => filters,
+            "categories" => category_options(&list.paths),
+            "canCreate" => can_create,
+        },
+    ))
+}
+
+/// The products of the list: its search, filters and status, ordered as the page shows them.
+pub(crate) struct ProductList {
+    /// Filtered, not ordered: the Group by counts start from it.
+    filtered: db::Builder<Product>,
+    /// Filtered and in page order: Group by, then the sort, then name and id.
+    pub(crate) ordered: db::Builder<Product>,
+    grouping: Grouping,
+    pub(crate) paths: BTreeMap<i64, String>,
+}
+
+impl ProductList {
+    fn group_of(&self, product: &Product) -> Option<String> {
+        match self.grouping {
+            Grouping::Category => Some(group_key(product.category_id)),
+            Grouping::Type => Some(product.product_type.key().to_owned()),
+            Grouping::None => None,
+        }
+    }
+}
+
+/// The list's products in page order: the Products page pages through it and its export reads it
+/// whole.
+pub(crate) async fn query(company: &Company, filters: &ProductFilters) -> laravel::Result<ProductList> {
     let company_id = company.id;
     let status = match filters.status.as_deref() {
         Some("all") => None,
@@ -266,7 +367,7 @@ pub async fn index(
 
     let grouping = Grouping::from(filters.group_by.as_deref());
     let path_order = Category::tree_order(&paths, None);
-    let mut query = match grouping {
+    let mut ordered = match grouping {
         // Path order; products without a category (no position) come last.
         Grouping::Category if !path_order.is_empty() => filtered.clone().order_by(db::raw!(
             "array_position(array[{...path_order}]::bigint[], products.category_id)"
@@ -277,96 +378,136 @@ pub async fn index(
             .order_by(Product::product_type.eq(ProductType::Service).into_expr()),
         _ => filtered.clone(),
     };
-    query = match filters.sort.as_deref() {
-        Some("-name") => query.order_by(Product::name.desc()),
-        Some("sku") => query.order_by(Product::sku.asc()),
-        Some("-sku") => query.order_by(Product::sku.desc()),
+    ordered = match filters.sort.as_deref() {
+        Some("-name") => ordered.order_by(Product::name.desc()),
+        Some("sku") => ordered.order_by(Product::sku.asc()),
+        Some("-sku") => ordered.order_by(Product::sku.desc()),
         // Products without a price here come last either way.
-        Some("price") => query.order_by(no_price).order_by(price_here),
-        Some("-price") => query.order_by(no_price).order_by(price_here.desc()),
+        Some("price") => ordered.order_by(no_price).order_by(price_here),
+        Some("-price") => ordered.order_by(no_price).order_by(price_here.desc()),
         // By name: the tie-breakers below.
-        _ => query,
-    };
-    let page = query
-        .order_by(Product::name)
-        .order_by(Product::id)
-        .paginate(page_size(filters.per_page))
-        .await?
-        .on_each_side(1);
-
-    let ids: Vec<i64> = page.items().iter().map(|product| product.id).collect();
-    let settings: HashMap<i64, CompanyProduct> = CompanyProduct::query()
-        .filter(CompanyProduct::company_id.eq(company.id) & CompanyProduct::product_id.is_in(ids))
-        .get()
-        .await?
-        .into_iter()
-        .map(|row| (row.product_id, row))
-        .collect();
-    let unit_names: HashMap<i64, String> = Unit::query()
-        .get()
-        .await?
-        .into_iter()
-        .map(|unit| (unit.id, unit.name))
-        .collect();
-
-    let group_of = |product: &Product| match grouping {
-        Grouping::Category => Some(group_key(product.category_id)),
-        Grouping::Type => Some(product.product_type.key().to_owned()),
-        Grouping::None => None,
-    };
-    let page_keys: Vec<String> = page.items().iter().filter_map(group_of).collect();
-    // Counted on the same filters, before any ordering reaches the grouped query.
-    let groups = match grouping {
-        Grouping::Category => category_headers(filtered, page_keys, &paths).await?,
-        Grouping::Type => type_headers(filtered, page_keys).await?,
-        Grouping::None => Vec::new(),
+        _ => ordered,
     };
 
-    let products = page
-        .appends(&filters)
-        // Relative links, so they never carry the request's Host header.
-        .with_path(format!("/{}/products", company.code))
-        .map(|product| {
-            let row = settings.get(&product.id);
-            let status = match (product.active, row.is_some_and(|row| !row.active)) {
-                (false, _) => "archived",
-                (true, true) => "hidden",
-                (true, false) => "active",
-            };
-            let (sale_price, price_source) = match product.price_used(row, &company.currency) {
-                Some((price, source)) => (Some(price_text(&price)), Some(source)),
-                None => (None, None),
-            };
-            ProductRow {
-                category_path: product.category_id.and_then(|id| paths.get(&id).cloned()),
-                stock_unit: unit_names.get(&product.stock_unit_id).cloned().unwrap_or_default(),
-                group_key: group_of(&product),
-                sale_price,
-                price_source,
-                status,
-                product_type: product.product_type,
-                id: product.id,
-                name: product.name,
-                sku: product.sku,
-                barcode: product.barcode,
-            }
-        });
+    Ok(ProductList {
+        filtered,
+        ordered: ordered.order_by(Product::name).order_by(Product::id),
+        grouping,
+        paths,
+    })
+}
 
-    let can_create = user
-        .can(CompanyPolicy::allows, (&company, &Permission::ProductsCreate))
-        .await?;
+/// What the rows need besides the products: unit names and this company's settings rows.
+pub(crate) struct Rows<'a> {
+    company: &'a Company,
+    list: &'a ProductList,
+    units: HashMap<i64, String>,
+    settings: HashMap<i64, CompanyProduct>,
+}
 
-    Ok(inertia::render(
-        "products/Index",
-        props! {
-            "company" => company,
-            "products" => products,
-            "groups" => groups,
-            "filters" => filters,
-            "categories" => category_options(&paths),
-            "canCreate" => can_create,
-        },
-    ))
+impl<'a> Rows<'a> {
+    pub(crate) async fn load(
+        company: &'a Company,
+        list: &'a ProductList,
+        products: &[Product],
+    ) -> laravel::Result<Self> {
+        let ids: Vec<i64> = products.iter().map(|product| product.id).collect();
+        let settings = CompanyProduct::query()
+            .filter(CompanyProduct::company_id.eq(company.id) & CompanyProduct::product_id.is_in(ids))
+            .get()
+            .await?
+            .into_iter()
+            .map(|row| (row.product_id, row))
+            .collect();
+        let units = Unit::query()
+            .get()
+            .await?
+            .into_iter()
+            .map(|unit| (unit.id, unit.name))
+            .collect();
+        Ok(Rows {
+            company,
+            list,
+            units,
+            settings,
+        })
+    }
+
+    /// This company's settings row for the product, if it has one.
+    pub(crate) fn settings(&self, product_id: i64) -> Option<&CompanyProduct> {
+        self.settings.get(&product_id)
+    }
+
+    pub(crate) fn row(&self, product: Product) -> ProductRow {
+        let here = self.settings(product.id);
+        let status = match (product.active, here.is_some_and(|row| !row.active)) {
+            (false, _) => ProductStatus::Archived,
+            (true, true) => ProductStatus::Hidden,
+            (true, false) => ProductStatus::Active,
+        };
+        let (sale_price, price_source) = match product.price_used(here, &self.company.currency) {
+            Some((price, source)) => (Some(price), Some(source)),
+            None => (None, None),
+        };
+        ProductRow {
+            category_path: product.category_id.and_then(|id| self.list.paths.get(&id).cloned()),
+            stock_unit: self.units.get(&product.stock_unit_id).cloned().unwrap_or_default(),
+            group_key: self.list.group_of(&product),
+            image_url: product.image_url(&self.company.code, ImageSize::Small),
+            sale_price,
+            price_source,
+            status,
+            product_type: product.product_type,
+            id: product.id,
+            name: product.name,
+            sku: product.sku,
+            barcode: product.barcode,
+        }
+    }
+}
+
+/// The list's filters in words, for the export's history entry: `Search "bolt"; Category
+/// Hardware / Fasteners; Status Archived; sorted by SKU (Z–A)`, or `No filters`.
+pub(crate) fn describe(filters: &ProductFilters, paths: &BTreeMap<i64, String>) -> String {
+    let mut parts = Vec::new();
+    if let Some(term) = &filters.search {
+        parts.push(format!("Search \"{term}\""));
+    }
+    if let Some(id) = filters.category {
+        let path = paths.get(&id).cloned().unwrap_or_else(|| format!("#{id}"));
+        parts.push(format!("Category {path}"));
+    }
+    if let Some(kind) = filters.product_type {
+        parts.push(format!("Type {}", kind.label()));
+    }
+    match filters.status.as_deref() {
+        Some("hidden") => parts.push("Status Hidden".to_owned()),
+        Some("archived") => parts.push("Status Archived".to_owned()),
+        Some("all") => parts.push("Status All".to_owned()),
+        _ => {}
+    }
+    match filters.group_by.as_deref() {
+        Some("category") => parts.push("grouped by Category".to_owned()),
+        Some("type") => parts.push("grouped by Type".to_owned()),
+        _ => {}
+    }
+    let sort = match filters.sort.as_deref() {
+        Some("name") => Some("Name (A–Z)"),
+        Some("-name") => Some("Name (Z–A)"),
+        Some("sku") => Some("SKU (A–Z)"),
+        Some("-sku") => Some("SKU (Z–A)"),
+        Some("price") => Some("Price (low–high)"),
+        Some("-price") => Some("Price (high–low)"),
+        _ => None,
+    };
+    if let Some(sort) = sort {
+        parts.push(format!("sorted by {sort}"));
+    }
+    if parts.is_empty() {
+        "No filters".to_owned()
+    } else {
+        parts.join("; ")
+    }
 }
 
 /// The list's Group by, from its `group_by` (anything else was dropped by the query struct).

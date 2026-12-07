@@ -30,11 +30,29 @@ group('describe', () => {
         expect(describe(entry('product.hidden', 'product_settings'))).toBe('hid product Hex bolt M8 in this company');
         expect(describe(entry('product.shown', 'product_settings'), false)).toBe('showed in this company');
     });
+
+    it('reads image changes and exports', () => {
+        expect(describe(entry('product.image_changed', 'product'))).toBe('changed the image of product Hex bolt M8');
+        expect(describe(entry('product.image_removed', 'product'), false)).toBe('removed the image');
+        expect(describe(entry('product.image_failed', 'product'))).toBe(
+            "uploaded an image for product Hex bolt M8 that couldn't be processed",
+        );
+        expect(describe(entry('data.exported', 'company', 'Alpha Trading'))).toBe('exported a list from Alpha Trading');
+    });
 });
 
 group('labels', () => {
     it('cover the catalog events and record types', () => {
-        for (const key of ['product.archived', 'product.restored', 'product.hidden', 'product.shown']) {
+        for (const key of [
+            'product.archived',
+            'product.restored',
+            'product.hidden',
+            'product.shown',
+            'product.image_changed',
+            'product.image_removed',
+            'product.image_failed',
+            'data.exported',
+        ]) {
             expect(eventLabels[key]).toBeTruthy();
         }
         for (const key of ['product', 'product_settings', 'category', 'unit']) {

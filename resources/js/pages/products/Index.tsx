@@ -4,9 +4,11 @@ import { useCallback } from 'react';
 
 import { EmptyState } from '@/components/empty-state';
 import { DataTable } from '@/components/list/data-table';
+import { ExportButton } from '@/components/list/export-button';
 import { ListPage } from '@/components/list/list-page';
 import { ListToolbar } from '@/components/list/list-toolbar';
 import { PageNumbers } from '@/components/list/pagination';
+import { ProductImage } from '@/components/product-image';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { nextSort, visitList } from '@/lib/list-query';
@@ -56,6 +58,12 @@ export default function ProductsIndex({ company, products, groups, filters, cate
     );
 
     const columns: Column<ProductRow>[] = [
+        {
+            key: 'image',
+            label: 'Image',
+            className: 'w-14',
+            cell: (product) => <ProductImage src={product.imageUrl} alt="" className="size-10" loading="lazy" />,
+        },
         {
             key: 'name',
             label: 'Name',
@@ -126,12 +134,15 @@ export default function ProductsIndex({ company, products, groups, filters, cate
             title="Products"
             description="The catalog every company shares. Prices are this company's own, or the shared price in its currency."
             action={
-                canCreate && (
-                    <Button render={<Link href={`${path}/create`} />}>
-                        <PlusIcon />
-                        New product
-                    </Button>
-                )
+                <>
+                    <ExportButton path={path} filters={filters} />
+                    {canCreate && (
+                        <Button render={<Link href={`${path}/create`} />}>
+                            <PlusIcon />
+                            New product
+                        </Button>
+                    )}
+                </>
             }
         >
             <ListToolbar

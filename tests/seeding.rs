@@ -2,11 +2,14 @@ mod support;
 
 use app::models::{CompanyProduct, Product, ProductType, User};
 use app::seeders;
+use laravel::storage;
+use laravel::stream::TryStreamExt;
 use laravel::testing::prelude::*;
 use serde_json::Value;
 
 #[laravel::test]
 async fn the_dev_seeder_fills_the_catalog(app: Application) -> laravel::Result<()> {
+    let _disk = storage::fake("local")?;
     app.seed(seeders::database).await;
 
     let products = Product::query().get().await?;
@@ -51,6 +54,7 @@ async fn the_dev_seeder_gives_the_same_fixed_catalog_quickly(app: Application) -
     use app::models::{AuditLog, Company, Unit};
     use laravel::numeric::Decimal;
 
+    let _disk = storage::fake("local")?;
     let started = std::time::Instant::now();
     app.seed(seeders::database).await;
     let took = started.elapsed();
@@ -195,6 +199,48 @@ async fn the_dev_seeder_gives_the_same_fixed_catalog_quickly(app: Application) -
         .assert_ok()
         .assert_inertia()
         .component("products/Form");
+
+    Ok(())
+}
+
+/// About 20 products get a picture, written as the optimizer writes an upload's (both sizes, no
+/// original); the others show the placeholder. Reseeding clears the old folders first.
+#[laravel::test]
+async fn the_dev_seeder_gives_about_20_products_an_image(app: Application) -> laravel::Result<()> {
+    use app::models::ImageSize;
+
+    let disk = storage::fake("local")?;
+    storage::put("products/999999/stale/96.webp", "left from an earlier seed").await?;
+    app.seed(seeders::database).await;
+
+    let products = Product::query().get().await?;
+    let with_image: Vec<&Product> = products.iter().filter(|p| p.image_version.is_some()).collect();
+    assert!(
+        (15..=25).contains(&with_image.len()),
+        "about 20 images, got {}",
+        with_image.len()
+    );
+    assert!(products.iter().all(|p| p.image_pending_version.is_none()));
+    for product in &with_image {
+        let folder = Product::image_folder(product.id, product.image_version.as_deref().unwrap());
+        for size in ImageSize::ALL {
+            disk.assert_exists(&format!("{folder}/{}", size.file_name())).await;
+        }
+    }
+    let files: Vec<String> = storage::all_files("products")?.try_collect().await?;
+    assert_eq!(
+        files.len(),
+        with_image.len() * 2,
+        "two sizes each, no originals: {files:?}"
+    );
+    disk.assert_missing("products/999999/stale/96.webp").await;
+
+    // Seeding writes no image history.
+    let logs = app::models::AuditLog::query()
+        .filter(app::models::AuditLog::record_type.eq("product"))
+        .count()
+        .await?;
+    assert_eq!(logs, 0);
 
     Ok(())
 }

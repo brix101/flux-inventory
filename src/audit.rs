@@ -639,11 +639,15 @@ pub const EVENTS: &[&str] = &[
     "created",
     "updated",
     "deleted",
+    "data.exported",
     "group.changed",
     "invitation.accepted",
     "invitation.sent",
     "product.archived",
     "product.hidden",
+    "product.image_changed",
+    "product.image_failed",
+    "product.image_removed",
     "product.restored",
     "product.shown",
     "user.access_changed",
@@ -661,6 +665,46 @@ pub const RECORD_TYPES: &[&str] = &[
     "unit",
     "user",
 ];
+
+/// The label people read for an event, as the History panel and the Audit log page show it
+/// (`eventLabels` in `lib/history.ts`); the key itself when it has none.
+pub fn event_label(event: &str) -> &str {
+    match event {
+        "created" => "Created",
+        "updated" => "Changed",
+        "deleted" => "Deleted",
+        "data.exported" => "List exported",
+        "group.changed" => "Group changed",
+        "invitation.accepted" => "Invitation accepted",
+        "invitation.sent" => "Invitation sent",
+        "product.archived" => "Product archived",
+        "product.hidden" => "Hidden in this company",
+        "product.image_changed" => "Image changed",
+        "product.image_failed" => "Image not processed",
+        "product.image_removed" => "Image removed",
+        "product.restored" => "Product restored",
+        "product.shown" => "Shown in this company",
+        "user.access_changed" => "Access rights changed",
+        "user.joined" => "Added to the company",
+        other => other,
+    }
+}
+
+/// The label people read for a record type (`recordLabels` in `lib/history.ts`); the key itself
+/// when it has none.
+pub fn record_type_label(record_type: &str) -> &str {
+    match record_type {
+        "category" => "Category",
+        "company" => "Company",
+        "group" => "Group",
+        "invitation" => "Invitation",
+        "product" => "Product",
+        "product_settings" => "Product settings",
+        "unit" => "Unit",
+        "user" => "User",
+        other => other,
+    }
+}
 
 /// Records every company shares. Their entries are logged in the company the edit was made from,
 /// but show in the record's history in every company.

@@ -1,5 +1,6 @@
-import { router, useForm, usePage } from '@inertiajs/react';
-import { useState } from 'react';
+import { router, useForm, usePage, usePoll } from '@inertiajs/react';
+import { ImagePlusIcon, PencilIcon, Trash2Icon } from 'lucide-react';
+import { useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import { useConfirm } from '@/components/confirm-dialog';
@@ -7,14 +8,17 @@ import { MoneyInput } from '@/components/fields/money-input';
 import { QuantityInput } from '@/components/fields/quantity-input';
 import { RecordPicker } from '@/components/fields/record-picker';
 import { HistoryPanel } from '@/components/history-panel';
+import { ProductImage } from '@/components/product-image';
 import { RecordHeader } from '@/components/record/record-header';
 import { RecordPage } from '@/components/record/record-page';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
-import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field';
+import { Field, FieldDescription, FieldError, FieldLabel, FieldLegend, FieldSet } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
+import { Spinner } from '@/components/ui/spinner';
 import { Textarea } from '@/components/ui/textarea';
 import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
 import { AppLayout } from '@/layouts/app-layout';
@@ -250,125 +254,187 @@ function ProductCard({
             </CardHeader>
             <form id={PRODUCT_FORM} onSubmit={submit}>
                 <fieldset disabled={!editable} className="contents">
-                    <CardContent className="grid gap-4 md:grid-cols-2">
-                        <Field data-invalid={!!form.errors.name} className="md:col-span-2">
-                            <FieldLabel htmlFor="name">Name</FieldLabel>
-                            <Input
-                                id="name"
-                                value={form.data.name}
-                                onChange={(event) => form.setData('name', event.target.value)}
-                                aria-invalid={!!form.errors.name || undefined}
-                                maxLength={255}
-                                required
-                            />
-                            <FieldError>{form.errors.name}</FieldError>
-                        </Field>
-                        <Field data-invalid={!!form.errors.sku}>
-                            <FieldLabel htmlFor="sku">SKU</FieldLabel>
-                            <Input
-                                id="sku"
-                                value={form.data.sku}
-                                onChange={(event) => form.setData('sku', event.target.value)}
-                                aria-invalid={!!form.errors.sku || undefined}
-                                maxLength={64}
-                                className="font-mono"
-                                required
-                            />
-                            <FieldError>{form.errors.sku}</FieldError>
-                        </Field>
-                        <Field data-invalid={!!form.errors.barcode}>
-                            <FieldLabel htmlFor="barcode">Barcode</FieldLabel>
-                            <Input
-                                id="barcode"
-                                value={form.data.barcode}
-                                onChange={(event) => form.setData('barcode', event.target.value)}
-                                aria-invalid={!!form.errors.barcode || undefined}
-                                maxLength={64}
-                                className="font-mono"
-                            />
-                            <FieldDescription>Optional. Letters and digits only.</FieldDescription>
-                            <FieldError>{form.errors.barcode}</FieldError>
-                        </Field>
-                        <Field data-invalid={!!form.errors.category_id}>
-                            <FieldLabel htmlFor="category_id">Category</FieldLabel>
-                            <RecordPicker
-                                id="category_id"
-                                options={categoryOptions}
-                                value={form.data.category_id}
-                                onChange={(value) => form.setData('category_id', value)}
-                                placeholder="No category"
-                                emptyText="No category matches."
-                                invalid={!!form.errors.category_id}
-                                disabled={!editable}
-                            />
-                            <FieldError>{form.errors.category_id}</FieldError>
-                        </Field>
-                        <Field data-invalid={!!form.errors.product_type}>
-                            <FieldLabel htmlFor="product_type">Type</FieldLabel>
-                            <NativeSelect
-                                id="product_type"
-                                value={form.data.product_type}
-                                onChange={(event) => form.setData('product_type', event.target.value as ProductType)}
-                            >
-                                <NativeSelectOption value="stocked">Stocked (has stock and moves)</NativeSelectOption>
-                                <NativeSelectOption value="service">
-                                    Service (delivery, labour; no stock)
-                                </NativeSelectOption>
-                            </NativeSelect>
-                            <FieldError>{form.errors.product_type}</FieldError>
-                        </Field>
-                        <Field data-invalid={!!form.errors.unit_category_id}>
-                            <FieldLabel htmlFor="unit_category_id">Measured in</FieldLabel>
-                            <NativeSelect
-                                id="unit_category_id"
-                                value={form.data.unit_category_id}
-                                onChange={(event) => changeUnitCategory(Number(event.target.value))}
-                                disabled={!!product || !editable}
-                            >
-                                {unitCategories(units).map((category) => (
-                                    <NativeSelectOption key={category.id} value={category.id}>
-                                        {category.name}
-                                    </NativeSelectOption>
-                                ))}
-                            </NativeSelect>
-                            {product && <FieldDescription>Fixed once the product exists.</FieldDescription>}
-                            <FieldError>{form.errors.unit_category_id}</FieldError>
-                        </Field>
-                        <Field data-invalid={!!form.errors.stock_unit_id}>
-                            <FieldLabel htmlFor="stock_unit_id">Stock unit</FieldLabel>
-                            <NativeSelect
-                                id="stock_unit_id"
-                                value={form.data.stock_unit_id}
-                                onChange={(event) => form.setData('stock_unit_id', Number(event.target.value))}
-                            >
-                                {unitsInCategory.map((unit) => (
-                                    <NativeSelectOption key={unit.id} value={unit.id}>
-                                        {unitLabel(unit)}
-                                    </NativeSelectOption>
-                                ))}
-                            </NativeSelect>
-                            <FieldDescription>
-                                Stock, costs, prices and reorder levels are counted in it.
-                            </FieldDescription>
-                            <FieldError>{form.errors.stock_unit_id}</FieldError>
-                        </Field>
-                        <Field data-invalid={!!form.errors.purchase_unit_id}>
-                            <FieldLabel htmlFor="purchase_unit_id">Purchase unit</FieldLabel>
-                            <NativeSelect
-                                id="purchase_unit_id"
-                                value={form.data.purchase_unit_id}
-                                onChange={(event) => form.setData('purchase_unit_id', Number(event.target.value))}
-                            >
-                                {unitsInCategory.map((unit) => (
-                                    <NativeSelectOption key={unit.id} value={unit.id}>
-                                        {unitLabel(unit)}
-                                    </NativeSelectOption>
-                                ))}
-                            </NativeSelect>
-                            <FieldDescription>The default for purchase orders.</FieldDescription>
-                            <FieldError>{form.errors.purchase_unit_id}</FieldError>
-                        </Field>
-                        <Field data-invalid={!!form.errors.description} className="md:col-span-2">
+                    <CardContent className="flex flex-col gap-6">
+                        {/* Name and codes on the left, the picture top right; on narrow screens the picture comes first. */}
+                        <div className="flex flex-col-reverse gap-4 sm:flex-row sm:items-start">
+                            <div className="grid min-w-0 flex-1 gap-4 sm:grid-cols-2">
+                                <Field data-invalid={!!form.errors.name} className="sm:col-span-2">
+                                    <FieldLabel htmlFor="name">Name</FieldLabel>
+                                    <Input
+                                        id="name"
+                                        value={form.data.name}
+                                        onChange={(event) => form.setData('name', event.target.value)}
+                                        aria-invalid={!!form.errors.name || undefined}
+                                        maxLength={255}
+                                        className="h-10 text-lg font-medium md:text-lg"
+                                        required
+                                    />
+                                    <FieldError>{form.errors.name}</FieldError>
+                                </Field>
+                                <Field data-invalid={!!form.errors.sku}>
+                                    <FieldLabel htmlFor="sku">SKU</FieldLabel>
+                                    <Input
+                                        id="sku"
+                                        value={form.data.sku}
+                                        onChange={(event) => form.setData('sku', event.target.value)}
+                                        aria-invalid={!!form.errors.sku || undefined}
+                                        maxLength={64}
+                                        className="font-mono"
+                                        required
+                                    />
+                                    <FieldError>{form.errors.sku}</FieldError>
+                                </Field>
+                                <Field data-invalid={!!form.errors.barcode}>
+                                    <FieldLabel htmlFor="barcode">Barcode</FieldLabel>
+                                    <Input
+                                        id="barcode"
+                                        value={form.data.barcode}
+                                        onChange={(event) => form.setData('barcode', event.target.value)}
+                                        aria-invalid={!!form.errors.barcode || undefined}
+                                        maxLength={64}
+                                        className="font-mono"
+                                    />
+                                    <FieldDescription>Optional; letters and digits.</FieldDescription>
+                                    <FieldError>{form.errors.barcode}</FieldError>
+                                </Field>
+                            </div>
+                            {product ? (
+                                <ProductImageField
+                                    product={product}
+                                    url={`${base}/${product.id}/image`}
+                                    editable={can.editCatalog}
+                                />
+                            ) : (
+                                <div className="flex w-32 shrink-0 flex-col gap-1.5">
+                                    <ProductImage src={null} alt="" className="size-32" />
+                                    <p className="text-xs text-muted-foreground">Save to add an image.</p>
+                                </div>
+                            )}
+                        </div>
+                        <div className="grid gap-6 md:grid-cols-2">
+                            <FieldSet className="min-w-0">
+                                <FieldLegend
+                                    variant="label"
+                                    className="mb-3 w-full border-b pb-1.5 text-muted-foreground"
+                                >
+                                    General
+                                </FieldLegend>
+                                <Field data-invalid={!!form.errors.product_type}>
+                                    <FieldLabel htmlFor="product_type">Type</FieldLabel>
+                                    <NativeSelect
+                                        id="product_type"
+                                        value={form.data.product_type}
+                                        onChange={(event) =>
+                                            form.setData('product_type', event.target.value as ProductType)
+                                        }
+                                    >
+                                        <NativeSelectOption value="stocked">
+                                            Stocked (has stock and moves)
+                                        </NativeSelectOption>
+                                        <NativeSelectOption value="service">
+                                            Service (delivery, labour; no stock)
+                                        </NativeSelectOption>
+                                    </NativeSelect>
+                                    <FieldError>{form.errors.product_type}</FieldError>
+                                </Field>
+                                <Field data-invalid={!!form.errors.category_id}>
+                                    <FieldLabel htmlFor="category_id">Category</FieldLabel>
+                                    <RecordPicker
+                                        id="category_id"
+                                        options={categoryOptions}
+                                        value={form.data.category_id}
+                                        onChange={(value) => form.setData('category_id', value)}
+                                        placeholder="No category"
+                                        emptyText="No category matches."
+                                        invalid={!!form.errors.category_id}
+                                        disabled={!editable}
+                                    />
+                                    <FieldError>{form.errors.category_id}</FieldError>
+                                </Field>
+                                <Field data-invalid={!!form.errors.sale_price}>
+                                    <FieldLabel htmlFor="shared_sale_price">Sale price (all companies)</FieldLabel>
+                                    <MoneyInput
+                                        id="shared_sale_price"
+                                        scale={4}
+                                        currency={priceCurrency}
+                                        value={form.data.sale_price}
+                                        onChange={(value) => form.setData('sale_price', value)}
+                                        aria-invalid={!!form.errors.sale_price || undefined}
+                                        placeholder="No price"
+                                    />
+                                    <FieldDescription>
+                                        {stockUnit
+                                            ? `Per ${stockUnit.name}, in ${priceCurrency}. `
+                                            : `In ${priceCurrency}. `}
+                                        Used by companies with this currency that set no price of their own.
+                                    </FieldDescription>
+                                    <FieldError>{form.errors.sale_price}</FieldError>
+                                </Field>
+                                {product && can.changeOwner && <OwnerField product={product} form={form} />}
+                            </FieldSet>
+                            <FieldSet className="min-w-0">
+                                <FieldLegend
+                                    variant="label"
+                                    className="mb-3 w-full border-b pb-1.5 text-muted-foreground"
+                                >
+                                    Units
+                                </FieldLegend>
+                                <Field data-invalid={!!form.errors.unit_category_id}>
+                                    <FieldLabel htmlFor="unit_category_id">Measured in</FieldLabel>
+                                    <NativeSelect
+                                        id="unit_category_id"
+                                        value={form.data.unit_category_id}
+                                        onChange={(event) => changeUnitCategory(Number(event.target.value))}
+                                        disabled={!!product || !editable}
+                                    >
+                                        {unitCategories(units).map((category) => (
+                                            <NativeSelectOption key={category.id} value={category.id}>
+                                                {category.name}
+                                            </NativeSelectOption>
+                                        ))}
+                                    </NativeSelect>
+                                    {product && <FieldDescription>Fixed once the product exists.</FieldDescription>}
+                                    <FieldError>{form.errors.unit_category_id}</FieldError>
+                                </Field>
+                                <Field data-invalid={!!form.errors.stock_unit_id}>
+                                    <FieldLabel htmlFor="stock_unit_id">Stock unit</FieldLabel>
+                                    <NativeSelect
+                                        id="stock_unit_id"
+                                        value={form.data.stock_unit_id}
+                                        onChange={(event) => form.setData('stock_unit_id', Number(event.target.value))}
+                                    >
+                                        {unitsInCategory.map((unit) => (
+                                            <NativeSelectOption key={unit.id} value={unit.id}>
+                                                {unitLabel(unit)}
+                                            </NativeSelectOption>
+                                        ))}
+                                    </NativeSelect>
+                                    <FieldDescription>
+                                        Stock, costs, prices and reorder levels are counted in it.
+                                    </FieldDescription>
+                                    <FieldError>{form.errors.stock_unit_id}</FieldError>
+                                </Field>
+                                <Field data-invalid={!!form.errors.purchase_unit_id}>
+                                    <FieldLabel htmlFor="purchase_unit_id">Purchase unit</FieldLabel>
+                                    <NativeSelect
+                                        id="purchase_unit_id"
+                                        value={form.data.purchase_unit_id}
+                                        onChange={(event) =>
+                                            form.setData('purchase_unit_id', Number(event.target.value))
+                                        }
+                                    >
+                                        {unitsInCategory.map((unit) => (
+                                            <NativeSelectOption key={unit.id} value={unit.id}>
+                                                {unitLabel(unit)}
+                                            </NativeSelectOption>
+                                        ))}
+                                    </NativeSelect>
+                                    <FieldDescription>The default for purchase orders.</FieldDescription>
+                                    <FieldError>{form.errors.purchase_unit_id}</FieldError>
+                                </Field>
+                            </FieldSet>
+                        </div>
+                        <Field data-invalid={!!form.errors.description}>
                             <FieldLabel htmlFor="description">Description</FieldLabel>
                             <Textarea
                                 id="description"
@@ -380,24 +446,6 @@ function ProductCard({
                             />
                             <FieldError>{form.errors.description}</FieldError>
                         </Field>
-                        <Field data-invalid={!!form.errors.sale_price}>
-                            <FieldLabel htmlFor="shared_sale_price">Sale price (all companies)</FieldLabel>
-                            <MoneyInput
-                                id="shared_sale_price"
-                                scale={4}
-                                currency={priceCurrency}
-                                value={form.data.sale_price}
-                                onChange={(value) => form.setData('sale_price', value)}
-                                aria-invalid={!!form.errors.sale_price || undefined}
-                                placeholder="No price"
-                            />
-                            <FieldDescription>
-                                {stockUnit ? `Per ${stockUnit.name}, in ${priceCurrency}. ` : `In ${priceCurrency}. `}
-                                Used by companies with this currency that set no price of their own.
-                            </FieldDescription>
-                            <FieldError>{form.errors.sale_price}</FieldError>
-                        </Field>
-                        {product && can.changeOwner && <OwnerField product={product} form={form} />}
                     </CardContent>
                 </fieldset>
                 {editable && (
@@ -410,6 +458,192 @@ function ProductCard({
             </form>
         </Card>
     );
+}
+
+/** The image types the server takes (it checks the content too). */
+const IMAGE_TYPES = 'image/jpeg,image/png,image/webp';
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+
+/**
+ * The product's picture, shared by every company, top right of the product card. Editors get
+ * replace and remove buttons over it (shown on hover or keyboard focus, always on touch screens).
+ * Uploads are optimized in the background: until that's done the box shows the previous picture
+ * with "Processing image…" and the page polls for the result. Clicking the picture opens it at
+ * full size (512 px), with the same replace and remove actions for editors; there's no zoom while
+ * an upload is running or processing, since the new picture isn't there yet.
+ */
+function ProductImageField({ product, url, editable }: { product: ProductDetail; url: string; editable: boolean }) {
+    const confirm = useConfirm();
+    const input = useRef<HTMLInputElement>(null);
+    const [running, setRunning] = useState<'upload' | 'remove' | null>(null);
+    const [error, setError] = useState<string | null>(null);
+    const [zoomed, setZoomed] = useState(false);
+    const hasImage = product.imageUrl !== null || product.imagePending;
+    const busy = running !== null;
+
+    const visitOptions = (action: 'upload' | 'remove') => ({
+        preserveScroll: true,
+        onStart: () => {
+            setRunning(action);
+            setError(null);
+        },
+        onFinish: () => setRunning(null),
+        onError: (errors: Record<string, string>) => setError(errors.image ?? Object.values(errors)[0] ?? null),
+    });
+
+    const upload = (event: React.ChangeEvent<HTMLInputElement>) => {
+        const image = event.target.files?.[0];
+        // Cleared so choosing the same file again (after fixing it) still uploads.
+        event.target.value = '';
+        if (!image) return;
+        // The server checks this too; refusing here saves sending a large file only to be refused
+        // (or cut off by the upload limit, which would come back as an error page, not a message).
+        if (image.size > MAX_IMAGE_BYTES) {
+            setError('The image must be 5 MB or smaller.');
+            return;
+        }
+        setZoomed(false);
+        router.post(url, { image }, { ...visitOptions('upload'), forceFormData: true });
+    };
+
+    const remove = async () => {
+        const confirmed = await confirm({
+            title: `Remove the image of ${product.name}?`,
+            description: 'Every company stops seeing it. You can upload another one later.',
+            confirmLabel: 'Remove image',
+            destructive: true,
+        });
+        if (!confirmed) return;
+        setZoomed(false);
+        router.delete(url, visitOptions('remove'));
+    };
+
+    const chooseFile = () => input.current?.click();
+    const status = running === 'upload' ? 'Uploading…' : product.imagePending ? 'Processing image…' : null;
+    const canZoom = product.imageUrl !== null && !status;
+
+    return (
+        <div className="flex w-32 shrink-0 flex-col gap-1.5">
+            <div className="group/image relative size-32">
+                {/* The zoom button and the hover buttons are siblings: buttons can't nest. */}
+                {canZoom ? (
+                    <button
+                        type="button"
+                        onClick={() => setZoomed(true)}
+                        aria-label="View image"
+                        className="block size-32 cursor-zoom-in rounded-md outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+                    >
+                        <ProductImage src={product.imageUrl} alt={product.name} className="size-32" />
+                    </button>
+                ) : (
+                    <ProductImage src={product.imageUrl} alt={product.name} className="size-32" />
+                )}
+                {editable && !hasImage && (
+                    <button
+                        type="button"
+                        onClick={chooseFile}
+                        disabled={busy}
+                        aria-label="Upload image"
+                        className="absolute inset-0 flex items-end justify-center rounded-md pb-2 text-xs text-muted-foreground outline-none hover:bg-muted/60 hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 disabled:pointer-events-none"
+                    >
+                        <span className="flex items-center gap-1">
+                            <ImagePlusIcon className="size-3.5" aria-hidden="true" />
+                            Upload
+                        </span>
+                    </button>
+                )}
+                {status && (
+                    <div
+                        className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 rounded-md bg-background/75 px-2 text-center text-xs text-muted-foreground"
+                        aria-live="polite"
+                    >
+                        <Spinner aria-hidden="true" />
+                        {status}
+                        {product.imagePending && <PollWhilePending />}
+                    </div>
+                )}
+                {editable && hasImage && (
+                    <div className="absolute top-1 right-1 flex gap-1 opacity-0 transition-opacity group-hover/image:opacity-100 group-focus-within/image:opacity-100 pointer-coarse:opacity-100">
+                        <Button
+                            type="button"
+                            variant="outline"
+                            size="icon-sm"
+                            disabled={busy}
+                            onClick={chooseFile}
+                            aria-label="Replace image"
+                            title="Replace image"
+                        >
+                            <PencilIcon />
+                        </Button>
+                        <Button
+                            type="button"
+                            variant="outline"
+                            size="icon-sm"
+                            disabled={busy}
+                            onClick={remove}
+                            aria-label="Remove image"
+                            title="Remove image"
+                        >
+                            <Trash2Icon />
+                        </Button>
+                    </div>
+                )}
+            </div>
+            {editable && (
+                <>
+                    <input
+                        ref={input}
+                        id="product_image"
+                        type="file"
+                        accept={IMAGE_TYPES}
+                        className="sr-only"
+                        onChange={upload}
+                        aria-invalid={!!error || undefined}
+                        tabIndex={-1}
+                    />
+                    {error ? (
+                        <FieldError>{error}</FieldError>
+                    ) : (
+                        <p className="text-xs text-muted-foreground">JPEG, PNG or WebP, up to 5 MB.</p>
+                    )}
+                </>
+            )}
+            <Dialog open={zoomed && canZoom} onOpenChange={setZoomed}>
+                <DialogContent className="sm:max-w-[calc(512px+2rem)]">
+                    <DialogHeader>
+                        <DialogTitle className="pr-8">{product.name}</DialogTitle>
+                    </DialogHeader>
+                    <div className="flex justify-center">
+                        {/* Its natural size at most (512 px), smaller only when the screen is. */}
+                        <img
+                            src={product.imageUrl ?? undefined}
+                            alt={product.name}
+                            className="max-h-[70vh] max-w-full rounded-md object-contain"
+                        />
+                    </div>
+                    {editable && error && <FieldError>{error}</FieldError>}
+                    {editable && (
+                        <DialogFooter>
+                            <Button type="button" variant="outline" disabled={busy} onClick={remove}>
+                                <Trash2Icon aria-hidden="true" />
+                                Remove image
+                            </Button>
+                            <Button type="button" variant="outline" disabled={busy} onClick={chooseFile}>
+                                <PencilIcon aria-hidden="true" />
+                                Replace image
+                            </Button>
+                        </DialogFooter>
+                    )}
+                </DialogContent>
+            </Dialog>
+        </div>
+    );
+}
+
+/** Reloads the product every 2 seconds while its image is processing; unmounting stops it. */
+function PollWhilePending() {
+    usePoll(2000, { only: ['product'] });
+    return null;
 }
 
 function OwnerField({ product, form }: { product: ProductDetail; form: ProductFormHandle }) {

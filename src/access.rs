@@ -74,6 +74,7 @@ macro_rules! permissions {
 
 permissions! {
     DashboardView => "dashboard:view", General, "View the dashboard";
+    DataExport => "data:export", General, "Export lists to Excel";
 
     ProductsView => "products:view", Inventory, "View products";
     ProductsCreate => "products:create", Inventory, "Add products";
@@ -225,6 +226,7 @@ pub const DEFAULT_GROUPS: &[DefaultGroup] = &[
             LocationsDelete,
             StockLevelsEdit,
             StockMovementsAdjust,
+            DataExport,
         ],
     },
     DefaultGroup {
@@ -262,6 +264,7 @@ pub const DEFAULT_GROUPS: &[DefaultGroup] = &[
             RequisitionsReject,
             RequisitionsFulfill,
             RequisitionsCancel,
+            DataExport,
         ],
     },
     DefaultGroup {
@@ -305,6 +308,7 @@ pub const DEFAULT_GROUPS: &[DefaultGroup] = &[
             PricelistsEdit,
             PricelistsDelete,
             QuotationsDelete,
+            DataExport,
         ],
     },
     DefaultGroup {
@@ -321,6 +325,7 @@ pub const DEFAULT_GROUPS: &[DefaultGroup] = &[
             SettingsView,
             SettingsEdit,
             AuditView,
+            DataExport,
         ],
     },
 ];

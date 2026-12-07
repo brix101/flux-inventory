@@ -6,6 +6,8 @@ pub mod invitations;
 pub mod passwords;
 pub mod product_archives;
 pub mod product_company_archives;
+pub mod product_exports;
+pub mod product_images;
 pub mod product_searches;
 pub mod product_settings;
 pub mod products;

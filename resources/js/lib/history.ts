@@ -8,11 +8,15 @@ export const eventLabels: Record<string, string> = {
     created: 'Created',
     updated: 'Changed',
     deleted: 'Deleted',
+    'data.exported': 'List exported',
     'group.changed': 'Group changed',
     'invitation.accepted': 'Invitation accepted',
     'invitation.sent': 'Invitation sent',
     'product.archived': 'Product archived',
     'product.hidden': 'Hidden in this company',
+    'product.image_changed': 'Image changed',
+    'product.image_failed': 'Image not processed',
+    'product.image_removed': 'Image removed',
     'product.restored': 'Product restored',
     'product.shown': 'Shown in this company',
     'user.access_changed': 'Access rights changed',
@@ -59,6 +63,14 @@ export function describe(entry: HistoryEntry, showRecord = true): string {
             return `hid${showRecord ? ` product ${entry.recordLabel}` : ''} in this company`;
         case 'product.shown':
             return `showed${showRecord ? ` product ${entry.recordLabel}` : ''} in this company`;
+        case 'product.image_changed':
+            return `changed the image${showRecord ? ` of product ${entry.recordLabel}` : ''}`;
+        case 'product.image_removed':
+            return `removed the image${showRecord ? ` of product ${entry.recordLabel}` : ''}`;
+        case 'product.image_failed':
+            return `uploaded an image${showRecord ? ` for product ${entry.recordLabel}` : ''} that couldn't be processed`;
+        case 'data.exported':
+            return `exported a list${showRecord ? ` from ${entry.recordLabel}` : ''}`;
         default:
             return `${named[entry.event] ?? entry.event}${record}`;
     }
