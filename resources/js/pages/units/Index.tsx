@@ -6,39 +6,45 @@ import { EmptyState } from '@/components/empty-state';
 import { DataTable } from '@/components/list/data-table';
 import { ListPage } from '@/components/list/list-page';
 import { ListToolbar } from '@/components/list/list-toolbar';
-import { Pagination } from '@/components/list/pagination';
+import { PageNumbers } from '@/components/list/pagination';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { useCan } from '@/hooks/use-can';
 import { visitList } from '@/lib/list-query';
 import type { Company } from '@/types';
-import type { UnitOption } from '@/types/catalog';
-import type { Column, FilterDefinition, ListQuery, SimplePage } from '@/types/list';
+import type { UnitRow } from '@/types/catalog';
+import type { Column, FilterDefinition, FilterOption, GroupHeader, ListQuery, NumberedPage } from '@/types/list';
 
 import type { UnitCategoryOption } from './Form';
 
 type Filters = {
     search: string | null;
     category: string | number | null;
+    group_by: 'unit_category' | null;
+    per_page: number | null;
 };
 
 interface Props {
     company: Company;
-    units: SimplePage<UnitOption>;
+    units: NumberedPage<UnitRow>;
+    /** The unit category headers on this page when grouped; empty otherwise. */
+    groups: GroupHeader[];
     filters: Filters;
     unitCategories: UnitCategoryOption[];
 }
 
-export default function UnitsIndex({ company, units, filters, unitCategories }: Props) {
+const GROUP_BY: FilterOption[] = [{ value: 'unit_category', label: 'Unit category' }];
+
+export default function UnitsIndex({ company, units, groups, filters, unitCategories }: Props) {
     const can = useCan();
     const path = `/${company.code}/units`;
     const change = useCallback(
         (changes: ListQuery) => visitList(path, { ...filters, page: units.current_page }, changes),
         [path, filters, units.current_page],
     );
-    const referenceOf = (unit: UnitOption) =>
+    const referenceOf = (unit: UnitRow) =>
         unitCategories.find((category) => category.id === unit.unitCategoryId)?.referenceUnit ?? '';
-    const columns: Column<UnitOption>[] = [
+    const columns: Column<UnitRow>[] = [
         {
             key: 'unit',
             label: 'Unit',
@@ -84,6 +90,7 @@ export default function UnitsIndex({ company, units, filters, unitCategories }: 
                 query={filters}
                 onChange={change}
                 filters={filterDefinitions}
+                groupBy={GROUP_BY}
                 searchPlaceholder="Search units"
             />
 
@@ -91,6 +98,8 @@ export default function UnitsIndex({ company, units, filters, unitCategories }: 
                 rows={units.data}
                 columns={columns}
                 href={(unit) => `${path}/${unit.id}`}
+                groups={groups}
+                groupOf={(unit) => unit.groupKey}
                 empty={
                     <EmptyState
                         icon={RulerIcon}
@@ -106,7 +115,7 @@ export default function UnitsIndex({ company, units, filters, unitCategories }: 
                 }
             />
 
-            <Pagination prev={units.prev_page_url} next={units.next_page_url} />
+            <PageNumbers page={units} onPerPage={(perPage) => change({ per_page: perPage })} />
         </ListPage>
     );
 }

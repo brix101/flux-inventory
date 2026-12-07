@@ -1,5 +1,5 @@
 use laravel::auth::Authenticated;
-use laravel::db;
+use laravel::db::{self, col};
 use laravel::inertia::{self, Page, props};
 use laravel::model::{create, update};
 use laravel::prelude::*;
@@ -9,6 +9,7 @@ use serde::Serialize;
 use crate::access::{self, App, Permission};
 use crate::audit;
 use crate::http::handlers::settings::{GroupSummary, apps, company_groups, parse_permissions, permission_catalogue};
+use crate::list::{GroupCount, GroupHeader, group_key, headers, page_size};
 use crate::models::{Company, CompanyPolicy, Group, GroupPermission, User};
 
 #[laravel::input]
@@ -39,6 +40,10 @@ pub struct GroupFilters {
     #[validate(max_length(100))]
     search: Option<String>,
     app: Option<App>,
+    #[validate(one_of("app"))]
+    group_by: Option<String>,
+    #[validate(one_of("25", "50", "100"))]
+    per_page: Option<u64>,
 }
 
 #[derive(Serialize)]
@@ -48,6 +53,9 @@ struct GroupRow {
     group: GroupSummary,
     member_count: u64,
     permission_count: u64,
+    /// The row's app key (`"none"` outside an app) when the list is grouped by app.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    group_key: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -74,40 +82,75 @@ pub async fn index(
             .map(App::key)
             .collect()
     };
-    // In `App` order like `company_groups` (groups outside an app last: Postgres sorts nulls last), then level.
-    let app_order: Vec<&str> = App::ALL.into_iter().map(App::key).collect();
-    let groups = Group::query()
+    let filtered = Group::query()
         .filter(Group::company_id.eq(company.id))
         .when_some(filters.search.as_deref(), |q, term| {
             q.filter(Group::name.contains(term) | Group::app.is_in(apps_named(term)))
         })
-        .when_some(filters.app, |q, app| q.filter(Group::app.eq(app.key())))
+        .when_some(filters.app, |q, app| q.filter(Group::app.eq(app.key())));
+
+    // In `App` order like `company_groups` (groups outside an app last: Postgres sorts nulls last),
+    // then level. That is already the Group by app order, so grouping only adds the headers.
+    let app_order: Vec<&str> = App::ALL.into_iter().map(App::key).collect();
+    let grouped = filters.group_by.is_some();
+    let groups = filtered
+        .clone()
         .with_count(Group::users)
         .with_count(Group::permissions)
         .order_by(db::raw!("array_position(array[{...app_order}]::text[], app)"))
         .order_by(Group::level)
         .order_by(Group::name)
         .order_by(Group::id)
-        .simple_paginate(50)
+        .paginate(page_size(filters.per_page))
         .await?
+        .on_each_side(1)
         .appends(&filters)
         // Relative links, so they never carry the request's Host header.
         .with_path(format!("/{}/settings/groups", company.code))
         .map(|group| GroupRow {
             member_count: group.users.count(),
             permission_count: group.permissions.count(),
+            group_key: grouped.then(|| group_key(group.app.as_deref())),
             group: GroupSummary::from(&group),
         });
+
+    let group_headers = if grouped {
+        let page_keys = groups.items().iter().filter_map(|row| row.group_key.clone());
+        app_headers(filtered, page_keys).await?
+    } else {
+        Vec::new()
+    };
 
     Ok(inertia::render(
         "settings/groups/Index",
         props! {
             "company" => company,
             "groups" => groups,
+            // Not `groups`, the contract's name: that is the paginator here.
+            "groupHeaders" => group_headers,
             "filters" => filters,
             "apps" => apps(),
         },
     ))
+}
+
+/// The headers for the apps on this page, in page order, with their counts across every page
+/// from one grouped query on the list's own filters.
+async fn app_headers(
+    filtered: db::Builder<Group>,
+    page_keys: impl IntoIterator<Item = String>,
+) -> laravel::Result<Vec<GroupHeader>> {
+    let counts: Vec<GroupCount<Option<String>>> = filtered
+        .select_column(Group::app)
+        .select((Group::app.expr().alias("key"), col("*").count().alias("count")))
+        .group_by([Group::app])
+        .get()
+        .await?;
+    let counts = counts.into_iter().map(|row| (group_key(row.key), row.count)).collect();
+
+    Ok(headers(page_keys, &counts, |key| {
+        App::from_key(key).map_or("No app", App::label).to_owned()
+    }))
 }
 
 pub async fn create(user: Authenticated<User>, company: Company) -> laravel::Result<Page> {

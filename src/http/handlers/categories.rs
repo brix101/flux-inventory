@@ -10,6 +10,7 @@ use serde::Serialize;
 
 use crate::access::Permission;
 use crate::audit;
+use crate::list::page_size;
 use crate::models::{Category, Company, CompanyPolicy, Product, User};
 use crate::unique::explain_unique_violation;
 
@@ -31,6 +32,8 @@ pub struct CategoryForm {
 pub struct CategoryFilters {
     #[validate(max_length(100))]
     search: Option<String>,
+    #[validate(one_of("25", "50", "100"))]
+    per_page: Option<u64>,
 }
 
 #[derive(Serialize)]
@@ -70,15 +73,16 @@ pub async fn index(
 
     // Paths are built in Rust, so search and order happen here and the query keeps that order...
     let paths = Category::category_paths().await?;
-    let ids = ordered_ids(&paths, filters.search.as_deref());
+    let ids = Category::tree_order(&paths, filters.search.as_deref());
     let page = Category::query()
         .filter(Category::id.is_in(ids.clone()))
         // `db::raw!` refuses an empty list, and with no match there's nothing to order...
         .when(!ids.is_empty(), |q| {
             q.order_by(db::raw!("array_position(array[{...ids}]::bigint[], id)"))
         })
-        .simple_paginate(50)
+        .paginate(page_size(filters.per_page))
         .await?
+        .on_each_side(1)
         .appends(&filters)
         .with_path(format!("/{}/categories", company.code));
 
@@ -237,21 +241,9 @@ pub async fn destroy(user: Authenticated<User>, company: Company, category: Cate
     Ok(Redirect::to(format!("/{}/categories", company.code)))
 }
 
-/// The ids of the categories whose path contains `search`, ordered like a tree: by path segments.
-fn ordered_ids(paths: &BTreeMap<i64, String>, search: Option<&str>) -> Vec<i64> {
-    let search = search.map(str::to_lowercase);
-    let mut matching: Vec<(i64, Vec<String>)> = paths
-        .iter()
-        .filter(|(_, path)| search.as_ref().is_none_or(|term| path.to_lowercase().contains(term)))
-        .map(|(id, path)| (*id, path.to_lowercase().split(" / ").map(str::to_owned).collect()))
-        .collect();
-    matching.sort_by(|(a_id, a), (b_id, b)| a.cmp(b).then(a_id.cmp(b_id)));
-    matching.into_iter().map(|(id, _)| id).collect()
-}
-
 /// Every category as a parent choice, leaving out `excluded` (a category and its subcategories).
 fn parent_options(paths: &BTreeMap<i64, String>, excluded: &[i64]) -> Vec<CategoryOption> {
-    ordered_ids(paths, None)
+    Category::tree_order(paths, None)
         .into_iter()
         .filter(|id| !excluded.contains(id))
         .map(|id| CategoryOption {

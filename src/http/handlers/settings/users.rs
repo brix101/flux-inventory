@@ -10,6 +10,7 @@ use crate::access::{self, Permission};
 use crate::audit;
 use crate::http::handlers::invitations;
 use crate::http::handlers::settings::{GroupSummary, apps, company_groups, permission_catalogue};
+use crate::list::page_size;
 use crate::mail::CompanyInvitation;
 use crate::models::{Company, CompanyPolicy, Group, Invitation, User};
 
@@ -29,6 +30,8 @@ pub struct UserFilters {
     group: Option<i64>,
     #[validate(one_of("name", "-name"))]
     sort: Option<String>,
+    #[validate(one_of("25", "50", "100"))]
+    per_page: Option<u64>,
 }
 
 #[derive(Serialize)]
@@ -73,8 +76,9 @@ pub async fn index(
         })
         .order_by(name_order)
         .order_by(User::id)
-        .simple_paginate(50)
+        .paginate(page_size(filters.per_page))
         .await?
+        .on_each_side(1)
         .appends(&filters)
         // Relative links, so they never carry the request's Host header.
         .with_path(format!("/{}/settings/users", company.code))

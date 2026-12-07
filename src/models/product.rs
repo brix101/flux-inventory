@@ -1,4 +1,4 @@
-use laravel::db::Value;
+use laravel::db::{self, Condition, Value};
 use laravel::model::{BelongsTo, Faker, HasMany, IntoCreate, create, factory, model};
 use laravel::numeric::Decimal;
 use laravel::prelude::*;
@@ -19,11 +19,25 @@ pub enum ProductType {
 }
 
 impl ProductType {
+    pub const ALL: [ProductType; 2] = [ProductType::Stocked, ProductType::Service];
+
     pub fn label(self) -> &'static str {
         match self {
             ProductType::Stocked => "Stocked",
             ProductType::Service => "Service",
         }
+    }
+
+    /// The stored and serialized value ("stocked"), also the list's Group by key.
+    pub fn key(self) -> &'static str {
+        match self {
+            ProductType::Stocked => "stocked",
+            ProductType::Service => "service",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<ProductType> {
+        ProductType::ALL.into_iter().find(|kind| kind.key() == key)
     }
 }
 
@@ -86,6 +100,16 @@ pub enum PriceSource {
 impl Product {
     /// The shared sale price's label in history entries.
     pub const SHARED_SALE_PRICE: &'static str = "Sale price (all companies)";
+
+    /// A condition on `products`: the company hid the product (its `company_products` row is
+    /// inactive). Negate it for the products shown there.
+    pub fn hidden_in(company_id: i64) -> Condition {
+        db::raw!(
+            "exists (select 1 from company_products cp where cp.product_id = products.id \
+             and cp.company_id = {company_id} and not cp.active)"
+        )
+        .into()
+    }
 
     /// The price a company uses: its own price here, else the shared price when it's in the
     /// company's currency, else none. `settings` is the company's row for this product.
@@ -335,5 +359,19 @@ impl CompanyProductFactory {
         let unit_category_id = product.unit_category_id;
         self.for_(CompanyProduct::product, product)
             .state(move |row, _| row.unit_category_id(unit_category_id))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_product_type_key_is_its_serialized_value() {
+        for kind in ProductType::ALL {
+            assert_eq!(serde_json::to_value(kind).unwrap(), kind.key());
+            assert_eq!(ProductType::from_key(kind.key()), Some(kind));
+        }
+        assert_eq!(ProductType::from_key("Service"), None);
     }
 }

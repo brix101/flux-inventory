@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use laravel::auth::Authenticated;
-use laravel::db::{self, Expr, IntoExpr};
+use laravel::db::{self, Expr, IntoExpr, col};
 use laravel::inertia::{self, Page, props};
 use laravel::model::{create, update};
 use laravel::numeric::Decimal;
@@ -11,6 +11,7 @@ use serde::Serialize;
 
 use crate::access::Permission;
 use crate::audit;
+use crate::list::{GroupCount, GroupHeader, group_key, headers, page_size};
 use crate::models::{
     Category, Company, CompanyPolicy, CompanyProduct, PriceSource, Product, ProductType, Unit, UnitCategory, User,
 };
@@ -70,6 +71,10 @@ pub struct ProductFilters {
     status: Option<String>,
     #[validate(one_of("name", "-name", "sku", "-sku", "price", "-price"))]
     sort: Option<String>,
+    #[validate(one_of("category", "type"))]
+    group_by: Option<String>,
+    #[validate(one_of("25", "50", "100"))]
+    per_page: Option<u64>,
 }
 
 /// A row of the products list (`ProductRow` in `types/catalog.ts`).
@@ -88,6 +93,9 @@ struct ProductRow {
     sale_price: Option<String>,
     price_source: Option<PriceSource>,
     status: &'static str,
+    /// The row's group when the list is grouped (`"none"` for no category).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    group_key: Option<String>,
 }
 
 /// The fields every company shares (`ProductDetail`).
@@ -230,17 +238,11 @@ pub async fn index(
         .await?;
 
     let company_id = company.id;
-    let hidden_here = || {
-        db::raw!(
-            "exists (select 1 from company_products cp where cp.product_id = products.id \
-             and cp.company_id = {company_id} and not cp.active)"
-        )
-    };
     let status = match filters.status.as_deref() {
         Some("all") => None,
         Some("archived") => Some(Product::active.eq(false)),
-        Some("hidden") => Some(Product::active.eq(true) & hidden_here()),
-        _ => Some(Product::active.eq(true) & !hidden_here()),
+        Some("hidden") => Some(Product::active.eq(true) & Product::hidden_in(company_id)),
+        _ => Some(Product::active.eq(true) & !Product::hidden_in(company_id)),
     };
     let all_categories = Category::query().get().await?;
     let paths = Category::paths(&all_categories);
@@ -254,13 +256,27 @@ pub async fn index(
     ));
     // 0.2.0 has no `nulls last` ordering, so products without a price sort by this key first.
     let no_price = price_here.clone().is_null().into_expr();
-    let mut query = Product::query()
+    let filtered = Product::query()
         .filter(status)
         .when_some(filters.search.as_deref(), |q, term| {
             q.filter(Product::name.contains(term) | Product::sku.contains(term) | Product::barcode.contains(term))
         })
         .when_some(categories, |q, ids| q.filter(Product::category_id.is_in(ids)))
         .when_some(filters.product_type, |q, kind| q.filter(Product::product_type.eq(kind)));
+
+    let grouping = Grouping::from(filters.group_by.as_deref());
+    let path_order = Category::tree_order(&paths, None);
+    let mut query = match grouping {
+        // Path order; products without a category (no position) come last.
+        Grouping::Category if !path_order.is_empty() => filtered.clone().order_by(db::raw!(
+            "array_position(array[{...path_order}]::bigint[], products.category_id)"
+        )),
+        // Stocked, then Service.
+        Grouping::Type => filtered
+            .clone()
+            .order_by(Product::product_type.eq(ProductType::Service).into_expr()),
+        _ => filtered.clone(),
+    };
     query = match filters.sort.as_deref() {
         Some("-name") => query.order_by(Product::name.desc()),
         Some("sku") => query.order_by(Product::sku.asc()),
@@ -274,8 +290,9 @@ pub async fn index(
     let page = query
         .order_by(Product::name)
         .order_by(Product::id)
-        .simple_paginate(50)
-        .await?;
+        .paginate(page_size(filters.per_page))
+        .await?
+        .on_each_side(1);
 
     let ids: Vec<i64> = page.items().iter().map(|product| product.id).collect();
     let settings: HashMap<i64, CompanyProduct> = CompanyProduct::query()
@@ -291,6 +308,19 @@ pub async fn index(
         .into_iter()
         .map(|unit| (unit.id, unit.name))
         .collect();
+
+    let group_of = |product: &Product| match grouping {
+        Grouping::Category => Some(group_key(product.category_id)),
+        Grouping::Type => Some(product.product_type.key().to_owned()),
+        Grouping::None => None,
+    };
+    let page_keys: Vec<String> = page.items().iter().filter_map(group_of).collect();
+    // Counted on the same filters, before any ordering reaches the grouped query.
+    let groups = match grouping {
+        Grouping::Category => category_headers(filtered, page_keys, &paths).await?,
+        Grouping::Type => type_headers(filtered, page_keys).await?,
+        Grouping::None => Vec::new(),
+    };
 
     let products = page
         .appends(&filters)
@@ -310,6 +340,7 @@ pub async fn index(
             ProductRow {
                 category_path: product.category_id.and_then(|id| paths.get(&id).cloned()),
                 stock_unit: unit_names.get(&product.stock_unit_id).cloned().unwrap_or_default(),
+                group_key: group_of(&product),
                 sale_price,
                 price_source,
                 status,
@@ -330,11 +361,79 @@ pub async fn index(
         props! {
             "company" => company,
             "products" => products,
+            "groups" => groups,
             "filters" => filters,
             "categories" => category_options(&paths),
             "canCreate" => can_create,
         },
     ))
+}
+
+/// The list's Group by, from its `group_by` (anything else was dropped by the query struct).
+#[derive(Clone, Copy)]
+enum Grouping {
+    None,
+    Category,
+    Type,
+}
+
+impl From<Option<&str>> for Grouping {
+    fn from(group_by: Option<&str>) -> Self {
+        match group_by {
+            Some("category") => Grouping::Category,
+            Some("type") => Grouping::Type,
+            _ => Grouping::None,
+        }
+    }
+}
+
+/// The Group by Category headers for this page: the category's path, or "No category".
+async fn category_headers(
+    filtered: db::Builder<Product>,
+    page_keys: Vec<String>,
+    paths: &BTreeMap<i64, String>,
+) -> laravel::Result<Vec<GroupHeader>> {
+    let counts: Vec<GroupCount> = filtered
+        .select_column(Product::category_id)
+        .select((
+            Product::category_id.expr().alias("key"),
+            col("*").count().alias("count"),
+        ))
+        .group_by([Product::category_id])
+        .get()
+        .await?;
+    let counts = counts.into_iter().map(|row| (group_key(row.key), row.count)).collect();
+
+    Ok(headers(page_keys, &counts, |key| {
+        key.parse::<i64>()
+            .ok()
+            .and_then(|id| paths.get(&id).cloned())
+            .unwrap_or_else(|| "No category".to_owned())
+    }))
+}
+
+/// The Group by Type headers for this page.
+async fn type_headers(filtered: db::Builder<Product>, page_keys: Vec<String>) -> laravel::Result<Vec<GroupHeader>> {
+    let counts: Vec<GroupCount<ProductType>> = filtered
+        .select_column(Product::product_type)
+        .select((
+            Product::product_type.expr().alias("key"),
+            col("*").count().alias("count"),
+        ))
+        .group_by([Product::product_type])
+        .get()
+        .await?;
+    let counts = counts
+        .into_iter()
+        .map(|row| (row.key.key().to_owned(), row.count))
+        .collect();
+
+    Ok(headers(page_keys, &counts, |key| {
+        ProductType::from_key(key)
+            .map(ProductType::label)
+            .unwrap_or_default()
+            .to_owned()
+    }))
 }
 
 pub async fn create(user: Authenticated<User>, company: Company) -> laravel::Result<Page> {

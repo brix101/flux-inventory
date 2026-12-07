@@ -1,4 +1,7 @@
+use std::collections::HashMap;
+
 use laravel::auth::Authenticated;
+use laravel::db::col;
 use laravel::inertia::{self, Page, props};
 use laravel::model::{create, update};
 use laravel::numeric::Decimal;
@@ -8,6 +11,7 @@ use serde::Serialize;
 
 use crate::access::Permission;
 use crate::audit;
+use crate::list::{GroupCount, group_key, headers, page_size};
 use crate::models::{Company, CompanyPolicy, CompanyProduct, Product, Unit, UnitCategory, User};
 use crate::unique::explain_unique_violation;
 
@@ -28,6 +32,10 @@ pub struct UnitFilters {
     #[validate(max_length(50))]
     search: Option<String>,
     category: Option<i64>,
+    #[validate(one_of("unit_category"))]
+    group_by: Option<String>,
+    #[validate(one_of("25", "50", "100"))]
+    per_page: Option<u64>,
 }
 
 /// A unit as the pages show it (`UnitOption` in `types/catalog.ts`).
@@ -40,6 +48,9 @@ struct UnitRow {
     unit_category_name: String,
     factor: String,
     is_reference: bool,
+    /// The unit category's id when the list is grouped by it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    group_key: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -59,26 +70,64 @@ pub async fn index(
         .await?;
 
     let categories = unit_categories().await?;
-    let units = Unit::query()
+    let filtered = Unit::query()
         .when_some(filters.search.as_deref(), |q, term| q.filter(Unit::name.contains(term)))
-        .when_some(filters.category, |q, id| q.filter(Unit::unit_category_id.eq(id)))
+        .when_some(filters.category, |q, id| q.filter(Unit::unit_category_id.eq(id)));
+    // Already ordered by unit category, so grouping only adds the headers.
+    let page = filtered
+        .clone()
         .with(Unit::unit_category)
         .order_by(Unit::unit_category_id)
         .order_by(Unit::is_reference.desc())
         .order_by(Unit::factor)
         .order_by(Unit::name)
         .order_by(Unit::id)
-        .simple_paginate(50)
+        .paginate(page_size(filters.per_page))
         .await?
+        .on_each_side(1);
+
+    let grouped = filters.group_by.is_some();
+    let groups = if grouped {
+        let counts: Vec<GroupCount<i64>> = filtered
+            .select_column(Unit::unit_category_id)
+            .select((
+                Unit::unit_category_id.expr().alias("key"),
+                col("*").count().alias("count"),
+            ))
+            .group_by([Unit::unit_category_id])
+            .get()
+            .await?;
+        let counts: HashMap<String, i64> = counts
+            .into_iter()
+            .map(|row| (group_key(Some(row.key)), row.count))
+            .collect();
+        let page_keys = page.items().iter().map(|unit| group_key(Some(unit.unit_category_id)));
+        headers(page_keys, &counts, |key| {
+            let id = key.parse::<i64>().ok();
+            categories
+                .iter()
+                .find(|category| Some(category.id) == id)
+                .map(|category| category.name.clone())
+                .unwrap_or_default()
+        })
+    } else {
+        Vec::new()
+    };
+
+    let units = page
         .appends(&filters)
         .with_path(format!("/{}/units", company.code))
-        .map(|unit| row(&unit));
+        .map(|unit| UnitRow {
+            group_key: grouped.then(|| group_key(Some(unit.unit_category_id))),
+            ..row(&unit)
+        });
 
     Ok(inertia::render(
         "units/Index",
         props! {
             "company" => company,
             "units" => units,
+            "groups" => groups,
             "filters" => filters,
             "unitCategories" => categories,
         },
@@ -210,6 +259,7 @@ fn row(unit: &Unit) -> UnitRow {
         unit_category_name: unit.unit_category.name.clone(),
         factor: unit.factor.normalized().to_string(),
         is_reference: unit.is_reference,
+        group_key: None,
     }
 }
 

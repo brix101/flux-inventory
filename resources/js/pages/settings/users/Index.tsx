@@ -9,7 +9,7 @@ import { BulkBar } from '@/components/list/bulk-bar';
 import { DataTable } from '@/components/list/data-table';
 import { ListPage } from '@/components/list/list-page';
 import { ListToolbar } from '@/components/list/list-toolbar';
-import { Pagination } from '@/components/list/pagination';
+import { PageNumbers } from '@/components/list/pagination';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -27,7 +27,7 @@ import { Input } from '@/components/ui/input';
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
 import { nextSort, visitList } from '@/lib/list-query';
 import type { Company, GroupSummary, Person } from '@/types';
-import type { Column, FilterDefinition, ListQuery, SimplePage } from '@/types/list';
+import type { Column, FilterDefinition, ListQuery, NumberedPage } from '@/types/list';
 
 interface UserRow extends Person {
     groups: GroupSummary[];
@@ -43,11 +43,12 @@ type Filters = {
     search: string | null;
     group: number | null;
     sort: string | null;
+    per_page: number | null;
 };
 
 interface Props {
     company: Company;
-    users: SimplePage<UserRow>;
+    users: NumberedPage<UserRow>;
     filters: Filters;
     groups: GroupSummary[];
     invitations: Invitation[];
@@ -150,11 +151,7 @@ export default function UsersIndex({ company, users, filters, groups, invitation
                 }
             />
 
-            <Pagination
-                prev={users.prev_page_url}
-                next={users.next_page_url}
-                label={users.from !== null && users.to !== null ? `${users.from}–${users.to}` : undefined}
-            />
+            <PageNumbers page={users} onPerPage={(perPage) => change({ per_page: perPage })} />
 
             {invitations.length > 0 && (
                 <Card size="sm" className="max-w-xl">

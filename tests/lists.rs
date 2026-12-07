@@ -217,7 +217,7 @@ async fn page_two_of_the_users_list_keeps_the_filters(app: Application) -> larav
         .assert_inertia();
     first
         .has_count("users.data", 50)
-        .missing("users.total")
+        .equals("users.total", 51)
         .equals("users.data.0.name", "Pager 50")
         .satisfies("users.next_page_url", |url: String| {
             url.contains("search=pager")
@@ -734,6 +734,596 @@ async fn the_groups_list_sorts_like_the_group_forms(app: Application) -> laravel
         })
         // Groups outside an app come last.
         .equals(&format!("groups.data.{}.app", expected.len() - 1), Value::Null);
+
+    Ok(())
+}
+
+// --- Sprint 6: numbered pages, page size and Group by -----------------------------------------
+
+/// Adds `count` members named `Pager 000`, `Pager 001`, .. to the company.
+async fn pagers(company: &Company, count: usize) -> laravel::Result<()> {
+    for n in 0..count {
+        member(company, &format!("Pager {n:03}"), &format!("pager{n}@flux.test")).await?;
+    }
+    Ok(())
+}
+
+/// Adds `count` Sales groups named `Team 00`, `Team 01`, .. to the company.
+async fn teams(company: &Company, count: usize) -> laravel::Result<()> {
+    for n in 0..count {
+        create!(app::models::Group {
+            company_id: company.id,
+            name: format!("Team {n:02}"),
+            app: Some("sales".to_owned()),
+        })
+        .await?;
+    }
+    Ok(())
+}
+
+/// Every URL a numbered page links to: first, last, previous, next and each page link.
+fn page_urls(page: &Value) -> Vec<String> {
+    let mut urls: Vec<String> = ["first_page_url", "last_page_url", "prev_page_url", "next_page_url"]
+        .iter()
+        .filter_map(|key| page[*key].as_str().map(str::to_owned))
+        .collect();
+    urls.extend(
+        page["links"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|link| link["url"].as_str().map(str::to_owned)),
+    );
+    urls
+}
+
+/// The page numbers among a page's links, without the leading Previous and trailing Next.
+fn page_numbers(page: &Value) -> Vec<Option<u64>> {
+    let links = page["links"].as_array().cloned().unwrap_or_default();
+    links[1..links.len() - 1]
+        .iter()
+        .map(|link| link["page"].as_u64().filter(|_| !link["url"].is_null()))
+        .collect()
+}
+
+fn headers(groups: &[Value]) -> Vec<(String, String, u64)> {
+    groups
+        .iter()
+        .map(|g| {
+            (
+                g["key"].as_str().unwrap_or_default().to_owned(),
+                g["label"].as_str().unwrap_or_default().to_owned(),
+                g["count"].as_u64().unwrap_or_default(),
+            )
+        })
+        .collect()
+}
+
+#[laravel::test]
+async fn per_page_takes_25_50_or_100_and_falls_back_to_50(app: Application) -> laravel::Result<()> {
+    let s = two_companies().await?;
+    let admin = admin_of(&s.alpha).await?;
+    // 101 pagers, the admin and two_companies' member: 103 in all.
+    pagers(&s.alpha, 101).await?;
+
+    for (per_page, rows) in [("25", 25), ("50", 50), ("100", 100)] {
+        app.get(format!("/alpha/settings/users?per_page={per_page}"))
+            .acting_as(&admin)
+            .await
+            .assert_ok()
+            .assert_inertia()
+            .has_count("users.data", rows)
+            .equals("users.per_page", rows)
+            .equals("users.total", 103)
+            .equals("filters.per_page", rows);
+    }
+
+    for per_page in ["7", "abc", "-25", "1000", ""] {
+        app.get(format!("/alpha/settings/users?per_page={per_page}&sort=-name"))
+            .acting_as(&admin)
+            .await
+            .assert_ok()
+            .assert_inertia()
+            .has_count("users.data", 50)
+            .equals("users.per_page", 50)
+            .equals("filters.per_page", Value::Null)
+            // The bad page size is dropped from the links, the rest is kept.
+            .satisfies("users.next_page_url", |url: String| {
+                url.contains("sort=-name") && !url.contains("per_page")
+            });
+    }
+
+    teams(&s.alpha, 30).await?;
+    let total = access::DEFAULT_GROUPS.len() + 30;
+    app.get("/alpha/settings/groups?per_page=25")
+        .acting_as(&admin)
+        .await
+        .assert_inertia()
+        .has_count("groups.data", 25)
+        .equals("groups.total", total);
+    app.get("/alpha/settings/groups?per_page=7")
+        .acting_as(&admin)
+        .await
+        .assert_inertia()
+        .has_count("groups.data", total)
+        .equals("groups.per_page", 50)
+        .equals("filters.per_page", Value::Null);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn users_and_groups_show_the_total_and_page_numbers(app: Application) -> laravel::Result<()> {
+    let s = two_companies().await?;
+    let admin = admin_of(&s.alpha).await?;
+    pagers(&s.alpha, 58).await?;
+    teams(&s.alpha, 60).await?;
+
+    // 60 members at 25 a page: pages 1, 2 and 3.
+    let page = app
+        .get("/alpha/settings/users?per_page=25&page=2")
+        .acting_as(&admin)
+        .await
+        .assert_inertia();
+    page.equals("users.total", 60)
+        .equals("users.last_page", 3)
+        .equals("users.current_page", 2)
+        .equals("users.from", 26)
+        .equals("users.to", 50);
+    let users = page.prop("users").cloned().unwrap();
+    assert_eq!(page_numbers(&users), [Some(1), Some(2), Some(3)]);
+    let active: Vec<u64> = users["links"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|link| link["active"] == true)
+        .filter_map(|link| link["page"].as_u64())
+        .collect();
+    assert_eq!(active, [2]);
+
+    let groups_total = access::DEFAULT_GROUPS.len() as u64 + 60;
+    let page = app
+        .get("/alpha/settings/groups?per_page=25")
+        .acting_as(&admin)
+        .await
+        .assert_inertia();
+    page.equals("groups.total", groups_total)
+        .equals("groups.last_page", groups_total.div_ceil(25));
+    let groups = page.prop("groups").cloned().unwrap();
+    assert_eq!(
+        page_numbers(&groups),
+        (1..=groups_total.div_ceil(25)).map(Some).collect::<Vec<_>>()
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn page_numbers_show_one_page_each_side_with_gaps(app: Application) -> laravel::Result<()> {
+    let s = two_companies().await?;
+    let admin = admin_of(&s.alpha).await?;
+    // 260 groups at 25 a page: 11 pages, enough for the "…" gaps.
+    teams(&s.alpha, 260 - access::DEFAULT_GROUPS.len()).await?;
+
+    let page = app
+        .get("/alpha/settings/groups?per_page=25&page=6")
+        .acting_as(&admin)
+        .await
+        .assert_inertia();
+    let groups = page.prop("groups").cloned().unwrap();
+    assert_eq!(groups["last_page"], 11);
+    assert_eq!(
+        page_numbers(&groups),
+        [
+            Some(1),
+            Some(2),
+            None,
+            Some(5),
+            Some(6),
+            Some(7),
+            None,
+            Some(10),
+            Some(11)
+        ]
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn page_links_keep_the_search_filters_sort_and_page_size_and_stay_relative(
+    app: Application,
+) -> laravel::Result<()> {
+    let s = two_companies().await?;
+    let admin = admin_of(&s.alpha).await?;
+    let inventory = group(&s.alpha, "inventory_user").await?;
+    for n in 0..60 {
+        let user = member(&s.alpha, &format!("Pager {n:03}"), &format!("pager{n}@flux.test")).await?;
+        put_in_groups(&s.alpha, &user, &["inventory_user"]).await?;
+    }
+    teams(&s.alpha, 60).await?;
+
+    let page = app
+        .get(format!(
+            "/alpha/settings/users?search=pager&group={}&sort=-name&per_page=25&page=2",
+            inventory.id
+        ))
+        .acting_as(&admin)
+        .header("host", "evil.test")
+        .await
+        .assert_inertia();
+    page.equals("users.total", 60).equals("users.data.0.name", "Pager 034");
+    let urls = page_urls(page.prop("users").unwrap());
+    assert!(urls.len() > 4);
+    for url in &urls {
+        assert!(url.starts_with("/alpha/settings/users?"), "not relative: {url}");
+        for part in [
+            "search=pager",
+            &format!("group={}", inventory.id),
+            "sort=-name",
+            "per_page=25",
+            "page=",
+        ] {
+            assert!(url.contains(part), "{url} lacks {part}");
+        }
+    }
+    // A link opens the page it names, with the same filters.
+    let last = path_of(page.prop("users.last_page_url").and_then(|u| u.as_str()).unwrap());
+    app.get(last)
+        .acting_as(&admin)
+        .await
+        .assert_inertia()
+        .has_count("users.data", 10)
+        .equals("filters.search", "pager")
+        .equals("filters.per_page", 25);
+
+    let page = app
+        .get("/alpha/settings/groups?search=team&app=sales&group_by=app&per_page=25")
+        .acting_as(&admin)
+        .header("host", "evil.test")
+        .await
+        .assert_inertia();
+    let urls = page_urls(page.prop("groups").unwrap());
+    assert!(urls.len() > 4);
+    for url in &urls {
+        assert!(url.starts_with("/alpha/settings/groups?"), "not relative: {url}");
+        for part in ["search=team", "app=sales", "group_by=app", "per_page=25", "page="] {
+            assert!(url.contains(part), "{url} lacks {part}");
+        }
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_last_page_has_the_rest_and_a_page_past_the_end_has_none(app: Application) -> laravel::Result<()> {
+    let s = two_companies().await?;
+    let admin = admin_of(&s.alpha).await?;
+    pagers(&s.alpha, 58).await?;
+
+    app.get("/alpha/settings/users?per_page=25&page=3")
+        .acting_as(&admin)
+        .await
+        .assert_inertia()
+        .has_count("users.data", 10)
+        .equals("users.next_page_url", Value::Null)
+        .equals("users.total", 60);
+
+    app.get("/alpha/settings/users?per_page=25&page=9")
+        .acting_as(&admin)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .has_count("users.data", 0)
+        .equals("users.total", 60)
+        .equals("users.last_page", 3);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn alphas_users_total_counts_only_alphas_members(app: Application) -> laravel::Result<()> {
+    let s = two_companies().await?;
+    let admin = admin_of(&s.alpha).await?;
+    member(&s.alpha, "Ana Reyes", "ana@reyes.test").await?;
+    for n in 0..5 {
+        member(&s.beta, &format!("Beta {n}"), &format!("beta{n}@flux.test")).await?;
+    }
+    // Someone in both companies counts once in each.
+    join(&s.alpha, &s.beta_user).await?;
+
+    app.get("/alpha/settings/users?per_page=25")
+        .acting_as(&admin)
+        .await
+        .assert_inertia()
+        // Ada, Mia, Ana and Bea.
+        .equals("users.total", 4)
+        .has_count("users.data", 4);
+
+    let beta_admin = create!(User::factory() { name: "Bob Admin", email: "bob@flux.test" }).await?;
+    join(&s.beta, &beta_admin).await?;
+    put_in_groups(&s.beta, &beta_admin, &[access::ADMINISTRATOR]).await?;
+    app.get("/beta/settings/users")
+        .acting_as(&beta_admin)
+        .await
+        .assert_inertia()
+        // Bea, the five Beta members and Bob.
+        .equals("users.total", 7);
+
+    support::assert_cannot_reach(&app, &admin, "/beta/settings/users?per_page=25").await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn groups_grouped_by_app_carry_headers_with_counts(app: Application) -> laravel::Result<()> {
+    let s = two_companies().await?;
+    let admin = admin_of(&s.alpha).await?;
+    create!(app::models::Group {
+        company_id: s.alpha.id,
+        name: "Outside any app",
+        app: None,
+    })
+    .await?;
+    // Beta's extra groups never count in Alpha's headers.
+    teams(&s.beta, 4).await?;
+
+    let count = |app: Option<access::App>| access::DEFAULT_GROUPS.iter().filter(|g| g.app == app).count() as u64;
+    let page = app
+        .get("/alpha/settings/groups?group_by=app")
+        .acting_as(&admin)
+        .await
+        .assert_ok()
+        .assert_inertia();
+    page.equals("filters.group_by", "app");
+    let groups = page.prop("groupHeaders").and_then(|g| g.as_array()).cloned().unwrap();
+    assert_eq!(
+        headers(&groups),
+        [
+            (
+                "inventory".to_owned(),
+                "Inventory".to_owned(),
+                count(Some(access::App::Inventory))
+            ),
+            (
+                "purchase".to_owned(),
+                "Purchase".to_owned(),
+                count(Some(access::App::Purchase))
+            ),
+            ("sales".to_owned(), "Sales".to_owned(), count(Some(access::App::Sales))),
+            (
+                "settings".to_owned(),
+                "Settings".to_owned(),
+                count(Some(access::App::Settings))
+            ),
+            ("none".to_owned(), "No app".to_owned(), count(None) + 1),
+        ]
+    );
+    let total: u64 = headers(&groups).iter().map(|(_, _, n)| n).sum();
+    page.equals("groups.total", total);
+
+    // Each row names its group, and the rows come in the headers' order.
+    let rows = page.prop("groups.data").and_then(|d| d.as_array()).cloned().unwrap();
+    let mut keys: Vec<String> = rows
+        .iter()
+        .map(|row| row["groupKey"].as_str().unwrap().to_owned())
+        .collect();
+    for row in &rows {
+        let expected = row["app"].as_str().unwrap_or("none");
+        assert_eq!(row["groupKey"], expected);
+    }
+    keys.dedup();
+    assert_eq!(
+        keys,
+        headers(&groups).into_iter().map(|(k, _, _)| k).collect::<Vec<_>>()
+    );
+
+    // The counts follow the search.
+    app.get("/alpha/settings/groups?group_by=app&search=manager")
+        .acting_as(&admin)
+        .await
+        .assert_inertia()
+        .satisfies("groupHeaders", |groups: Vec<Value>| {
+            headers(&groups).iter().all(|(_, _, n)| *n == 1)
+                && headers(&groups).iter().map(|(k, _, _)| k.as_str()).collect::<Vec<_>>()
+                    == ["inventory", "purchase", "sales"]
+        });
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_group_running_onto_page_two_shows_its_header_on_both(app: Application) -> laravel::Result<()> {
+    let s = two_companies().await?;
+    let admin = admin_of(&s.alpha).await?;
+    teams(&s.alpha, 30).await?;
+    let sales = 30
+        + access::DEFAULT_GROUPS
+            .iter()
+            .filter(|g| g.app == Some(access::App::Sales))
+            .count() as u64;
+
+    let sales_header = |groups: Vec<Value>| -> Option<u64> {
+        headers(&groups)
+            .into_iter()
+            .find(|(key, _, _)| key == "sales")
+            .map(|(_, _, n)| n)
+    };
+    for page in [1, 2] {
+        app.get(format!("/alpha/settings/groups?group_by=app&per_page=25&page={page}"))
+            .acting_as(&admin)
+            .await
+            .assert_inertia()
+            .satisfies("groupHeaders", |groups: Vec<Value>| sales_header(groups) == Some(sales));
+    }
+    // Page 2 lists only the groups on it: no Inventory or Purchase header there.
+    app.get("/alpha/settings/groups?group_by=app&per_page=25&page=2")
+        .acting_as(&admin)
+        .await
+        .assert_inertia()
+        .satisfies("groupHeaders", |groups: Vec<Value>| {
+            headers(&groups)
+                .iter()
+                .all(|(key, _, _)| key != "inventory" && key != "purchase")
+        });
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_unknown_group_by_gives_an_ungrouped_list(app: Application) -> laravel::Result<()> {
+    let s = two_companies().await?;
+    let admin = admin_of(&s.alpha).await?;
+
+    for url in [
+        "/alpha/settings/groups?group_by=bogus",
+        "/alpha/settings/groups?group_by=name",
+        "/alpha/settings/groups?group_by[]=app",
+        "/alpha/settings/groups",
+    ] {
+        app.get(url)
+            .acting_as(&admin)
+            .await
+            .assert_ok()
+            .assert_inertia()
+            .has_count("groupHeaders", 0)
+            .has_count("groups.data", access::DEFAULT_GROUPS.len())
+            .equals("filters.group_by", Value::Null)
+            // Rows carry a group key only when the list is grouped.
+            .satisfies("groups.data", |rows: Vec<Value>| {
+                rows.iter().all(|row| row.get("groupKey").is_none())
+            });
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn grouping_and_page_size_still_need_roles_manage(app: Application) -> laravel::Result<()> {
+    let s = two_companies().await?;
+    put_in_groups(&s.alpha, &s.alpha_user, &["inventory_manager"]).await?;
+    for url in [
+        "/alpha/settings/groups?group_by=app&per_page=25",
+        "/alpha/settings/users?per_page=100",
+    ] {
+        app.get(url).acting_as(&s.alpha_user).await.assert_forbidden();
+    }
+
+    let admin = admin_of(&s.alpha).await?;
+    support::assert_cannot_reach(&app, &admin, "/beta/settings/groups?group_by=app").await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_audit_log_still_pages_by_cursor(app: Application) -> laravel::Result<()> {
+    let s = two_companies().await?;
+    let admin = admin_of(&s.alpha).await?;
+    for n in 0..51 {
+        audit::change(
+            Record::new("company", s.alpha.id, format!("Entry {n}"), Some(s.alpha.id)),
+            "test.page",
+            "Name",
+            None,
+            Some("x".into()),
+        )
+        .await?;
+    }
+
+    app.get("/alpha/settings/audit?event=test.page&per_page=25")
+        .acting_as(&admin)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .has_count("entries.data", 50)
+        .missing("entries.total")
+        .missing("entries.links")
+        .satisfies("entries.next_page_url", |url: String| url.contains("cursor="));
+
+    Ok(())
+}
+
+// --- Tester: Sprint 6 crafted params and filters on Users and Groups -------------------------
+
+#[laravel::test]
+async fn crafted_page_params_render_users_and_groups(app: Application) -> laravel::Result<()> {
+    let s = two_companies().await?;
+    let admin = admin_of(&s.alpha).await?;
+    pagers(&s.alpha, 30).await?;
+
+    for url in [
+        "/alpha/settings/users?per_page=1000000",
+        "/alpha/settings/users?per_page[]=100",
+        "/alpha/settings/users?page=9223372036854775807",
+        "/alpha/settings/users?page=18446744073709551615&per_page=100",
+        "/alpha/settings/users?search=%C3%91and%C3%BA&per_page=25",
+        "/alpha/settings/groups?group_by=app%27%3B%20drop%20table%20groups%3B--",
+        "/alpha/settings/groups?group_by=APP",
+        "/alpha/settings/groups?page=9223372036854775807&group_by=app",
+        "/alpha/settings/groups?per_page=1000000&group_by=app",
+    ] {
+        let response = app.get(url).acting_as(&admin).await;
+        assert_eq!(response.status().as_u16(), 200, "{url}");
+    }
+
+    app.get("/alpha/settings/users?per_page=1000000")
+        .acting_as(&admin)
+        .await
+        .assert_inertia()
+        .has_count("users.data", 32)
+        .equals("users.per_page", 50);
+    app.get("/alpha/settings/groups?group_by=app%27%3B%20drop%20table%20groups%3B--")
+        .acting_as(&admin)
+        .await
+        .assert_inertia()
+        .has_count("groupHeaders", 0)
+        .has_count("groups.data", access::DEFAULT_GROUPS.len());
+    // A grouped page past the end: no rows, no headers, the real total.
+    app.get("/alpha/settings/groups?group_by=app&page=9")
+        .acting_as(&admin)
+        .await
+        .assert_inertia()
+        .has_count("groups.data", 0)
+        .has_count("groupHeaders", 0)
+        .equals("groups.total", access::DEFAULT_GROUPS.len());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn grouping_groups_by_app_keeps_the_app_filter_and_betas_counts_stay_betas(
+    app: Application,
+) -> laravel::Result<()> {
+    let s = two_companies().await?;
+    let admin = admin_of(&s.alpha).await?;
+    teams(&s.alpha, 3).await?;
+    teams(&s.beta, 7).await?;
+    let sales = access::DEFAULT_GROUPS
+        .iter()
+        .filter(|g| g.app == Some(access::App::Sales))
+        .count() as u64;
+
+    app.get("/alpha/settings/groups?group_by=app&app=sales")
+        .acting_as(&admin)
+        .await
+        .assert_inertia()
+        .satisfies("groupHeaders", |groups: Vec<Value>| {
+            headers(&groups) == [("sales".to_owned(), "Sales".to_owned(), sales + 3)]
+        })
+        .equals("groups.total", sales + 3);
+
+    let beta_admin = create!(User::factory() { name: "Ben Admin", email: "benadmin@flux.test" }).await?;
+    join(&s.beta, &beta_admin).await?;
+    put_in_groups(&s.beta, &beta_admin, &[access::ADMINISTRATOR]).await?;
+    app.get("/beta/settings/groups?group_by=app&app=sales")
+        .acting_as(&beta_admin)
+        .await
+        .assert_inertia()
+        .satisfies("groupHeaders", |groups: Vec<Value>| {
+            headers(&groups) == [("sales".to_owned(), "Sales".to_owned(), sales + 7)]
+        });
+    support::assert_cannot_reach(&app, &beta_admin, "/alpha/settings/groups?group_by=app").await;
+    support::assert_cannot_reach(&app, &beta_admin, "/alpha/settings/users?per_page=25&page=2").await;
 
     Ok(())
 }

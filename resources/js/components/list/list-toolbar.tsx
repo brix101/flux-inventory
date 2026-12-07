@@ -9,7 +9,7 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/in
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { isDifferentSearch } from '@/lib/list-query';
-import type { FilterDefinition, ListQuery } from '@/types/list';
+import type { FilterDefinition, FilterOption, ListQuery } from '@/types/list';
 
 interface Props {
     /** The list's current query (from the server's `filters` prop). */
@@ -18,12 +18,14 @@ interface Props {
     filters: FilterDefinition[];
     /** Placeholder of the search box; leave out for a list without search. */
     searchPlaceholder?: string;
+    /** The fields the list can be grouped by (`group_by`); leave out for a list without Group by. */
+    groupBy?: FilterOption[];
 }
 
 const SEARCH_DELAY_MS = 300;
 
-/** Debounced search, filter chips with ×, and "+ Filter" for the filters not in use yet. */
-export function ListToolbar({ query, onChange, filters, searchPlaceholder }: Props) {
+/** Debounced search, filter chips with ×, "+ Filter" for the filters not in use yet, and an optional "Group by" select. */
+export function ListToolbar({ query, onChange, filters, searchPlaceholder, groupBy }: Props) {
     const active = filters.filter((filter) => isActive(filter, query));
     const available = filters.filter((filter) => !isActive(filter, query));
     const hasSearch = searchPlaceholder !== undefined;
@@ -58,6 +60,9 @@ export function ListToolbar({ query, onChange, filters, searchPlaceholder }: Pro
                 <Button variant="ghost" size="sm" onClick={clearAll}>
                     Clear filters
                 </Button>
+            )}
+            {groupBy && groupBy.length > 0 && (
+                <GroupBySelect options={groupBy} value={text(query.group_by)} onChange={onChange} />
             )}
         </div>
     );
@@ -106,6 +111,34 @@ function SearchBox({
                 onChange={(event) => setTerm(event.target.value)}
             />
         </InputGroup>
+    );
+}
+
+function GroupBySelect({
+    options,
+    value,
+    onChange,
+}: {
+    options: FilterOption[];
+    value: string;
+    onChange: (changes: ListQuery) => void;
+}) {
+    return (
+        <label className="flex items-center gap-2 text-sm text-muted-foreground sm:ml-auto">
+            Group by
+            <NativeSelect
+                size="sm"
+                value={value}
+                onChange={(event) => onChange({ group_by: event.target.value || null })}
+            >
+                <NativeSelectOption value="">None</NativeSelectOption>
+                {options.map((option) => (
+                    <NativeSelectOption key={option.value} value={option.value}>
+                        {option.label}
+                    </NativeSelectOption>
+                ))}
+            </NativeSelect>
+        </label>
     );
 }
 

@@ -1,3 +1,5 @@
+import { useState } from 'react';
+
 import {
     Combobox,
     ComboboxContent,
@@ -6,17 +8,18 @@ import {
     ComboboxItem,
     ComboboxList,
 } from '@/components/ui/combobox';
+import { useRecordSearch } from '@/hooks/use-record-search';
+import { type RecordOption, withChosenOption } from '@/lib/record-search';
 
-export interface RecordOption {
-    value: number;
-    label: string;
-    /** A second line, such as an email or a SKU. */
-    description?: string;
-}
+export type { RecordOption };
 
 interface Props {
-    /** The records to pick from, sent by the page. Server search comes with products (Sprint 6). */
-    options: RecordOption[];
+    /** Client mode: the records to pick from, sent by the page and filtered here. */
+    options?: RecordOption[];
+    /** Server mode: a search endpoint (such as `/alpha/products/search`) asked as you type, in place of `options`. */
+    searchUrl?: string;
+    /** Server mode: the saved record, so its name shows before any search. */
+    selectedOption?: RecordOption | null;
     value: number | null;
     onChange: (value: number | null) => void;
     id?: string;
@@ -33,27 +36,99 @@ const matches = (option: RecordOption, query: string) => {
     return [option.label, option.description ?? ''].some((text) => text.toLocaleLowerCase().includes(needle));
 };
 
-/** A searchable picker for one record, filtering by label and description as you type. */
-export function RecordPicker({
-    options,
+/**
+ * A searchable picker for one record. Given `options`, it filters them by label and description as
+ * you type; given a `searchUrl`, it asks the server instead and keeps the server's order.
+ */
+export function RecordPicker(props: Props) {
+    return props.searchUrl ? <ServerPicker {...props} searchUrl={props.searchUrl} /> : <ClientPicker {...props} />;
+}
+
+function ClientPicker({ options = [], value, onChange, emptyText = 'Nothing found.', ...rest }: Props) {
+    return (
+        <Picker
+            {...rest}
+            items={options}
+            chosen={options.find((option) => option.value === value) ?? null}
+            onChoose={(option) => onChange(option?.value ?? null)}
+            filter={matches}
+            emptyText={emptyText}
+        />
+    );
+}
+
+function ServerPicker({
+    searchUrl,
+    selectedOption,
     value,
     onChange,
+    emptyText = 'Nothing found.',
+    ...rest
+}: Props & { searchUrl: string }) {
+    const [open, setOpen] = useState(false);
+    const [term, setTerm] = useState('');
+    const [picked, setPicked] = useState<RecordOption | null>(null);
+    const { results, loading, failed } = useRecordSearch(searchUrl, term, open);
+
+    const chosen =
+        value === null
+            ? null
+            : ([picked, selectedOption].find((option) => option?.value === value) ??
+              results.find((option) => option.value === value) ??
+              null);
+
+    return (
+        <Picker
+            {...rest}
+            items={withChosenOption(results, chosen)}
+            chosen={chosen}
+            onChoose={(option) => {
+                setPicked(option);
+                onChange(option?.value ?? null);
+            }}
+            filter={null}
+            onOpenChange={setOpen}
+            // Only typing searches: the input refilled with the chosen name lists from the start again.
+            onInputValueChange={(text, details) => setTerm(details.reason === 'input-change' ? text : '')}
+            emptyText={loading ? 'Searching…' : failed ? 'Search failed. Try again.' : emptyText}
+        />
+    );
+}
+
+type PickerProps = Omit<Props, 'options' | 'searchUrl' | 'selectedOption' | 'value' | 'onChange'> & {
+    items: RecordOption[];
+    chosen: RecordOption | null;
+    onChoose: (option: RecordOption | null) => void;
+    filter: ((option: RecordOption, query: string) => boolean) | null;
+    onOpenChange?: (open: boolean) => void;
+    onInputValueChange?: (text: string, details: { reason: string }) => void;
+};
+
+function Picker({
+    items,
+    chosen,
+    onChoose,
+    filter,
+    onOpenChange,
+    onInputValueChange,
     id,
     placeholder = 'Search…',
-    emptyText = 'Nothing found.',
+    emptyText,
     disabled,
     invalid,
     className,
     'aria-label': ariaLabel,
-}: Props) {
+}: PickerProps) {
     return (
         <Combobox
-            items={options}
-            value={options.find((option) => option.value === value) ?? null}
-            onValueChange={(option) => onChange(option?.value ?? null)}
+            items={items}
+            value={chosen}
+            onValueChange={(option) => onChoose(option ?? null)}
             itemToStringLabel={(option) => option.label}
             isItemEqualToValue={(option, selected) => option.value === selected.value}
-            filter={matches}
+            filter={filter}
+            onOpenChange={onOpenChange}
+            onInputValueChange={onInputValueChange}
             disabled={disabled}
         >
             <ComboboxInput
@@ -63,7 +138,7 @@ export function RecordPicker({
                 aria-invalid={invalid || undefined}
                 disabled={disabled}
                 className={className}
-                showClear={value !== null}
+                showClear={chosen !== null}
             />
             <ComboboxContent>
                 <ComboboxEmpty>{emptyText}</ComboboxEmpty>

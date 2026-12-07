@@ -39,6 +39,19 @@ impl Category {
             .collect()
     }
 
+    /// The ids in `paths` whose path contains `search` (any letter case), ordered like a tree:
+    /// by path segments, so a parent comes right before its children.
+    pub fn tree_order(paths: &BTreeMap<i64, String>, search: Option<&str>) -> Vec<i64> {
+        let search = search.map(str::to_lowercase);
+        let mut matching: Vec<(i64, Vec<String>)> = paths
+            .iter()
+            .filter(|(_, path)| search.as_ref().is_none_or(|term| path.to_lowercase().contains(term)))
+            .map(|(id, path)| (*id, path.to_lowercase().split(" / ").map(str::to_owned).collect()))
+            .collect();
+        matching.sort_by(|(a_id, a), (b_id, b)| a.cmp(b).then(a_id.cmp(b_id)));
+        matching.into_iter().map(|(id, _)| id).collect()
+    }
+
     /// The category and every category under it, at any depth.
     pub async fn descendant_ids(id: i64) -> laravel::Result<Vec<i64>> {
         Ok(Category::descendants(&Category::query().get().await?, id))
@@ -119,5 +132,24 @@ impl CategoryFactory {
         create!(Category {
             name: format!("{} {}", fake.word(), fake.unique().number(1..=1_000_000)),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tree_order_puts_children_right_after_their_parent_and_filters_by_path() {
+        let paths = BTreeMap::from([
+            (1, "Hardware".to_owned()),
+            (2, "Hardware-Tools".to_owned()),
+            (3, "Hardware / Fasteners".to_owned()),
+            (4, "Electrical".to_owned()),
+        ]);
+
+        assert_eq!(Category::tree_order(&paths, None), [4, 1, 3, 2]);
+        assert_eq!(Category::tree_order(&paths, Some("FAST")), [3]);
+        assert!(Category::tree_order(&paths, Some("paint")).is_empty());
     }
 }

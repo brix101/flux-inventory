@@ -28,6 +28,8 @@ export interface ProductRow {
     salePrice: string | null;
     priceSource: PriceSource | null;
     status: ProductStatus;
+    /** The row's group when the list is grouped: a category id, `"none"`, or the type. */
+    groupKey?: string;
 }
 
 /**
@@ -71,6 +73,11 @@ export interface UnitOption {
     unitCategoryName: string;
     factor: string;
     isReference: boolean;
+}
+
+/** A row of the units list; `groupKey` is the unit category's id when grouped by it. */
+export interface UnitRow extends UnitOption {
+    groupKey?: string;
 }
 
 /** A category for a picker; the label is its path ("Hardware / Fasteners"). */

@@ -40,3 +40,26 @@ export interface Column<T> {
     className?: string;
     cell: (row: T) => ReactNode;
 }
+
+/** One entry of a counting paginator's `links`. A null `url` is a gap ("…"). */
+export interface PageLink {
+    url: string | null;
+    /** The framework's label, HTML for Previous/Next (`&laquo; Previous`): never render it. */
+    label: string;
+    page?: number;
+    active: boolean;
+}
+
+/** A `paginate` page from the server: page numbers and a total. */
+export interface NumberedPage<T> extends SimplePage<T> {
+    total: number;
+    last_page: number;
+    links: PageLink[];
+}
+
+/** A Group by header: the rows' `groupKey`, its label and its row count across every page. */
+export interface GroupHeader {
+    key: string;
+    label: string;
+    count: number;
+}

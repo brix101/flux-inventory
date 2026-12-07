@@ -6,12 +6,12 @@ import { EmptyState } from '@/components/empty-state';
 import { DataTable } from '@/components/list/data-table';
 import { ListPage } from '@/components/list/list-page';
 import { ListToolbar } from '@/components/list/list-toolbar';
-import { Pagination } from '@/components/list/pagination';
+import { PageNumbers } from '@/components/list/pagination';
 import { Button } from '@/components/ui/button';
 import { useCan } from '@/hooks/use-can';
 import { visitList } from '@/lib/list-query';
 import type { Company } from '@/types';
-import type { Column, ListQuery, SimplePage } from '@/types/list';
+import type { Column, ListQuery, NumberedPage } from '@/types/list';
 
 interface CategoryRow {
     id: number;
@@ -23,11 +23,12 @@ interface CategoryRow {
 
 type Filters = {
     search: string | null;
+    per_page: number | null;
 };
 
 interface Props {
     company: Company;
-    categories: SimplePage<CategoryRow>;
+    categories: NumberedPage<CategoryRow>;
     filters: Filters;
 }
 
@@ -90,7 +91,7 @@ export default function CategoriesIndex({ company, categories, filters }: Props)
                 }
             />
 
-            <Pagination prev={categories.prev_page_url} next={categories.next_page_url} />
+            <PageNumbers page={categories} onPerPage={(perPage) => change({ per_page: perPage })} />
         </ListPage>
     );
 }

@@ -6,26 +6,32 @@ import { EmptyState } from '@/components/empty-state';
 import { DataTable } from '@/components/list/data-table';
 import { ListPage } from '@/components/list/list-page';
 import { ListToolbar } from '@/components/list/list-toolbar';
-import { Pagination } from '@/components/list/pagination';
+import { PageNumbers } from '@/components/list/pagination';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { visitList } from '@/lib/list-query';
 import type { AppOption, Company, GroupSummary } from '@/types';
-import type { Column, FilterDefinition, ListQuery, SimplePage } from '@/types/list';
+import type { Column, FilterDefinition, FilterOption, GroupHeader, ListQuery, NumberedPage } from '@/types/list';
 
 interface GroupRow extends GroupSummary {
     memberCount: number;
     permissionCount: number;
+    /** The app key (`"none"` outside an app), only when the list is grouped by app. */
+    groupKey?: string;
 }
 
 type Filters = {
     search: string | null;
     app: string | null;
+    group_by: string | null;
+    per_page: number | null;
 };
 
 interface Props {
     company: Company;
-    groups: SimplePage<GroupRow>;
+    groups: NumberedPage<GroupRow>;
+    /** The app headers on this page when grouped by app (the contract's `groups`, renamed: that's the page here). */
+    groupHeaders: GroupHeader[];
     filters: Filters;
     apps: AppOption[];
 }
@@ -45,7 +51,9 @@ const columns: Column<GroupRow>[] = [
     { key: 'permissions', label: 'Permissions', className: 'text-right', cell: (group) => group.permissionCount },
 ];
 
-export default function GroupsIndex({ company, groups, filters, apps }: Props) {
+const groupBy: FilterOption[] = [{ value: 'app', label: 'App' }];
+
+export default function GroupsIndex({ company, groups, groupHeaders, filters, apps }: Props) {
     const path = `/${company.code}/settings/groups`;
     const change = useCallback(
         (changes: ListQuery) => visitList(path, { ...filters, page: groups.current_page }, changes),
@@ -76,6 +84,7 @@ export default function GroupsIndex({ company, groups, filters, apps }: Props) {
                 query={filters}
                 onChange={change}
                 filters={filterDefinitions}
+                groupBy={groupBy}
                 searchPlaceholder="Search groups"
             />
 
@@ -83,6 +92,8 @@ export default function GroupsIndex({ company, groups, filters, apps }: Props) {
                 rows={groups.data}
                 columns={columns}
                 href={(group) => `${path}/${group.id}`}
+                groups={groupHeaders}
+                groupOf={(group) => group.groupKey}
                 empty={
                     <EmptyState
                         icon={ShieldIcon}
@@ -98,7 +109,7 @@ export default function GroupsIndex({ company, groups, filters, apps }: Props) {
                 }
             />
 
-            <Pagination prev={groups.prev_page_url} next={groups.next_page_url} />
+            <PageNumbers page={groups} onPerPage={(perPage) => change({ per_page: perPage })} />
         </ListPage>
     );
 }

@@ -4,7 +4,7 @@ use laravel::prelude::*;
 
 use crate::http::handlers::{
     categories, dashboard, home, invitation_logins, invitations, passwords, product_archives, product_company_archives,
-    product_settings, products, sessions, settings, units,
+    product_searches, product_settings, products, sessions, settings, units,
 };
 use crate::http::middleware::{ensure_company_member, record_audit_actor, redirect_inertia_guests};
 
@@ -40,6 +40,7 @@ pub fn routes(route: &mut Router) {
 
                 route.get("/products", products::index);
                 route.get("/products/create", products::create);
+                route.get("/products/search", product_searches::index);
                 route.post("/products", products::store);
                 // Products are shared: scoped through `Product::owner_company`, every company but
                 // the owner would get a 404. Nothing here checks that a child belongs to its

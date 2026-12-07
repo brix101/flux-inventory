@@ -1,5 +1,6 @@
 import { router, usePage } from '@inertiajs/react';
-import { Building2Icon, SearchIcon } from 'lucide-react';
+import { defaultFilter } from 'cmdk';
+import { Building2Icon, PackageIcon, SearchIcon } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -15,10 +16,18 @@ import {
 import { Kbd } from '@/components/ui/kbd';
 import { useCan } from '@/hooks/use-can';
 import { useCurrentCompany } from '@/hooks/use-company';
+import { useRecordSearch } from '@/hooks/use-record-search';
 import { apps, dashboard, switchCompanyHref, visibleApps } from '@/lib/navigation';
 import type { SharedProps } from '@/types';
 
-/** ⌘K / Ctrl+K: jump to any page in the user's menu, or switch company. */
+const PRODUCT_LIMIT = 5;
+const PRODUCT_VALUE = 'product:';
+
+/** Products keep the server's order: every one scores the same, so cmdk's sort leaves them as they came. */
+const filter = (value: string, search: string, keywords?: string[]) =>
+    value.startsWith(PRODUCT_VALUE) ? 1 : defaultFilter(value, search, keywords);
+
+/** ⌘K / Ctrl+K: jump to any page in the user's menu, open a product, or switch company. */
 export function CommandPalette() {
     const { props } = usePage<SharedProps>();
     const companies = props.companies ?? [];
@@ -26,6 +35,14 @@ export function CommandPalette() {
     const can = useCan();
     const [open, setOpen] = useState(false);
     const [shortcut, setShortcut] = useState('Ctrl K');
+    const [query, setQuery] = useState('');
+    const searchProducts = open && company !== null && query.trim().length >= 2 && can('products:view');
+    const { results } = useRecordSearch(
+        company ? `/${company.code}/products/search` : undefined,
+        query,
+        searchProducts,
+    );
+    const products = searchProducts ? results.slice(0, PRODUCT_LIMIT) : [];
 
     useEffect(() => {
         if (/Mac|iPhone|iPad/.test(navigator.platform)) {
@@ -36,6 +53,7 @@ export function CommandPalette() {
             if (event.key.toLowerCase() === 'k' && (event.metaKey || event.ctrlKey)) {
                 event.preventDefault();
                 setOpen((wasOpen) => !wasOpen);
+                setQuery('');
             }
         };
         document.addEventListener('keydown', onKeyDown);
@@ -49,8 +67,14 @@ export function CommandPalette() {
 
     const menu = visibleApps(apps, can);
     const otherCompanies = companies.filter((item) => item.id !== company.id);
+    const changeOpen = (isOpen: boolean) => {
+        setOpen(isOpen);
+        if (!isOpen) {
+            setQuery('');
+        }
+    };
     const go = (href: string) => {
-        setOpen(false);
+        changeOpen(false);
         router.visit(href);
     };
     const DashboardIcon = dashboard.icon;
@@ -70,14 +94,36 @@ export function CommandPalette() {
             </Button>
             <CommandDialog
                 open={open}
-                onOpenChange={setOpen}
+                onOpenChange={changeOpen}
                 title="Jump to"
-                description="Go to a page or switch company"
+                description="Go to a page, open a product or switch company"
             >
-                <Command>
-                    <CommandInput placeholder="Go to a page or company…" />
+                <Command filter={filter}>
+                    <CommandInput
+                        placeholder="Go to a page, product or company…"
+                        value={query}
+                        onValueChange={setQuery}
+                    />
                     <CommandList>
                         <CommandEmpty>Nothing matches.</CommandEmpty>
+                        {products.length > 0 && (
+                            <CommandGroup heading="Products" forceMount>
+                                {products.map((product) => (
+                                    <CommandItem
+                                        key={product.value}
+                                        value={`${PRODUCT_VALUE}${product.value}`}
+                                        forceMount
+                                        onSelect={() => go(`/${company.code}/products/${product.value}`)}
+                                    >
+                                        <PackageIcon />
+                                        {product.label}
+                                        {product.description && (
+                                            <span className="text-muted-foreground">{product.description}</span>
+                                        )}
+                                    </CommandItem>
+                                ))}
+                            </CommandGroup>
+                        )}
                         <CommandGroup heading="Pages">
                             <CommandItem
                                 value={dashboard.title}

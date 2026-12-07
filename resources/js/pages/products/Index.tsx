@@ -6,14 +6,14 @@ import { EmptyState } from '@/components/empty-state';
 import { DataTable } from '@/components/list/data-table';
 import { ListPage } from '@/components/list/list-page';
 import { ListToolbar } from '@/components/list/list-toolbar';
-import { Pagination } from '@/components/list/pagination';
+import { PageNumbers } from '@/components/list/pagination';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { nextSort, visitList } from '@/lib/list-query';
 import { formatMoney } from '@/lib/money';
 import type { Company } from '@/types';
 import type { CategoryOption, ProductRow, ProductStatus, ProductType } from '@/types/catalog';
-import type { Column, FilterDefinition, ListQuery, SimplePage } from '@/types/list';
+import type { Column, FilterDefinition, FilterOption, GroupHeader, ListQuery, NumberedPage } from '@/types/list';
 
 type Filters = {
     search: string | null;
@@ -21,11 +21,15 @@ type Filters = {
     type: ProductType | null;
     status: 'active' | 'hidden' | 'archived' | 'all' | null;
     sort: string | null;
+    group_by: 'category' | 'type' | null;
+    per_page: number | null;
 };
 
 interface Props {
     company: Company;
-    products: SimplePage<ProductRow>;
+    products: NumberedPage<ProductRow>;
+    /** The group headers on this page when grouped; empty otherwise. */
+    groups: GroupHeader[];
     filters: Filters;
     categories: CategoryOption[];
     canCreate: boolean;
@@ -33,12 +37,17 @@ interface Props {
 
 const TYPE_LABELS: Record<ProductType, string> = { stocked: 'Stocked', service: 'Service' };
 
+const GROUP_BY: FilterOption[] = [
+    { value: 'category', label: 'Category' },
+    { value: 'type', label: 'Type' },
+];
+
 const STATUS_BADGES: Record<Exclude<ProductStatus, 'active'>, string> = {
     hidden: 'Hidden here',
     archived: 'Archived',
 };
 
-export default function ProductsIndex({ company, products, filters, categories, canCreate }: Props) {
+export default function ProductsIndex({ company, products, groups, filters, categories, canCreate }: Props) {
     const path = `/${company.code}/products`;
     const sort = filters.sort ?? 'name';
     const change = useCallback(
@@ -129,6 +138,7 @@ export default function ProductsIndex({ company, products, filters, categories, 
                 query={filters}
                 onChange={change}
                 filters={filterDefinitions}
+                groupBy={GROUP_BY}
                 searchPlaceholder="Search name, SKU or barcode"
             />
 
@@ -138,6 +148,8 @@ export default function ProductsIndex({ company, products, filters, categories, 
                 href={(product) => `${path}/${product.id}`}
                 sort={sort}
                 onSort={(column) => change({ sort: nextSort(sort, column) })}
+                groups={groups}
+                groupOf={(product) => product.groupKey}
                 empty={
                     <EmptyState
                         icon={PackageIcon}
@@ -156,7 +168,7 @@ export default function ProductsIndex({ company, products, filters, categories, 
                 }
             />
 
-            <Pagination prev={products.prev_page_url} next={products.next_page_url} />
+            <PageNumbers page={products} onPerPage={(perPage) => change({ per_page: perPage })} />
         </ListPage>
     );
 }
