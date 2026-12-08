@@ -130,6 +130,26 @@ describe('Inventory menu', () => {
         expect(findCurrent(apps, '/alpha/units/create')?.item.title).toBe('Units of measure');
         expect(findCurrent(apps, '/alpha/products/12')?.item.title).toBe('Products');
     });
+
+    it('gates Locations on locations:view and picks it for a location record', () => {
+        const inventory = (granted: string[]) =>
+            visibleApps(apps, can(granted))
+                .find((app) => app.key === 'inventory')
+                ?.items.map((item) => item.title);
+
+        expect(inventory(['locations:view'])).toEqual(['Locations']);
+        expect(inventory(['products:view'])).not.toContain('Locations');
+        expect(findCurrent(apps, '/alpha/locations/5')?.item.title).toBe('Locations');
+    });
+
+    it('selects Locations on warehouse pages', () => {
+        expect(findCurrent(apps, '/alpha/warehouses/3')?.item.title).toBe('Locations');
+        expect(findCurrent(apps, '/alpha/warehouses')?.item.title).toBe('Locations');
+        expect(findCurrent(apps, '/alpha/warehouses-old')).toBeNull();
+        expect(
+            breadcrumbTrail('alpha', findCurrent(apps, '/alpha/warehouses/3'), [{ label: 'North' }], 'North'),
+        ).toEqual([{ label: 'Inventory' }, { label: 'Locations', href: '/alpha/locations' }, { label: 'North' }]);
+    });
 });
 
 describe('switchCompanyHref', () => {
@@ -172,8 +192,11 @@ describe('navigation edge cases (tester)', () => {
     });
 
     it('does not change the shared menu when filtering', () => {
+        const counts = apps.map((app) => app.items.length);
+
         visibleApps(apps, can([]));
 
-        expect(apps.map((app) => app.items.length)).toEqual([3, 3]);
+        expect(apps.map((app) => app.items.length)).toEqual(counts);
+        expect(counts.every((count) => count > 0)).toBe(true);
     });
 });

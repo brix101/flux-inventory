@@ -22,6 +22,7 @@ mod history;
 mod invitations;
 mod lists;
 mod locations;
+mod locations_edges;
 mod money;
 mod numbering;
 mod product_images;

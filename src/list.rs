@@ -1,4 +1,4 @@
-//! Shared pieces of the list pages: the page size and the Group by headers.
+//! Shared pieces of the list pages: the page size, the search length and the Group by headers.
 
 use std::collections::HashMap;
 use std::fmt::Display;
@@ -11,6 +11,21 @@ pub const DEFAULT_PAGE_SIZE: u64 = 50;
 
 /// The `groupKey` of rows, and the `key` of the header, for rows with no group ("No category").
 pub const NO_GROUP: &str = "none";
+
+/// Longer searches are cut to this many characters rather than refused: a lenient query would turn
+/// a refused search into none, listing everything.
+pub const MAX_SEARCH_CHARS: usize = 100;
+
+/// A list's search, cut to its first [`MAX_SEARCH_CHARS`] characters.
+pub fn search_term(search: Option<&str>) -> Option<&str> {
+    let search = search?;
+    Some(
+        search
+            .char_indices()
+            .nth(MAX_SEARCH_CHARS)
+            .map_or(search, |(end, _)| &search[..end]),
+    )
+}
 
 /// The rows per page for a list's `per_page`.
 ///

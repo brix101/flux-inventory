@@ -5,6 +5,8 @@ export interface NavItem {
     title: string;
     path: string;
     permission?: string;
+    /** Other paths whose pages belong to this item (Warehouses under Locations); used only for matching. */
+    aliases?: string[];
 }
 
 export interface NavApp {
@@ -40,6 +42,12 @@ export const apps: NavApp[] = [
             { title: 'Products', path: '/products', permission: 'products:view' },
             { title: 'Categories', path: '/categories', permission: 'categories:view' },
             { title: 'Units of measure', path: '/units', permission: 'products:view' },
+            {
+                title: 'Locations',
+                path: '/locations',
+                permission: 'locations:view',
+                aliases: ['/warehouses'],
+            },
         ],
     },
     {
@@ -72,12 +80,16 @@ export function pathInCompany(url: string): string {
 export function findCurrent(menu: NavApp[], url: string): CurrentPage | null {
     const path = pathInCompany(url);
     let best: CurrentPage | null = null;
+    let bestLength = 0;
 
     for (const app of menu) {
         for (const item of app.items) {
-            const matches = path === item.path || path.startsWith(item.path + '/');
-            if (matches && (!best || item.path.length > best.item.path.length)) {
-                best = { app, item };
+            for (const candidate of [item.path, ...(item.aliases ?? [])]) {
+                const matches = path === candidate || path.startsWith(candidate + '/');
+                if (matches && (!best || candidate.length > bestLength)) {
+                    best = { app, item };
+                    bestLength = candidate.length;
+                }
             }
         }
     }
