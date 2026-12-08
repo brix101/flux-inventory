@@ -150,6 +150,22 @@ describe('Inventory menu', () => {
             breadcrumbTrail('alpha', findCurrent(apps, '/alpha/warehouses/3'), [{ label: 'North' }], 'North'),
         ).toEqual([{ label: 'Inventory' }, { label: 'Locations', href: '/alpha/locations' }, { label: 'North' }]);
     });
+
+    it('gates Stock on stock-levels:view and Moves on stock-movements:view, and picks Moves on its own path', () => {
+        const stockItems = (granted: string[]) =>
+            visibleApps(apps, can(granted))
+                .find((app) => app.key === 'inventory')
+                ?.items.map((item) => item.title)
+                .filter((title) => title === 'Stock' || title === 'Moves');
+
+        expect(stockItems(['stock-levels:view'])).toEqual(['Stock']);
+        expect(stockItems(['stock-movements:view'])).toEqual(['Moves']);
+        expect(stockItems(['stock-movements:create'])).toBeUndefined();
+        expect(findCurrent(apps, '/alpha/stock')?.item.title).toBe('Stock');
+        expect(findCurrent(apps, '/alpha/stock?product=3')?.item.title).toBe('Stock');
+        expect(findCurrent(apps, '/alpha/stock/moves')?.item.title).toBe('Moves');
+        expect(findCurrent(apps, '/alpha/stock/moves?kind=receipt')?.item.title).toBe('Moves');
+    });
 });
 
 describe('switchCompanyHref', () => {

@@ -40,6 +40,8 @@ export const apps: NavApp[] = [
         icon: PackageIcon,
         items: [
             { title: 'Products', path: '/products', permission: 'products:view' },
+            { title: 'Stock', path: '/stock', permission: 'stock-levels:view' },
+            { title: 'Moves', path: '/stock/moves', permission: 'stock-movements:view' },
             { title: 'Categories', path: '/categories', permission: 'categories:view' },
             { title: 'Units of measure', path: '/units', permission: 'products:view' },
             {

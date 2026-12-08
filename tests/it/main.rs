@@ -38,4 +38,5 @@ mod stock_lists;
 mod stock_locks;
 mod stock_operations;
 mod stock_product_page;
+mod stock_screens_edges;
 mod units;
