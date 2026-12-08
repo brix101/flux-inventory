@@ -1,9 +1,9 @@
 import { Form } from '@inertiajs/react';
 
-import { Button } from '@/components/ui/button';
 import { Field, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { PasswordInput } from '@/components/password-input';
+import { SubmitButton } from '@/components/submit-button';
 import { AuthLayout } from '@/layouts/auth-layout';
 
 interface Props {
@@ -50,9 +50,7 @@ export default function ResetPassword({ token, email }: Props) {
                                 required
                             />
                         </Field>
-                        <Button type="submit" disabled={processing} className="w-full">
-                            Reset password
-                        </Button>
+                        <SubmitButton processing={processing}>Reset password</SubmitButton>
                     </FieldGroup>
                 )}
             </Form>

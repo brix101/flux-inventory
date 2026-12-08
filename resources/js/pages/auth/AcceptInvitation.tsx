@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Field, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { PasswordInput } from '@/components/password-input';
+import { SubmitButton } from '@/components/submit-button';
 import { AuthLayout } from '@/layouts/auth-layout';
 
 type AcceptState = 'new' | 'log_in' | 'accept' | 'wrong_account';
@@ -77,14 +78,6 @@ export default function AcceptInvitation({ email, companyName, hasAccount, state
                 )}
             </Form>
         </AuthLayout>
-    );
-}
-
-function SubmitButton({ processing, children }: { processing: boolean; children: React.ReactNode }) {
-    return (
-        <Button type="submit" disabled={processing} className="w-full">
-            {children}
-        </Button>
     );
 }
 
