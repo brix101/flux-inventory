@@ -16,5 +16,17 @@ services:
             timeout: 3s
             retries: 10
 
+    adminer:
+        image: adminer:latest
+        restart: unless-stopped
+        environment:
+            ADMINER_DEFAULT_SERVER: postgres
+            ADMINER_DESIGN: dracula
+        ports:
+            - '127.0.0.1:8081:8080'
+        depends_on:
+            postgres:
+                condition: service_healthy
+
 volumes:
     pgdata:
