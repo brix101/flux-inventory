@@ -56,7 +56,9 @@ async fn the_dev_seeder_gives_the_same_fixed_catalog_quickly(app: Application) -
     let started = std::time::Instant::now();
     app.seed(seeders::database).await;
     let took = started.elapsed();
-    assert!(took.as_secs() < 10, "seeding took {took:?}");
+    // The seed now writes about 765 stock moves through the engine (some 4,000 statements), and
+    // this is a debug build.
+    assert!(took.as_secs() < 15, "seeding took {took:?}");
 
     // Fixed names, SKUs and prices.
     let bolt = Product::query()
@@ -239,6 +241,200 @@ async fn the_dev_seeder_gives_about_20_products_an_image(app: Application) -> la
         .count()
         .await?;
     assert_eq!(logs, 0);
+
+    Ok(())
+}
+
+/// The seeded stock goes through the engine, so the ledger, the levels and the costs agree: every
+/// level is the sum of its moves, every average cost and on-hand total is the last move's, and
+/// the seeded moves write no history (the 18 group entries above stay the only ones).
+#[laravel::test]
+async fn the_dev_seeder_stocks_most_products_through_the_engine(app: Application) -> laravel::Result<()> {
+    use app::models::{AdjustmentReason, AuditLog, Company, Location, MoveKind, StockLevel, StockMove, Warehouse};
+    use laravel::numeric::Decimal;
+    use std::collections::{BTreeMap, BTreeSet};
+
+    let _disk = storage::fake("local")?;
+    app.seed(seeders::database).await;
+
+    let alpha = Company::query()
+        .filter(Company::code.eq("alpha"))
+        .first_or_fail()
+        .await?;
+    let beta = Company::query()
+        .filter(Company::code.eq("beta"))
+        .first_or_fail()
+        .await?;
+
+    // Warehouses and locations.
+    let warehouses = |company: &Company| {
+        let company_id = company.id;
+        async move {
+            let mut codes: Vec<(String, String)> = Warehouse::query()
+                .filter(Warehouse::company_id.eq(company_id))
+                .get()
+                .await?
+                .into_iter()
+                .map(|warehouse| (warehouse.code, warehouse.name))
+                .collect();
+            codes.sort();
+            let mut names: Vec<String> = Location::full_names(company_id).await?.into_values().collect();
+            names.sort();
+            Ok::<_, laravel::Error>((codes, names))
+        }
+    };
+    let pair = |code: &str, name: &str| (code.to_owned(), name.to_owned());
+    assert_eq!(
+        warehouses(&alpha).await?,
+        (
+            vec![pair("WH", "Main warehouse")],
+            vec![
+                "WH/Returns".into(),
+                "WH/Shelf A".into(),
+                "WH/Shelf B".into(),
+                "WH/Stock".into()
+            ]
+        )
+    );
+    assert_eq!(
+        warehouses(&beta).await?,
+        (
+            vec![pair("NW", "North"), pair("WH", "Main warehouse")],
+            vec!["NW/Stock".into(), "WH/Stock".into()]
+        )
+    );
+
+    // Every level equals the sum of its moves, and every move's ends have a level.
+    let moves = StockMove::query().order_by(StockMove::id).get().await?;
+    let mut sums: BTreeMap<(i64, i64), Decimal> = BTreeMap::new();
+    for line in &moves {
+        if let Some(to) = line.to_location_id {
+            *sums.entry((to, line.product_id)).or_default() += &line.quantity;
+        }
+        if let Some(from) = line.from_location_id {
+            *sums.entry((from, line.product_id)).or_default() -= &line.quantity;
+        }
+    }
+    let levels = StockLevel::query().get().await?;
+    assert_eq!(levels.len(), sums.len(), "one level per location and product moved");
+    for level in &levels {
+        let sum = sums
+            .get(&(level.location_id, level.product_id))
+            .cloned()
+            .unwrap_or_default();
+        assert_eq!(
+            level.quantity.normalized(),
+            sum.normalized(),
+            "level of product {} at location {}",
+            level.product_id,
+            level.location_id
+        );
+        assert!(level.reserved.is_zero());
+    }
+
+    // Each company's average cost is its last move's, and its total on hand the last move's
+    // quantity after.
+    let mut last: BTreeMap<(i64, i64), &StockMove> = BTreeMap::new();
+    for line in &moves {
+        last.insert((line.company_id, line.product_id), line);
+    }
+    let mut on_hand: BTreeMap<(i64, i64), Decimal> = BTreeMap::new();
+    for level in &levels {
+        *on_hand.entry((level.company_id, level.product_id)).or_default() += &level.quantity;
+    }
+    for (&(company_id, product_id), line) in &last {
+        let settings = CompanyProduct::for_company(company_id, product_id)
+            .await?
+            .expect("a moved product has settings");
+        assert_eq!(
+            settings.average_cost.normalized(),
+            line.average_cost_after.normalized(),
+            "average cost of product {product_id} in company {company_id}"
+        );
+        assert_eq!(
+            line.quantity_after.normalized(),
+            on_hand[&(company_id, product_id)].normalized(),
+            "on hand of product {product_id} in company {company_id}"
+        );
+    }
+
+    // About 80% of the Stocked products have stock in each company; the rest are at 0.
+    let stocked: Vec<Product> = Product::query()
+        .filter(Product::product_type.eq(ProductType::Stocked))
+        .get()
+        .await?;
+    for company in [&alpha, &beta] {
+        let moved = stocked
+            .iter()
+            .filter(|product| last.contains_key(&(company.id, product.id)))
+            .count();
+        let share = moved * 100 / stocked.len();
+        assert!((70..=90).contains(&share), "{share}% stocked in {}", company.code);
+        assert!(
+            stocked
+                .iter()
+                .any(|product| !on_hand.contains_key(&(company.id, product.id)))
+        );
+    }
+    let services: BTreeSet<i64> = Product::query()
+        .filter(Product::product_type.eq(ProductType::Service))
+        .get()
+        .await?
+        .into_iter()
+        .map(|product| product.id)
+        .collect();
+    assert!(moves.iter().all(|line| !services.contains(&line.product_id)));
+
+    // Exactly one of Alpha's products sits below its reorder level.
+    let below: Vec<i64> = CompanyProduct::query()
+        .filter(CompanyProduct::company_id.eq(alpha.id))
+        .get()
+        .await?
+        .into_iter()
+        .filter(|row| {
+            row.reorder_level.as_ref().is_some_and(|level| {
+                let here = on_hand.get(&(alpha.id, row.product_id)).cloned().unwrap_or_default();
+                here < *level
+            })
+        })
+        .map(|row| row.product_id)
+        .collect();
+    assert_eq!(below.len(), 1, "one product below its reorder level: {below:?}");
+
+    // Receipts at several costs, adjustments for Damaged and Stock count, transfers in both.
+    let mut costs: BTreeMap<(i64, i64), BTreeSet<String>> = BTreeMap::new();
+    for line in moves.iter().filter(|line| line.kind == MoveKind::Receipt) {
+        costs
+            .entry((line.company_id, line.product_id))
+            .or_default()
+            .insert(line.unit_cost.normalized().to_string());
+    }
+    assert!(costs.values().filter(|set| set.len() >= 3).count() > 10);
+    assert!(
+        costs.values().all(|set| set.len() >= 2),
+        "every stocked product got 2+ costs"
+    );
+    for company in [&alpha, &beta] {
+        let of = |kind: MoveKind| {
+            moves
+                .iter()
+                .filter(move |line| line.company_id == company.id && line.kind == kind)
+        };
+        assert!(of(MoveKind::Transfer).count() > 10);
+        for reason in [AdjustmentReason::Damaged, AdjustmentReason::StockCount] {
+            assert!(of(MoveKind::Adjustment).any(|line| line.reason == Some(reason)));
+        }
+    }
+    assert!(
+        moves
+            .iter()
+            .all(|line| line.user_id.is_none() && line.source_type.is_none())
+    );
+
+    // No history for the seeded stock.
+    let logs = AuditLog::query().get().await?;
+    assert_eq!(logs.len(), 18);
+    assert!(logs.iter().all(|log| log.record_type == "group"));
 
     Ok(())
 }

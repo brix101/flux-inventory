@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::Cursor;
 
 use image::{DynamicImage, ImageFormat, Rgb, RgbImage};
@@ -10,12 +10,13 @@ use laravel::stream::{self, StreamExt, TryStreamExt};
 use laravel::{storage, task};
 
 use crate::access::{self, ADMINISTRATOR};
-use crate::images;
 use crate::models::{
-    Category, Company, CompanyProduct, CompanyUser, Group, GroupUser, ImageSize, Product, ProductType, Unit,
-    UnitCategory, User,
+    AdjustmentReason, Category, Company, CompanyProduct, CompanyUser, Group, GroupUser, ImageSize, Location, Product,
+    ProductType, Unit, UnitCategory, User, Warehouse,
 };
 use crate::money::round_half_up;
+use crate::stock::{self, NewMove};
+use crate::{audit, images};
 
 #[seeder(default, without_events)]
 pub async fn database() -> laravel::Result<()> {
@@ -68,8 +69,8 @@ pub async fn database() -> laravel::Result<()> {
 
     access::create_default_groups(&alpha).await?;
     access::create_default_groups(&beta).await?;
-    crate::stock::create_main_warehouse(&alpha).await?;
-    crate::stock::create_main_warehouse(&beta).await?;
+    let alpha_stock = stock::create_main_warehouse(&alpha).await?;
+    let beta_stock = stock::create_main_warehouse(&beta).await?;
 
     put_in_groups(&alpha, &ana, &[ADMINISTRATOR, "sales_manager", "inventory_user"]).await?;
     put_in_groups(&beta, &ana, &["sales_own", "inventory_user"]).await?;
@@ -79,6 +80,15 @@ pub async fn database() -> laravel::Result<()> {
     put_in_groups(&beta, &dana, &["sales_manager", "inventory_user"]).await?;
 
     catalog(&alpha, &beta).await?;
+    let alpha_settings: HashMap<i64, CompanyProduct> = CompanyProduct::query()
+        .filter(CompanyProduct::company_id.eq(alpha.id))
+        .get()
+        .await?
+        .into_iter()
+        .map(|settings| (settings.product_id, settings))
+        .collect();
+    stock_alpha(&alpha, &alpha_stock, &alpha_settings).await?;
+    stock_beta(&beta, &beta_stock, &alpha_settings).await?;
     // It first empties `products/` on the default disk, which holds real uploads anywhere but a
     // developer's machine or the test suite.
     if matches!(laravel::config().app.env, Environment::Local | Environment::Testing) {
@@ -749,6 +759,163 @@ async fn catalog(alpha: &Company, beta: &Company) -> laravel::Result<()> {
     }
 
     Ok(())
+}
+
+/// Alpha's stock: the main location "WH/Stock" plus Shelf A, Shelf B and Returns. For most
+/// Stocked products: two or three receipts at different costs into WH/Stock, then a few
+/// transfers to the shelves and Returns and a few adjustments (Damaged, Stock count). About one in
+/// four products without a reorder level stays at 0, and the first one with a reorder level is
+/// received below it (the others end well above theirs). `settings` are Alpha's, by product, as
+/// the catalog left them.
+async fn stock_alpha(alpha: &Company, main: &Location, settings: &HashMap<i64, CompanyProduct>) -> laravel::Result<()> {
+    use AdjustmentReason::{Damaged, StockCount};
+
+    let [shelf_a, shelf_b, returns] = audit::transaction(async || {
+        let mut created = Vec::new();
+        for name in ["Shelf A", "Shelf B", "Returns"] {
+            created.push(
+                create!(Location {
+                    company_id: alpha.id,
+                    warehouse_id: main.warehouse_id,
+                    name: name,
+                })
+                .await?
+                .id,
+            );
+        }
+        Ok(created)
+    })
+    .await?
+    .try_into()
+    .expect("three locations");
+    let main = main.id;
+
+    let mut moves = Vec::new();
+    let mut below_reorder_level = false;
+    for (index, product) in stocked_products().await?.into_iter().enumerate() {
+        let settings = &settings[&product.id];
+        let cost = settings.average_cost.clone();
+        let id = product.id;
+        moves.extend(match settings.reorder_level {
+            None if index % 4 == 3 => continue,
+            Some(_) if !below_reorder_level => {
+                below_reorder_level = true;
+                vec![
+                    NewMove::receipt(id, main, units(2), Some(cost.clone())),
+                    NewMove::receipt(id, main, units(3), Some(costed(&cost, "1.08"))),
+                ]
+            }
+            _ => {
+                let mut lines = vec![
+                    NewMove::receipt(id, main, units(40 + index % 6 * 10), Some(cost.clone())),
+                    NewMove::receipt(id, main, units(20 + index % 4 * 5), Some(costed(&cost, "1.08"))),
+                ];
+                if index % 3 == 0 {
+                    let cheaper = costed(&cost, "0.95");
+                    lines.push(NewMove::receipt(id, main, units(15), Some(cheaper)));
+                }
+                match index % 3 {
+                    0 => lines.push(NewMove::transfer(id, main, shelf_a, units(10))),
+                    1 => lines.push(NewMove::transfer(id, main, shelf_b, units(8))),
+                    _ => {}
+                }
+                if index % 7 == 2 {
+                    lines.push(NewMove::transfer(id, main, returns, units(2)));
+                    lines.push(NewMove::adjust_out(id, returns, units(1), Damaged));
+                }
+                if index % 5 == 1 {
+                    lines.push(NewMove::adjust_out(id, main, units(2), Damaged));
+                }
+                if index % 6 == 2 {
+                    lines.push(NewMove::adjust_out(id, main, units(1), StockCount));
+                }
+                if index % 9 == 4 {
+                    lines.push(NewMove::adjust_in(id, main, units(3), StockCount));
+                }
+                lines
+            }
+        });
+    }
+    stock::apply(alpha, moves).await?;
+    Ok(())
+}
+
+/// Beta's stock: its main warehouse plus "North" (`NW`) with its own "Stock". For most Stocked
+/// products: receipts at different costs into both warehouses, some sent from WH to NW, and a
+/// few adjustments, at about Alpha's costs. Every fifth product stays at 0. Beta's first move of
+/// a product it has no settings for creates them, as in the app. `alpha_settings` are Alpha's, by
+/// product, as the catalog left them.
+async fn stock_beta(
+    beta: &Company,
+    main: &Location,
+    alpha_settings: &HashMap<i64, CompanyProduct>,
+) -> laravel::Result<()> {
+    use AdjustmentReason::{Damaged, StockCount};
+
+    let north = audit::transaction(async || {
+        let warehouse = create!(Warehouse {
+            company_id: beta.id,
+            name: "North",
+            code: "NW",
+        })
+        .await?;
+        create!(Location {
+            company_id: beta.id,
+            warehouse_id: warehouse.id,
+            name: Location::MAIN_NAME,
+        })
+        .await
+    })
+    .await?
+    .id;
+    let main = main.id;
+
+    let mut all = Vec::new();
+    for (index, product) in stocked_products().await?.into_iter().enumerate() {
+        if index % 5 == 2 {
+            continue;
+        }
+        let cost = costed(&alpha_settings[&product.id].average_cost, "1.02");
+        let id = product.id;
+        let mut moves = vec![
+            NewMove::receipt(id, main, units(30 + index % 5 * 10), Some(cost.clone())),
+            NewMove::receipt(id, north, units(10 + index % 3 * 5), Some(costed(&cost, "1.10"))),
+        ];
+        if index % 4 == 0 {
+            moves.push(NewMove::receipt(id, main, units(12), Some(costed(&cost, "0.97"))));
+        }
+        if index % 3 == 0 {
+            moves.push(NewMove::transfer(id, main, north, units(5)));
+        }
+        if index % 7 == 3 {
+            moves.push(NewMove::adjust_out(id, north, units(1), Damaged));
+        }
+        if index % 8 == 1 {
+            moves.push(NewMove::adjust_in(id, main, units(2), StockCount));
+        }
+        all.extend(moves);
+    }
+    stock::apply(beta, all).await?;
+    Ok(())
+}
+
+/// Every Stocked product, in id order (archived ones too: they still hold stock).
+async fn stocked_products() -> laravel::Result<Vec<Product>> {
+    Product::query()
+        .filter(Product::product_type.eq(ProductType::Stocked))
+        .order_by(Product::id)
+        .get()
+        .await
+}
+
+/// A whole quantity in the stock unit.
+fn units(quantity: usize) -> Decimal {
+    Decimal::from(quantity)
+}
+
+/// `cost` × `factor`, rounded half up to 4 decimals like the cost columns.
+fn costed(cost: &Decimal, factor: &str) -> Decimal {
+    up_to_4_places(cost * decimal(factor))
 }
 
 /// Every seventh product (about 20) gets a generated picture, run through the image optimizer as
