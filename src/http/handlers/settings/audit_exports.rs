@@ -6,7 +6,7 @@ use laravel::task;
 use crate::access::Permission;
 use crate::audit::{self, FieldChange};
 use crate::export::{self, Cell, Column, Kind, MAX_ROWS, Sheet};
-use crate::http::handlers::settings::audit_logs::{self, AuditFilters, other_companies};
+use crate::http::handlers::settings::audit_logs::{self, AuditFilters, Visible, other_companies};
 use crate::models::{Company, CompanyPolicy, User};
 
 /// Admin → Audit log as `.xlsx`: the page's entries with its filters, newest first, across every
@@ -23,7 +23,7 @@ pub async fn index(
     user.authorize(CompanyPolicy::allows, (&company, &Permission::DataExport))
         .await?;
 
-    let sheet = sheet(&company, &filters, audit_logs::shows_cost(&user, &company).await?).await?;
+    let sheet = sheet(&company, &filters, Visible::to(&user, &company).await?).await?;
     let rows = sheet.rows.len();
     let timezone = export::timezone(&company);
     let bytes = task::spawn_blocking(move || export::workbook(&sheet, &timezone)).await??;
@@ -40,10 +40,10 @@ pub async fn index(
 
 /// The export's sheet: When (in the company's timezone, named in the header), User, Event, Record
 /// type, Record, Changes and the other company an entry was made in. Refuses more than
-/// [`MAX_ROWS`] entries. Without `show_cost` (`products:edit` here) average costs are left out, as on
+/// [`MAX_ROWS`] entries. What `visible` leaves out (average costs, stock moves) is left out, as on
 /// the page.
-pub async fn sheet(company: &Company, filters: &AuditFilters, show_cost: bool) -> laravel::Result<Sheet> {
-    let logs = audit_logs::query(company, filters, show_cost)
+pub async fn sheet(company: &Company, filters: &AuditFilters, visible: Visible) -> laravel::Result<Sheet> {
+    let logs = audit_logs::query(company, filters, visible)
         .limit(MAX_ROWS as u64 + 1)
         .get()
         .await?;
@@ -53,7 +53,7 @@ pub async fn sheet(company: &Company, filters: &AuditFilters, show_cost: bool) -
     let rows = logs
         .into_iter()
         .map(|log| {
-            let log = audit_logs::visible_changes(log, show_cost);
+            let log = audit_logs::visible_changes(log, visible.cost);
             vec![
                 Cell::DateTime(log.created_at),
                 Cell::Text(log.user_name),

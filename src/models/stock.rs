@@ -368,6 +368,12 @@ pub struct StockMove {
     pub user: BelongsTo<Option<User>>,
 }
 
+impl StockMove {
+    /// Its record type in the audit log. Hidden without `stock-movements:view`: the entries
+    /// name quantities per location.
+    pub const RECORD_TYPE: &'static str = "stock_move";
+}
+
 impl Audited for StockMove {
     /// No cost: a cost change is logged on the product's settings, hidden without
     /// `products:edit`.
@@ -395,7 +401,7 @@ impl Audited for StockMove {
     async fn audit_record(&self) -> laravel::Result<Record> {
         let product = Product::query().filter(Product::id.eq(self.product_id)).first().await?;
         let label = product.map_or_else(|| format!("#{}", self.product_id), |product| product.name);
-        Ok(Record::new("stock_move", self.id, label, Some(self.company_id)).on("product", self.product_id))
+        Ok(Record::new(StockMove::RECORD_TYPE, self.id, label, Some(self.company_id)).on("product", self.product_id))
     }
 
     fn audit_event(&self, event: ModelEvent, _changed: &[&'static str]) -> Option<&'static str> {

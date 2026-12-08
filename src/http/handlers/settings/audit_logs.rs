@@ -10,7 +10,7 @@ use serde::Serialize;
 
 use crate::access::Permission;
 use crate::audit::{self, HistoryEntry};
-use crate::models::{AuditLog, Company, CompanyPolicy, CompanyProduct, User};
+use crate::models::{AuditLog, Company, CompanyPolicy, CompanyProduct, MoveKind, StockMove, User};
 
 #[laravel::query]
 #[derive(Serialize)]
@@ -56,8 +56,8 @@ pub async fn index(
     user.authorize(CompanyPolicy::allows, (&company, &Permission::AuditView))
         .await?;
 
-    let show_cost = shows_cost(&user, &company).await?;
-    let entries = query(&company, &filters, show_cost)
+    let visible = Visible::to(&user, &company).await?;
+    let entries = query(&company, &filters, visible)
         .cursor_paginate(50)
         .await?
         .with_query_string()
@@ -66,10 +66,10 @@ pub async fn index(
     let made_in = other_companies(&company, entries.items()).await?;
     let entries = entries.map(|log| AuditRow {
         made_in: log.company_id.and_then(|id| made_in.get(&id).cloned()),
-        entry: HistoryEntry::from(visible_changes(log, show_cost)),
+        entry: HistoryEntry::from(visible_changes(log, visible.cost)),
     });
 
-    let users = actors(&company).await?;
+    let users = actors(&company, visible).await?;
 
     Ok(inertia::render(
         "settings/audit/Index",
@@ -78,17 +78,54 @@ pub async fn index(
             "entries" => entries,
             "filters" => filters,
             "users" => users,
-            "events" => audit::EVENTS,
-            "recordTypes" => audit::RECORD_TYPES,
+            "events" => visible.events(),
+            "recordTypes" => visible.record_types(),
         },
     ))
 }
 
-/// Whether the viewer sees average costs in the log: only with `products:edit` here, as on the
-/// product page.
-pub(crate) async fn shows_cost(user: &User, company: &Company) -> laravel::Result<bool> {
-    user.can(CompanyPolicy::allows, (company, &Permission::ProductsEdit))
-        .await
+/// What the viewer may read in the log, as on the product page: average costs only with
+/// `products:edit` here, stock moves only with `stock-movements:view` (they name quantities per
+/// location).
+#[derive(Clone, Copy, Debug)]
+pub struct Visible {
+    pub cost: bool,
+    pub moves: bool,
+}
+
+impl Visible {
+    /// Everything, for a viewer with both permissions.
+    pub const ALL: Visible = Visible {
+        cost: true,
+        moves: true,
+    };
+
+    pub async fn to(user: &User, company: &Company) -> laravel::Result<Self> {
+        let can = async |permission: Permission| user.can(CompanyPolicy::allows, (company, &permission)).await;
+        Ok(Visible {
+            cost: can(Permission::ProductsEdit).await?,
+            moves: can(Permission::StockMovementsView).await?,
+        })
+    }
+
+    /// The event filter's options: without moves, no `stock.*` events.
+    fn events(self) -> Vec<&'static str> {
+        let move_events = MoveKind::ALL.map(MoveKind::event);
+        audit::EVENTS
+            .iter()
+            .copied()
+            .filter(|event| self.moves || !move_events.contains(event))
+            .collect()
+    }
+
+    /// The record type filter's options: without moves, no "Stock move".
+    fn record_types(self) -> Vec<&'static str> {
+        audit::RECORD_TYPES
+            .iter()
+            .copied()
+            .filter(|kind| self.moves || *kind != StockMove::RECORD_TYPE)
+            .collect()
+    }
 }
 
 /// The entry without its average cost change when the viewer may not see it (pass each entry of
@@ -105,9 +142,10 @@ pub(crate) fn visible_changes(mut log: AuditLog, show_cost: bool) -> AuditLog {
 const COST_RECORD_TYPE: &str = "product_settings";
 
 /// Every entry made in the company or on a record it owns that matches the filters, newest first:
-/// the Audit log page and its export share it. Without `show_cost`, product settings entries that
-/// changed only the average cost are left out, as in the product page's History.
-pub(crate) fn query(company: &Company, filters: &AuditFilters, show_cost: bool) -> db::Builder<AuditLog> {
+/// the Audit log page and its export share it. As in the product page's History, without
+/// `visible.cost` product settings entries that changed only the average cost are left out, and
+/// without `visible.moves` stock move entries.
+pub(crate) fn query(company: &Company, filters: &AuditFilters, visible: Visible) -> db::Builder<AuditLog> {
     // A date the calendar can't hold (like the day after 9999-12-31) means no limit on that side.
     let start_of =
         |date: Date| -> Option<Timestamp> { Some(date.at(0, 0, 0, 0).in_tz(&company.timezone).ok()?.timestamp()) };
@@ -123,7 +161,10 @@ pub(crate) fn query(company: &Company, filters: &AuditFilters, show_cost: bool) 
         })
         .when_some(from, |q, from| q.filter(AuditLog::created_at.ge(from)))
         .when_some(until, |q, until| q.filter(AuditLog::created_at.lt(until)))
-        .when(!show_cost, |q| q.filter(not_only_a_cost_change()))
+        .when(!visible.cost, |q| q.filter(not_only_a_cost_change()))
+        .when(!visible.moves, |q| {
+            q.filter(AuditLog::record_type.ne(StockMove::RECORD_TYPE))
+        })
         .order_by(AuditLog::id.desc())
 }
 
@@ -189,13 +230,14 @@ pub(crate) async fn other_companies(company: &Company, logs: &[AuditLog]) -> lar
     Ok(companies.into_iter().map(|c| (c.id, c.name)).collect())
 }
 
-/// Everyone who has an entry in this company's log, with the name of their latest entry, so
-/// super admins and people who left can still be picked.
-async fn actors(company: &Company) -> laravel::Result<Vec<SelectOption>> {
-    let company_id = company.id;
+/// Everyone who has an entry in this company's log that the viewer may see, with the name of
+/// their latest entry, so super admins and people who left can still be picked.
+async fn actors(company: &Company, visible: Visible) -> laravel::Result<Vec<SelectOption>> {
+    let (company_id, moves, move_type) = (company.id, visible.moves, StockMove::RECORD_TYPE);
     let mut actors = db::query!(
         "SELECT DISTINCT ON (user_id) user_id, user_name FROM audit_logs \
          WHERE (company_id = {company_id} OR owner_company_id = {company_id}) AND user_id IS NOT NULL \
+         AND ({moves} OR record_type <> {move_type}) \
          ORDER BY user_id, id DESC"
     )
     .select_as::<Actor>()

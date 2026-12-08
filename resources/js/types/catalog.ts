@@ -70,6 +70,31 @@ export interface CompanySettings {
     salePrice: string | null;
     reorderLevel: string | null;
     purchaseUnitId: number | null;
+    /** The company has stock moves of the product, so only moves change its average cost; always false without `averageCost`. */
+    averageCostLocked: boolean;
+}
+
+/**
+ * The product page's stock buttons, in the stock unit across this company's locations. Left out
+ * on a Service; each quantity is left out without its list's view permission. Later sprints add
+ * Purchased, Sold and Used in.
+ */
+export interface StockSummary {
+    /** `stock-levels:view`; opens the Stock list filtered to the product. */
+    onHand?: string;
+    /** On hand − reserved + still to receive; `stock-movements:view`; opens the Moves list. */
+    forecast?: string;
+    unit: string;
+}
+
+/**
+ * The price used here less this company's average cost, per stock unit, before tax: `amount` at 4
+ * decimals and `percent` of the price at 1. `null` without a price here, at a price of 0, or
+ * without a cost; left out without `products:edit`.
+ */
+export interface Margin {
+    amount: string;
+    percent: string;
 }
 
 export interface UnitOption {

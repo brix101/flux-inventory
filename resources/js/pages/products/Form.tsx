@@ -1,5 +1,13 @@
-import { router, useForm, usePage, usePoll } from '@inertiajs/react';
-import { ImagePlusIcon, PencilIcon, Trash2Icon } from 'lucide-react';
+import { Link, router, useForm, usePage, usePoll } from '@inertiajs/react';
+import {
+    ArrowRightLeftIcon,
+    BoxesIcon,
+    GlobeIcon,
+    ImagePlusIcon,
+    LockIcon,
+    PencilIcon,
+    Trash2Icon,
+} from 'lucide-react';
 import { useRef, useState } from 'react';
 import { toast } from 'sonner';
 
@@ -23,13 +31,17 @@ import { Textarea } from '@/components/ui/textarea';
 import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
 import { AppLayout } from '@/layouts/app-layout';
 import { formatMoney, sameAmount } from '@/lib/money';
+import { companySettingsText, joinNames, sharedDetailsText } from '@/lib/product-cards';
+import { formatQuantity } from '@/lib/quantity';
 import type { Company, HistoryEntry, SharedProps } from '@/types';
 import type {
     CategoryOption,
     CompanySettings,
+    Margin,
     ProductAbilities,
     ProductDetail,
     ProductType,
+    StockSummary,
     UnitOption,
 } from '@/types/catalog';
 
@@ -41,6 +53,10 @@ interface Props {
     categories: CategoryOption[];
     can: ProductAbilities;
     history?: HistoryEntry[];
+    /** Left out on a Service and without the stock lists' permissions. */
+    stock?: StockSummary;
+    /** Left out without `products:edit`; `null` when there's no price here or no cost. */
+    margin?: Margin | null;
 }
 
 interface ProductData {
@@ -85,11 +101,24 @@ function unitLabel(unit: UnitOption) {
     return unit.isReference ? unit.name : `${unit.name} (${unit.factor} × reference)`;
 }
 
+// The two record cards get more room than the default card: 24 px sides and top, a line under the
+// header, and a lighter footer bar.
+const ROOMY_CARD = '[--card-spacing:--spacing(6)]';
+const ROOMY_HEADER = 'gap-1.5 border-b';
+const ROOMY_FOOTER = 'justify-end px-6 py-4';
+
+function ViewOnlyBadge() {
+    return (
+        <Badge variant="outline">
+            <LockIcon data-icon="inline-start" />
+            View only
+        </Badge>
+    );
+}
+
 /** "Beta Supply also uses this product.", for the confirm before a change every company sees. */
 function usedByText(usedBy: ProductDetail['usedBy']) {
-    const names = usedBy.map((company) => company.name);
-    const list = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0];
-    return `${list} also ${names.length > 1 ? 'use' : 'uses'} this product.`;
+    return `${joinNames(usedBy.map((company) => company.name))} also ${usedBy.length > 1 ? 'use' : 'uses'} this product.`;
 }
 
 /** The shared price as this company reads it: the price used here only when the currency matches. */
@@ -142,11 +171,59 @@ function Forms(props: Props & { base: string }) {
 
     return (
         <>
+            {product && props.stock && (
+                <SummaryButtons base={`/${props.company.code}`} product={product} stock={props.stock} />
+            )}
             <ProductCard {...props} form={productForm} editable={product ? can.editCatalog : can.create} />
             {product && settings && (
                 <SettingsCard {...props} product={product} form={settingsForm} editable={can.editSettings} />
             )}
         </>
+    );
+}
+
+/**
+ * Odoo-style counts above the form, each opening its list filtered to the product. Later sprints
+ * add Purchased (11), Sold (15) and Used in (23) to this row.
+ */
+function SummaryButtons({ base, product, stock }: { base: string; product: ProductDetail; stock: StockSummary }) {
+    const buttons = [
+        stock.onHand !== undefined && {
+            key: 'on-hand',
+            href: `${base}/stock?product=${product.id}`,
+            icon: BoxesIcon,
+            value: stock.onHand,
+            label: 'On hand',
+        },
+        stock.forecast !== undefined && {
+            key: 'forecast',
+            href: `${base}/stock/moves?product=${product.id}`,
+            icon: ArrowRightLeftIcon,
+            value: stock.forecast,
+            label: 'Forecast',
+        },
+    ].filter((button) => button !== false);
+
+    return (
+        <nav aria-label="Product summary" className="flex flex-wrap justify-end gap-2">
+            {buttons.map(({ key, href, icon: Icon, value, label }) => (
+                <Button
+                    key={key}
+                    variant="outline"
+                    className="h-auto min-w-36 justify-start gap-3 px-3 py-2"
+                    render={<Link href={href} />}
+                    nativeButton={false}
+                >
+                    <Icon className="size-5 text-muted-foreground" aria-hidden="true" />
+                    <span className="flex flex-col items-start leading-tight">
+                        <span className="font-semibold tabular-nums">
+                            {formatQuantity(value)} {stock.unit}
+                        </span>
+                        <span className="text-xs text-muted-foreground">{label}</span>
+                    </span>
+                </Button>
+            ))}
+        </nav>
     );
 }
 
@@ -243,13 +320,18 @@ function ProductCard({
     };
 
     return (
-        <Card>
-            <CardHeader>
-                <CardTitle>Product (all companies)</CardTitle>
+        <Card className={ROOMY_CARD}>
+            <CardHeader className={ROOMY_HEADER}>
+                <CardTitle className="flex flex-wrap items-center gap-2">
+                    Product details
+                    <Badge variant="outline">
+                        <GlobeIcon data-icon="inline-start" />
+                        Shared
+                    </Badge>
+                    {!editable && <ViewOnlyBadge />}
+                </CardTitle>
                 <CardDescription>
-                    {editable
-                        ? 'Every company shares these details. A change here shows in all of them.'
-                        : 'Every company shares these details. You can view them, but not change them.'}
+                    {product ? sharedDetailsText(company.name, product.usedBy) : 'Every company shares these details.'}
                 </CardDescription>
             </CardHeader>
             <form id={PRODUCT_FORM} onSubmit={submit}>
@@ -449,7 +531,7 @@ function ProductCard({
                     </CardContent>
                 </fieldset>
                 {editable && (
-                    <CardFooter className="justify-end">
+                    <CardFooter className={ROOMY_FOOTER}>
                         <Button type="submit" disabled={form.processing || (!!product && !form.isDirty)}>
                             {product ? 'Save product' : 'Create product'}
                         </Button>
@@ -677,6 +759,7 @@ function SettingsCard({
     company,
     product,
     settings,
+    margin,
     units,
     base,
     form,
@@ -689,7 +772,12 @@ function SettingsCard({
     const isService = product.type === 'service';
     // Only people who may edit this company's settings get the average cost.
     const showCost = settings?.averageCost !== undefined;
+    // Once the company has stock moves of it, only moves change the cost.
+    const costLocked = settings?.averageCostLocked ?? false;
     const sharedPrice = sharedPriceHere(product, company);
+    // The cost as this page loaded it, sent back with the form: a cost left as it was keeps what's
+    // stored, even when a receipt changed it since.
+    const [loadedCost, setLoadedCost] = useState(settings?.averageCost ?? '');
     const salePriceHint =
         sharedPrice !== null
             ? `Leave empty to use the shared price (${formatMoney(sharedPrice, company.currency, 4)}).`
@@ -699,22 +787,29 @@ function SettingsCard({
 
     const submit = (event: React.FormEvent) => {
         event.preventDefault();
+        const sentCost = form.data.average_cost;
+        form.transform((data) => ({ ...data, average_cost_loaded: loadedCost }));
         form.put(`${base}/${product.id}/settings`, {
             preserveScroll: true,
             // The product form has a purchase unit too, so these errors come back under their own name.
             errorBag: 'settings',
-            onSuccess: () => form.setDefaults(),
+            onSuccess: () => {
+                setLoadedCost(sentCost);
+                form.setDefaults();
+            },
         });
     };
 
     return (
-        <Card>
-            <CardHeader>
-                <CardTitle>{company.name} settings</CardTitle>
+        <Card className={ROOMY_CARD}>
+            <CardHeader className={ROOMY_HEADER}>
+                <CardTitle className="flex flex-wrap items-center gap-2">
+                    {company.name} settings
+                    <Badge variant="outline">{company.name} only</Badge>
+                    {!editable && <ViewOnlyBadge />}
+                </CardTitle>
                 <CardDescription>
-                    {editable
-                        ? `Only ${company.name} uses these. Other companies set their own.`
-                        : `Only ${company.name} uses these. You can view them, but not change them.`}
+                    {companySettingsText(company.name, { cost: showCost, reorderLevel: !isService })}
                 </CardDescription>
             </CardHeader>
             <form id={SETTINGS_FORM} onSubmit={submit}>
@@ -736,6 +831,20 @@ function SettingsCard({
                             </FieldDescription>
                             <FieldError>{form.errors.sale_price}</FieldError>
                         </Field>
+                        {margin !== undefined && (
+                            <Field>
+                                <FieldLabel htmlFor="margin">Margin</FieldLabel>
+                                {/* An <output>, unlike a <p>, can take the label: a computed value, not an input. */}
+                                <output id="margin" className="flex h-8 items-center tabular-nums">
+                                    {margin
+                                        ? `${formatMoney(margin.amount, company.currency, 4)} (${margin.percent}%)`
+                                        : '—'}
+                                </output>
+                                <FieldDescription>
+                                    {perUnit} The saved price here less the average cost, before tax.
+                                </FieldDescription>
+                            </Field>
+                        )}
                         {showCost && (
                             <Field data-invalid={!!form.errors.average_cost}>
                                 <FieldLabel htmlFor="average_cost">Average cost</FieldLabel>
@@ -743,29 +852,36 @@ function SettingsCard({
                                     id="average_cost"
                                     scale={4}
                                     currency={company.currency}
-                                    value={form.data.average_cost}
+                                    // Locked, it shows the cost as stored now; the form still sends the loaded one.
+                                    value={costLocked ? (settings?.averageCost ?? '') : form.data.average_cost}
                                     onChange={(value) => form.setData('average_cost', value)}
                                     aria-invalid={!!form.errors.average_cost || undefined}
+                                    readOnly={costLocked}
                                 />
                                 <FieldDescription>
-                                    {perUnit} The opening cost; stock moves will keep it up to date.
+                                    {perUnit}{' '}
+                                    {costLocked
+                                        ? 'Set by stock moves.'
+                                        : 'The opening cost; stock moves will keep it up to date.'}
                                 </FieldDescription>
                                 <FieldError>{form.errors.average_cost}</FieldError>
                             </Field>
                         )}
-                        <Field data-invalid={!!form.errors.reorder_level}>
-                            <FieldLabel htmlFor="reorder_level">Reorder level</FieldLabel>
-                            <QuantityInput
-                                id="reorder_level"
-                                unit={stockUnit?.name}
-                                value={form.data.reorder_level}
-                                onChange={(value) => form.setData('reorder_level', value)}
-                                aria-invalid={!!form.errors.reorder_level || undefined}
-                                disabled={isService && !form.data.reorder_level}
-                                placeholder={isService ? 'Services have no stock' : 'None'}
-                            />
-                            <FieldError>{form.errors.reorder_level}</FieldError>
-                        </Field>
+                        {/* A Service has no stock: the server keeps any level it had as Stocked. */}
+                        {!isService && (
+                            <Field data-invalid={!!form.errors.reorder_level}>
+                                <FieldLabel htmlFor="reorder_level">Reorder level</FieldLabel>
+                                <QuantityInput
+                                    id="reorder_level"
+                                    unit={stockUnit?.name}
+                                    value={form.data.reorder_level}
+                                    onChange={(value) => form.setData('reorder_level', value)}
+                                    aria-invalid={!!form.errors.reorder_level || undefined}
+                                    placeholder="None"
+                                />
+                                <FieldError>{form.errors.reorder_level}</FieldError>
+                            </Field>
+                        )}
                         <Field data-invalid={!!form.errors.purchase_unit_id}>
                             <FieldLabel htmlFor="settings_purchase_unit_id">Purchase unit</FieldLabel>
                             <NativeSelect
@@ -792,7 +908,7 @@ function SettingsCard({
                     </CardContent>
                 </fieldset>
                 {editable && (
-                    <CardFooter className="justify-end">
+                    <CardFooter className={ROOMY_FOOTER}>
                         <Button type="submit" disabled={form.processing || !form.isDirty}>
                             Save {company.name} settings
                         </Button>

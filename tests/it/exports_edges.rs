@@ -12,6 +12,7 @@ use app::access::{self, Permission};
 use app::audit::{self, Record};
 use app::export::{self, Cell, MAX_ROWS, Sheet};
 use app::http::handlers::product_exports;
+use app::http::handlers::settings::audit_logs::Visible;
 use app::http::handlers::settings::{audit_exports, group_exports, user_exports};
 use app::models::{AuditLog, Category, Company, CompanyProduct, Group, Product, ProductType, User};
 use calamine::Data;
@@ -530,7 +531,7 @@ async fn formula_like_text_stays_text_in_every_column_of_every_export(app: Appli
         product_exports::sheet(&admin, &s.alpha, &filters(json!({}))).await?,
         user_exports::sheet(&s.alpha, &filters(json!({}))).await?,
         group_exports::sheet(&s.alpha, &filters(json!({}))).await?,
-        audit_exports::sheet(&s.alpha, &filters(json!({})), true).await?,
+        audit_exports::sheet(&s.alpha, &filters(json!({})), Visible::ALL).await?,
     ];
     for sheet in &sheets {
         let bytes = export::workbook(sheet, &export::timezone(&s.alpha))?;
@@ -764,7 +765,7 @@ async fn the_audit_export_matches_the_page_for_each_filter_and_the_companys_day(
             .collect();
         let url = format!("/alpha/settings/audit?{}", params.join("&"));
         let on_page = page_rows(&app, &s.alpha_user, &url, "entries", "recordLabel").await;
-        let sheet = audit_exports::sheet(&s.alpha, &filters(query.clone()), true).await?;
+        let sheet = audit_exports::sheet(&s.alpha, &filters(query.clone()), Visible::ALL).await?;
         let in_file = column(&sheet, 4);
         assert_eq!(in_file, on_page, "the file and the page differ for {query}");
         assert_eq!(in_file, expected, "{query}");
@@ -786,9 +787,9 @@ async fn betas_edits_to_its_own_products_never_reach_alphas_audit_export(_app: A
     )
     .await?;
 
-    let alpha = audit_exports::sheet(&s.alpha, &filters(json!({})), true).await?;
+    let alpha = audit_exports::sheet(&s.alpha, &filters(json!({})), Visible::ALL).await?;
     assert!(!column(&alpha, 4).contains(&"Beta's bolt".to_owned()));
-    let beta = audit_exports::sheet(&s.beta, &filters(json!({})), true).await?;
+    let beta = audit_exports::sheet(&s.beta, &filters(json!({})), Visible::ALL).await?;
     assert!(column(&beta, 4).contains(&"Beta's bolt".to_owned()));
 
     Ok(())

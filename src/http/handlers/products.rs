@@ -13,9 +13,11 @@ use crate::access::Permission;
 use crate::audit;
 use crate::list::{GroupCount, GroupHeader, group_key, headers, page_size};
 use crate::models::{
-    Category, Company, CompanyPolicy, CompanyProduct, ImageSize, PriceSource, Product, ProductType, Unit, UnitCategory,
-    User,
+    Category, Company, CompanyPolicy, CompanyProduct, ImageSize, PriceSource, Product, ProductType, StockMove, Unit,
+    UnitCategory, User,
 };
+use crate::money::round_half_up;
+use crate::stock;
 use crate::unique::explain_unique_violation;
 
 #[laravel::input]
@@ -212,18 +214,22 @@ struct CompanySettings {
     sale_price: Option<String>,
     reorder_level: Option<String>,
     purchase_unit_id: Option<i64>,
+    /// The company has stock moves of the product, so only moves change its average cost. Always
+    /// false for people who don't see the cost.
+    average_cost_locked: bool,
 }
 
 impl CompanySettings {
-    fn new(row: Option<CompanyProduct>, show_cost: bool) -> Self {
+    fn new(row: Option<&CompanyProduct>, show_cost: bool, average_cost_locked: bool) -> Self {
         let cost = |cost: &Decimal| show_cost.then(|| cost.with_scale(4).to_string());
         match row {
             Some(row) => CompanySettings {
                 active: row.active,
                 average_cost: cost(&row.average_cost),
                 sale_price: row.sale_price.as_ref().map(price_text),
-                reorder_level: row.reorder_level.map(|level| level.with_scale(3).to_string()),
+                reorder_level: row.reorder_level.as_ref().map(|level| level.with_scale(3).to_string()),
                 purchase_unit_id: row.purchase_unit_id,
+                average_cost_locked,
             },
             None => CompanySettings {
                 active: true,
@@ -231,8 +237,77 @@ impl CompanySettings {
                 sale_price: None,
                 reorder_level: None,
                 purchase_unit_id: None,
+                average_cost_locked,
             },
         }
+    }
+}
+
+/// The product page's stock buttons, each left out without its list's view permission.
+/// Quantities are in the stock unit, all of this company's locations.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct StockSummary {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    on_hand: Option<String>,
+    /// On hand − reserved + still to receive (nothing until purchase orders, Sprint 11).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    forecast: Option<String>,
+    unit: String,
+}
+
+impl StockSummary {
+    /// None on a Service, or when the viewer may see neither list. `show_forecast` is
+    /// `stock-movements:view`, which the page has already checked for its History.
+    async fn load(
+        user: &User,
+        company: &Company,
+        product: &Product,
+        show_forecast: bool,
+    ) -> laravel::Result<Option<Self>> {
+        if product.product_type == ProductType::Service {
+            return Ok(None);
+        }
+        let show_on_hand = user
+            .can(CompanyPolicy::allows, (company, &Permission::StockLevelsView))
+            .await?;
+        if !show_on_hand && !show_forecast {
+            return Ok(None);
+        }
+        let (on_hand, reserved) = stock::totals(company.id, product.id).await?;
+        let forecast = &on_hand - &reserved;
+        let unit = Unit::find_or_fail(product.stock_unit_id).await?;
+        Ok(Some(StockSummary {
+            on_hand: show_on_hand.then(|| on_hand.with_scale(3).to_string()),
+            forecast: show_forecast.then(|| forecast.with_scale(3).to_string()),
+            unit: unit.name,
+        }))
+    }
+}
+
+/// The price used here less this company's average cost, per stock unit, before tax.
+#[derive(Debug, PartialEq, Serialize)]
+struct Margin {
+    /// 4 decimals, exact.
+    amount: String,
+    /// Of the price, rounded half up to 1 decimal.
+    percent: String,
+}
+
+impl Margin {
+    /// None without a price here (a shared price in another currency is none), at a price of 0,
+    /// or without a cost (an average cost of 0).
+    fn new(price: Option<&Decimal>, average_cost: &Decimal) -> Option<Self> {
+        let price = price.filter(|price| !price.is_zero())?;
+        if average_cost.is_zero() {
+            return None;
+        }
+        let amount = price - average_cost;
+        let percent = round_half_up(&(&amount * Decimal::from(100) / price), 1);
+        Some(Margin {
+            amount: amount.with_scale(4).to_string(),
+            percent: percent.to_string(),
+        })
     }
 }
 
@@ -633,32 +708,62 @@ pub async fn edit(user: Authenticated<User>, company: Company, product: Product)
         .await?;
 
     let settings = CompanyProduct::for_company(company.id, product.id).await?;
-    // The average cost is for those who keep it: not for sales or viewers.
+    // The average cost, and the margin it gives, are for those who keep it: not for sales or viewers.
     let show_cost = user
         .can(CompanyPolicy::allows, (&company, &Permission::ProductsEdit))
         .await?;
+    // Move entries name quantities per location, which only people who see the moves may read.
+    let show_moves = user
+        .can(CompanyPolicy::allows, (&company, &Permission::StockMovementsView))
+        .await?;
     let (company_id, product_id) = (company.id, product.id);
     let history = async move || -> laravel::Result<Vec<audit::HistoryEntry>> {
-        let entries = audit::history(company_id, "product", product_id).await?;
+        let hidden: &[&str] = if show_moves { &[] } else { &[StockMove::RECORD_TYPE] };
+        let entries = audit::history_except(company_id, "product", product_id, hidden).await?;
         Ok(if show_cost {
             entries
         } else {
             audit::without_field(entries, "product_settings", CompanyProduct::AVERAGE_COST)
         })
     };
+    let margin = show_cost.then(|| {
+        let price = product.price_used(settings.as_ref(), &company.currency);
+        let average_cost = settings
+            .as_ref()
+            .map(|row| row.average_cost.clone())
+            .unwrap_or_default();
+        Margin::new(price.as_ref().map(|(price, _)| price), &average_cost)
+    });
+    // Only those who see the cost need to know whether they can type it.
+    let average_cost_locked = show_cost && has_moves_here(company.id, product.id).await?;
+    let stock = StockSummary::load(&user, &company, &product, show_moves).await?;
 
     Ok(inertia::render(
         "products/Form",
         props! {
             "history" => inertia::defer(history).rescue(),
             "product" => Some(ProductDetail::load(&product, &company).await?),
-            "settings" => Some(CompanySettings::new(settings, show_cost)),
+            "settings" => Some(CompanySettings::new(settings.as_ref(), show_cost, average_cost_locked)),
+            if let Some(stock) = stock {
+                "stock" => stock,
+            }
+            if let Some(margin) = margin {
+                "margin" => margin,
+            }
             "units" => unit_options().await?,
             "categories" => category_options(&Category::category_paths().await?),
             "can" => abilities(&user, &company).await?,
             "company" => company,
         },
     ))
+}
+
+/// Whether the company has moved stock of the product: then only moves change its average cost.
+pub(crate) async fn has_moves_here(company_id: i64, product_id: i64) -> laravel::Result<bool> {
+    StockMove::query()
+        .filter(StockMove::company_id.eq(company_id) & StockMove::product_id.eq(product_id))
+        .exists()
+        .await
 }
 
 pub async fn update(
@@ -689,7 +794,18 @@ pub async fn update(
     };
 
     let saved = audit::transaction(async || {
-        let mut product = product;
+        // The stock engine locks the product row before every move (`FOR SHARE`), so while this
+        // save holds it no move lands in any company, and the check below holds until commit.
+        let mut product = Product::query()
+            .filter(Product::id.eq(product.id))
+            .lock_for_update()
+            .first_or_fail()
+            .await?;
+        let mut errors = InvalidInput::new();
+        check_stock_locks(&form, &product, &mut errors).await?;
+        if !errors.is_empty() {
+            return Err(errors.into());
+        }
         update!(product {
             name: &form.name,
             sku: &form.sku,
@@ -806,10 +922,44 @@ async fn check(form: &ProductForm, product: Option<&Product>) -> laravel::Result
     }
     check_units(form, &mut errors).await?;
     check_codes(form, product.map(|product| product.id), &mut errors).await?;
+    if let Some(product) = product {
+        check_stock_locks(form, product, &mut errors).await?;
+    }
     if !errors.is_empty() {
         return Err(errors.into());
     }
     Ok(())
+}
+
+/// Once the product has stock moves in any company, its type and stock unit stay: the moves,
+/// levels and costs are counted in that unit. `update` runs it again under the product's lock.
+async fn check_stock_locks(form: &ProductForm, product: &Product, errors: &mut InvalidInput) -> laravel::Result<()> {
+    let changes_type = form.product_type != product.product_type;
+    let changes_unit = form.stock_unit_id != product.stock_unit_id;
+    if !(changes_type || changes_unit) || !has_moves(product.id).await? {
+        return Ok(());
+    }
+    if changes_type {
+        errors.add(
+            "product_type",
+            "The type can't change once the product has stock moves.",
+        );
+    }
+    if changes_unit {
+        errors.add(
+            "stock_unit_id",
+            "The stock unit can't change once the product has stock moves.",
+        );
+    }
+    Ok(())
+}
+
+/// Whether any company has moved stock of the product.
+async fn has_moves(product_id: i64) -> laravel::Result<bool> {
+    StockMove::query()
+        .filter(StockMove::product_id.eq(product_id))
+        .exists()
+        .await
 }
 
 /// Both units must be in the product's unit category.

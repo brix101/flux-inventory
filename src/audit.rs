@@ -783,12 +783,27 @@ pub fn without_field(entries: Vec<HistoryEntry>, record_type: &str, field: &str)
 /// A record's history as one company sees it, newest first, at most [`HISTORY_LIMIT`] entries:
 /// the company's own entries, plus edits to shared records made from any company.
 pub async fn history(company_id: i64, subject_type: &str, subject_id: i64) -> laravel::Result<Vec<HistoryEntry>> {
+    history_except(company_id, subject_type, subject_id, &[]).await
+}
+
+/// Like [`history`], without the entries of the `hidden` record types, for a viewer who may not
+/// see them (stock moves without `stock-movements:view`). Left out in the query, so they don't
+/// use up the limit.
+pub async fn history_except(
+    company_id: i64,
+    subject_type: &str,
+    subject_id: i64,
+    hidden: &[&str],
+) -> laravel::Result<Vec<HistoryEntry>> {
     let logs = AuditLog::query()
         .filter(
             AuditLog::subject_type.eq(subject_type)
                 & AuditLog::subject_id.eq(subject_id)
                 & (AuditLog::company_id.eq(company_id) | AuditLog::record_type.is_in(SHARED_RECORD_TYPES.to_vec())),
         )
+        .when(!hidden.is_empty(), |q| {
+            q.filter(AuditLog::record_type.is_not_in(hidden.to_vec()))
+        })
         .order_by(AuditLog::id.desc())
         .limit(HISTORY_LIMIT)
         .get()

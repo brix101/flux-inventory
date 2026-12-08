@@ -6,6 +6,7 @@ use crate::support::{assert_cannot_reach, cell_format, join, put_in_groups, read
 use app::access::{self, Permission};
 use app::audit::{self, Record};
 use app::export::{self, Cell, MAX_ROWS};
+use app::http::handlers::settings::audit_logs::Visible;
 use app::http::handlers::settings::{audit_exports, group_exports, user_exports};
 use app::models::{AuditLog, Company, CompanyProduct, Group, User};
 use calamine::Data;
@@ -285,7 +286,7 @@ async fn the_audit_export_lists_entries_newest_first_with_changes_and_made_in(ap
     )
     .await?;
 
-    let sheet = audit_exports::sheet(&s.alpha, &filters(json!({ "record_type": "company" })), true).await?;
+    let sheet = audit_exports::sheet(&s.alpha, &filters(json!({ "record_type": "company" })), Visible::ALL).await?;
     assert_eq!(column(&sheet.rows, 4)[..2], ["Second", "First"]);
     assert_eq!(text(&sheet.rows[0][1]), "System");
     assert_eq!(
@@ -297,7 +298,7 @@ async fn the_audit_export_lists_entries_newest_first_with_changes_and_made_in(ap
     assert_eq!(text(&sheet.rows[0][5]), "Name: Old → New");
     assert_eq!(text(&sheet.rows[0][6]), "", "made in Alpha itself");
 
-    let products = audit_exports::sheet(&s.alpha, &filters(json!({ "record_type": "product" })), true).await?;
+    let products = audit_exports::sheet(&s.alpha, &filters(json!({ "record_type": "product" })), Visible::ALL).await?;
     assert_eq!(products.rows.len(), 1);
     assert_eq!(text(&products.rows[0][5]), "Barcode: 123");
     assert_eq!(text(&products.rows[0][6]), "Beta");
@@ -337,7 +338,7 @@ async fn an_entry_at_1630_utc_reads_as_0030_the_next_day_in_manila(app: Applicat
     app.travel_to("2027-03-31T16:30:00Z".parse::<Timestamp>().unwrap());
     system_entry(&s.alpha, "Late entry").await?;
 
-    let sheet = audit_exports::sheet(&s.alpha, &filters(json!({ "record_type": "company" })), true).await?;
+    let sheet = audit_exports::sheet(&s.alpha, &filters(json!({ "record_type": "company" })), Visible::ALL).await?;
     let bytes = export::workbook(&sheet, &export::timezone(&s.alpha))?;
     let rows = read_sheet(&bytes);
 
@@ -381,7 +382,7 @@ async fn alphas_exports_never_contain_betas_rows(_app: Application) -> laravel::
         Group::query().filter(Group::company_id.eq(s.alpha.id)).count().await?
     );
 
-    let audit_rows = audit_exports::sheet(&s.alpha, &filters(json!({})), true).await?;
+    let audit_rows = audit_exports::sheet(&s.alpha, &filters(json!({})), Visible::ALL).await?;
     assert!(!column(&audit_rows.rows, 4).contains(&"Beta secret".to_owned()));
     assert!(!audit_rows.rows.iter().any(|row| text(&row[4]) == "Beta"));
 
@@ -399,7 +400,7 @@ async fn ids_from_another_company_export_nothing_and_name_nothing(app: Applicati
 
     let users = user_exports::sheet(&s.alpha, &filters(json!({ "group": beta_group.id }))).await?;
     assert!(users.rows.is_empty());
-    let entries = audit_exports::sheet(&s.alpha, &filters(json!({ "user": s.beta_user.id })), true).await?;
+    let entries = audit_exports::sheet(&s.alpha, &filters(json!({ "user": s.beta_user.id })), Visible::ALL).await?;
     assert!(entries.rows.is_empty());
 
     app.get(format!("/alpha/settings/users/export?group={}", beta_group.id))
@@ -537,7 +538,7 @@ async fn more_than_10000_audit_entries_are_refused_and_log_nothing(app: Applicat
     let admin = admin_of(&s.alpha, "Ada Admin", "ada@admin.test").await?;
 
     fill_log(&s.alpha, MAX_ROWS as i64).await?;
-    let sheet = audit_exports::sheet(&s.alpha, &filters(json!({})), true).await?;
+    let sheet = audit_exports::sheet(&s.alpha, &filters(json!({})), Visible::ALL).await?;
     assert_eq!(sheet.rows.len(), MAX_ROWS, "exactly 10,000 still exports");
 
     fill_log(&s.alpha, MAX_ROWS as i64 + 1).await?;
@@ -657,7 +658,15 @@ async fn the_audit_log_and_its_export_hide_the_average_cost_without_products_edi
     );
     assert_eq!(entries[0]["changes"][0]["field"], "Reorder level");
 
-    let shows_cost = audit_exports::sheet(&s.alpha, &filters(filter.clone()), false).await?;
+    let shows_cost = audit_exports::sheet(
+        &s.alpha,
+        &filters(filter.clone()),
+        Visible {
+            cost: false,
+            moves: true,
+        },
+    )
+    .await?;
     assert_eq!(column(&shows_cost.rows, 5), ["Reorder level: 5.000"]);
     app.get("/alpha/settings/audit/export?record_type=product_settings")
         .acting_as(auditor)
@@ -695,7 +704,7 @@ async fn the_audit_log_and_its_export_hide_the_average_cost_without_products_edi
         .expect("entries");
     assert_eq!(entries.as_array().map(Vec::len), Some(2));
     assert!(entries.to_string().contains("3.7500"));
-    let full = audit_exports::sheet(&s.alpha, &filters(filter), true).await?;
+    let full = audit_exports::sheet(&s.alpha, &filters(filter), Visible::ALL).await?;
     assert_eq!(
         column(&full.rows, 5),
         [
