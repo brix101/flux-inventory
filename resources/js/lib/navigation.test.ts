@@ -5,6 +5,7 @@ import {
     apps,
     breadcrumbTrail,
     findCurrent,
+    groupItems,
     pathInCompany,
     switchCompanyHref,
     visibleApps,
@@ -142,15 +143,6 @@ describe('Inventory menu', () => {
         expect(findCurrent(apps, '/alpha/locations/5')?.item.title).toBe('Locations');
     });
 
-    it('selects Locations on warehouse pages', () => {
-        expect(findCurrent(apps, '/alpha/warehouses/3')?.item.title).toBe('Locations');
-        expect(findCurrent(apps, '/alpha/warehouses')?.item.title).toBe('Locations');
-        expect(findCurrent(apps, '/alpha/warehouses-old')).toBeNull();
-        expect(
-            breadcrumbTrail('alpha', findCurrent(apps, '/alpha/warehouses/3'), [{ label: 'North' }], 'North'),
-        ).toEqual([{ label: 'Inventory' }, { label: 'Locations', href: '/alpha/locations' }, { label: 'North' }]);
-    });
-
     it('gates Stock on stock-levels:view and Moves on stock-movements:view, and picks Moves on its own path', () => {
         const stockItems = (granted: string[]) =>
             visibleApps(apps, can(granted))
@@ -165,6 +157,78 @@ describe('Inventory menu', () => {
         expect(findCurrent(apps, '/alpha/stock?product=3')?.item.title).toBe('Stock');
         expect(findCurrent(apps, '/alpha/stock/moves')?.item.title).toBe('Moves');
         expect(findCurrent(apps, '/alpha/stock/moves?kind=receipt')?.item.title).toBe('Moves');
+    });
+});
+
+describe('Inventory configuration group', () => {
+    const inventory = apps.find((app) => app.key === 'inventory')!;
+
+    it('lists the daily screens first, then the setup screens under Configuration', () => {
+        expect(inventory.items.map((item) => [item.title, item.group ?? null])).toEqual([
+            ['Products', null],
+            ['Stock', null],
+            ['Moves', null],
+            ['Categories', 'Configuration'],
+            ['Units of measure', 'Configuration'],
+            ['Locations', 'Configuration'],
+        ]);
+    });
+
+    it('keeps Settings without groups', () => {
+        const settings = apps.find((app) => app.key === 'settings')!;
+
+        expect(groupItems(settings.items)).toEqual([{ group: null, items: settings.items }]);
+    });
+
+    it('shows only Locations, under Configuration, to a user with only locations:view', () => {
+        const visible = visibleApps(apps, can(['locations:view']));
+
+        expect(visible.map((app) => app.key)).toEqual(['inventory']);
+        expect(
+            groupItems(visible[0].items).map(({ group, items }) => [group, items.map((item) => item.title)]),
+        ).toEqual([['Configuration', ['Locations']]]);
+    });
+
+    it('drops a group with no visible items', () => {
+        const visible = visibleApps(apps, can(['stock-levels:view', 'stock-movements:view']))[0];
+
+        expect(groupItems(visible.items).map(({ group, items }) => [group, items.map((item) => item.title)])).toEqual([
+            [null, ['Stock', 'Moves']],
+        ]);
+    });
+
+    it('groups items that are out of order, keeping the ungrouped ones first', () => {
+        const items = [
+            { title: 'Setup', path: '/setup', group: 'Configuration' },
+            { title: 'Daily', path: '/daily' },
+            { title: 'Report', path: '/report', group: 'Reporting' },
+            { title: 'More setup', path: '/more', group: 'Configuration' },
+        ];
+
+        expect(groupItems(items).map(({ group, items }) => [group, items.map((item) => item.title)])).toEqual([
+            [null, ['Daily']],
+            ['Configuration', ['Setup', 'More setup']],
+            ['Reporting', ['Report']],
+        ]);
+    });
+
+    it('selects Locations on warehouse pages', () => {
+        expect(findCurrent(apps, '/alpha/warehouses/3')?.item.title).toBe('Locations');
+        expect(findCurrent(apps, '/alpha/warehouses')?.item.title).toBe('Locations');
+        expect(findCurrent(apps, '/alpha/warehouses-old')).toBeNull();
+        expect(
+            breadcrumbTrail('alpha', findCurrent(apps, '/alpha/warehouses/3'), [{ label: 'North' }], 'North'),
+        ).toEqual([{ label: 'Inventory' }, { label: 'Locations', href: '/alpha/locations' }, { label: 'North' }]);
+    });
+
+    it('still finds a grouped item as part of its app', () => {
+        const current = findCurrent(apps, '/alpha/locations/5');
+
+        expect(current?.app.key).toBe('inventory');
+        expect(breadcrumbTrail('alpha', current, undefined, 'Locations')).toEqual([
+            { label: 'Inventory' },
+            { label: 'Locations' },
+        ]);
     });
 });
 

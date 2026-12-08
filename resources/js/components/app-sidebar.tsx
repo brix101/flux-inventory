@@ -1,14 +1,25 @@
 import { Link, usePage } from '@inertiajs/react';
-import { ChevronRightIcon } from 'lucide-react';
+import { CheckIcon, ChevronRightIcon } from 'lucide-react';
+import { useState } from 'react';
 
 import { CompanySwitcher } from '@/components/company-switcher';
 import { NavUser } from '@/components/nav-user';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuGroup,
+    DropdownMenuItem,
+    DropdownMenuLabel,
+    DropdownMenuSeparator,
+    DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import {
     Sidebar,
     SidebarContent,
     SidebarFooter,
     SidebarGroup,
+    SidebarGroupLabel,
     SidebarHeader,
     SidebarMenu,
     SidebarMenuButton,
@@ -21,7 +32,8 @@ import {
 } from '@/components/ui/sidebar';
 import { useCan } from '@/hooks/use-can';
 import { useCurrentCompany } from '@/hooks/use-company';
-import { apps, dashboard, findCurrent, pathInCompany, visibleApps, type NavApp } from '@/lib/navigation';
+import { apps, dashboard, findCurrent, groupItems, pathInCompany, visibleApps, type NavApp } from '@/lib/navigation';
+import { rememberSection, sectionStartsOpen, storedSection } from '@/lib/sidebar-sections';
 
 export function AppSidebar() {
     const { url } = usePage();
@@ -78,28 +90,74 @@ interface AppSectionProps {
     currentPath?: string;
 }
 
-/** One app: a collapsible list of its pages, or in icon mode its icon linking to its first page. */
+/** One app: a collapsible list of its pages, or in icon mode its icon opening a menu of them (on hover, click or keyboard). */
 function AppSection({ app, companyCode, isCurrent, currentPath }: AppSectionProps) {
     const { state, isMobile } = useSidebar();
     const Icon = app.icon;
+    const [open, setOpen] = useState(() => sectionStartsOpen(storedSection(app.key), isCurrent));
+    const [shownPath, setShownPath] = useState(currentPath);
+    // Moving to another page of this app opens it again, so its highlighted item is never hidden.
+    if (currentPath !== shownPath) {
+        setShownPath(currentPath);
+        if (isCurrent) {
+            setOpen(true);
+        }
+    }
+    const toggle = (next: boolean) => {
+        setOpen(next);
+        rememberSection(app.key, next);
+    };
 
     if (state === 'collapsed' && !isMobile) {
         return (
             <SidebarMenuItem>
-                <SidebarMenuButton
-                    tooltip={app.label}
-                    isActive={isCurrent}
-                    render={<Link href={`/${companyCode}${app.items[0].path}`} />}
-                >
-                    <Icon />
-                    <span>{app.label}</span>
-                </SidebarMenuButton>
+                <DropdownMenu>
+                    <DropdownMenuTrigger
+                        openOnHover
+                        delay={100}
+                        closeDelay={200}
+                        render={<SidebarMenuButton isActive={isCurrent} aria-label={app.label} />}
+                    >
+                        <Icon />
+                        <span>{app.label}</span>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent side="right" align="start" className="w-auto min-w-48">
+                        <DropdownMenuGroup>
+                            <DropdownMenuLabel className="text-sm text-foreground">{app.label}</DropdownMenuLabel>
+                        </DropdownMenuGroup>
+                        {groupItems(app.items).map(({ group, items }) => (
+                            <DropdownMenuGroup key={group ?? ''}>
+                                {group && (
+                                    <>
+                                        <DropdownMenuSeparator />
+                                        <DropdownMenuLabel>{group}</DropdownMenuLabel>
+                                    </>
+                                )}
+                                {items.map((item) => {
+                                    const active = item.path === currentPath;
+
+                                    return (
+                                        <DropdownMenuItem
+                                            key={item.path}
+                                            aria-current={active ? 'page' : undefined}
+                                            className="aria-[current=page]:font-medium"
+                                            render={<Link href={`/${companyCode}${item.path}`} />}
+                                        >
+                                            {item.title}
+                                            {active && <CheckIcon className="ml-auto" />}
+                                        </DropdownMenuItem>
+                                    );
+                                })}
+                            </DropdownMenuGroup>
+                        ))}
+                    </DropdownMenuContent>
+                </DropdownMenu>
             </SidebarMenuItem>
         );
     }
 
     return (
-        <Collapsible defaultOpen={isCurrent} render={<SidebarMenuItem />} className="group/collapsible">
+        <Collapsible open={open} onOpenChange={toggle} render={<SidebarMenuItem />} className="group/collapsible">
             <CollapsibleTrigger render={<SidebarMenuButton tooltip={app.label} />}>
                 <Icon />
                 <span>{app.label}</span>
@@ -107,16 +165,23 @@ function AppSection({ app, companyCode, isCurrent, currentPath }: AppSectionProp
             </CollapsibleTrigger>
             <CollapsibleContent>
                 <SidebarMenuSub>
-                    {app.items.map((item) => (
-                        <SidebarMenuSubItem key={item.path}>
-                            <SidebarMenuSubButton
-                                isActive={item.path === currentPath}
-                                render={<Link href={`/${companyCode}${item.path}`} />}
-                            >
-                                <span>{item.title}</span>
-                            </SidebarMenuSubButton>
-                        </SidebarMenuSubItem>
-                    ))}
+                    {groupItems(app.items).map(({ group, items }) => [
+                        group && (
+                            <SidebarMenuSubItem key={`group:${group}`}>
+                                <SidebarGroupLabel className="mt-2 h-6 px-2">{group}</SidebarGroupLabel>
+                            </SidebarMenuSubItem>
+                        ),
+                        ...items.map((item) => (
+                            <SidebarMenuSubItem key={item.path}>
+                                <SidebarMenuSubButton
+                                    isActive={item.path === currentPath}
+                                    render={<Link href={`/${companyCode}${item.path}`} />}
+                                >
+                                    <span>{item.title}</span>
+                                </SidebarMenuSubButton>
+                            </SidebarMenuSubItem>
+                        )),
+                    ])}
                 </SidebarMenuSub>
             </CollapsibleContent>
         </Collapsible>

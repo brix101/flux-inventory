@@ -84,7 +84,11 @@ export default function CategoryForm({ company, category, parents, history }: Pr
                                     <DeleteCategory base={base} category={category} />
                                 )}
                                 {editable && (
-                                    <Button type="submit" form={FORM_ID} disabled={form.processing}>
+                                    <Button
+                                        type="submit"
+                                        form={FORM_ID}
+                                        disabled={form.processing || (!!category && !form.isDirty)}
+                                    >
                                         {category ? 'Save category' : 'Create category'}
                                     </Button>
                                 )}

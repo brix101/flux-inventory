@@ -90,7 +90,11 @@ export default function GroupForm(props: Props) {
                                 {group && !group.isDefault && (
                                     <DeleteGroup url={`${base}/${group.id}`} name={group.fullName} />
                                 )}
-                                <Button type="submit" form={FORM_ID} disabled={form.processing}>
+                                <Button
+                                    type="submit"
+                                    form={FORM_ID}
+                                    disabled={form.processing || (!!group && !form.isDirty)}
+                                >
                                     {group ? 'Save group' : 'Create group'}
                                 </Button>
                             </>

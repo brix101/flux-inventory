@@ -83,7 +83,11 @@ export default function UnitForm({ company, unit, inUse, unitCategories, history
                             <>
                                 {unit && editable && <DeleteUnit base={base} unit={unit} inUse={inUse} />}
                                 {editable && (
-                                    <Button type="submit" form={FORM_ID} disabled={form.processing}>
+                                    <Button
+                                        type="submit"
+                                        form={FORM_ID}
+                                        disabled={form.processing || (!!unit && !form.isDirty)}
+                                    >
                                         {unit ? 'Save unit' : 'Create unit'}
                                     </Button>
                                 )}

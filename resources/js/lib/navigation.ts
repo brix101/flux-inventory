@@ -5,8 +5,16 @@ export interface NavItem {
     title: string;
     path: string;
     permission?: string;
+    /** A sub-heading inside its app ("Configuration"); grouped items come after the ungrouped ones. */
+    group?: string;
     /** Other paths whose pages belong to this item (Warehouses under Locations); used only for matching. */
     aliases?: string[];
+}
+
+/** A run of an app's items under one sub-heading; `group` is null for the ungrouped ones. */
+export interface NavGroup {
+    group: string | null;
+    items: NavItem[];
 }
 
 export interface NavApp {
@@ -42,12 +50,13 @@ export const apps: NavApp[] = [
             { title: 'Products', path: '/products', permission: 'products:view' },
             { title: 'Stock', path: '/stock', permission: 'stock-levels:view' },
             { title: 'Moves', path: '/stock/moves', permission: 'stock-movements:view' },
-            { title: 'Categories', path: '/categories', permission: 'categories:view' },
-            { title: 'Units of measure', path: '/units', permission: 'products:view' },
+            { title: 'Categories', path: '/categories', permission: 'categories:view', group: 'Configuration' },
+            { title: 'Units of measure', path: '/units', permission: 'products:view', group: 'Configuration' },
             {
                 title: 'Locations',
                 path: '/locations',
                 permission: 'locations:view',
+                group: 'Configuration',
                 aliases: ['/warehouses'],
             },
         ],
@@ -69,6 +78,25 @@ export function visibleApps(menu: NavApp[], can: (permission: string) => boolean
     return menu
         .map((app) => ({ ...app, items: app.items.filter((item) => !item.permission || can(item.permission)) }))
         .filter((app) => app.items.length > 0);
+}
+
+/** An app's items by sub-heading: the ungrouped ones first, then each group in menu order. A group with no items has no entry. */
+export function groupItems(items: NavItem[]): NavGroup[] {
+    const groups: NavGroup[] = [{ group: null, items: items.filter((item) => !item.group) }];
+
+    for (const item of items) {
+        if (!item.group) {
+            continue;
+        }
+        const existing = groups.find((entry) => entry.group === item.group);
+        if (existing) {
+            existing.items.push(item);
+        } else {
+            groups.push({ group: item.group, items: [item] });
+        }
+    }
+
+    return groups.filter((entry) => entry.items.length > 0);
 }
 
 /** The part of a URL after `/{company}`, without the query string: `/alpha/settings/users/5` → `/settings/users/5`. */
