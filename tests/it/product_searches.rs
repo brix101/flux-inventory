@@ -1,10 +1,8 @@
-mod support;
-
+use crate::support::{TwoCompanies, assert_cannot_reach, join, product, put_in_groups, two_companies};
 use app::models::{CompanyProduct, Product, User};
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};
-use support::{TwoCompanies, assert_cannot_reach, join, product, put_in_groups, two_companies};
 
 /// Both members can view products in their own company.
 async fn viewers() -> laravel::Result<TwoCompanies> {

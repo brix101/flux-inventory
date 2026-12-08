@@ -1,7 +1,8 @@
-mod support;
-
 use std::io::Cursor;
 
+use crate::support::{
+    assert_cannot_reach, entries, join, manager_of, page_history, product, put_in_groups, two_companies,
+};
 use app::jobs::OptimizeProductImage;
 use app::models::{Product, User};
 use image::{DynamicImage, ImageFormat, RgbImage};
@@ -12,7 +13,6 @@ use laravel::stream::TryStreamExt;
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 use serde_json::Value;
-use support::{assert_cannot_reach, entries, join, manager_of, page_history, product, put_in_groups, two_companies};
 
 /// A JPEG photo-like gradient of this size.
 fn jpeg(width: u32, height: u32) -> Vec<u8> {

@@ -1,0 +1,32 @@
+//! All integration tests in one binary: one link per source change instead of one per file.
+//! Run one module with `cargo test --test it <module>::`.
+
+mod support;
+
+mod access;
+mod api;
+mod audit;
+mod audit_shared;
+mod auth;
+mod catalog_edges;
+mod catalog_guards;
+mod catalog_history;
+mod catalog_lists;
+mod catalog_permissions;
+mod categories;
+mod companies;
+mod exports;
+mod exports_edges;
+mod history;
+mod invitations;
+mod lists;
+mod money;
+mod numbering;
+mod product_images;
+mod product_images_edges;
+mod product_searches;
+mod products;
+mod seeding;
+mod settings_exports;
+mod shell;
+mod units;

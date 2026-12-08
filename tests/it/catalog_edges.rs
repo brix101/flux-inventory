@@ -1,14 +1,12 @@
 //! The tester's Sprint 5 checks beyond the developers' own: company isolation of settings,
 //! history (no-op and refused saves write nothing), crafted input and edge cases.
 
-mod support;
-
+use crate::support::{TwoCompanies, page_history, product, put_in_groups, two_companies, use_currency};
 use app::models::{AuditLog, Category, CompanyProduct, Product, Unit, UnitCategory, User};
 use laravel::model::create;
 use laravel::numeric::Decimal;
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};
-use support::{TwoCompanies, page_history, product, put_in_groups, two_companies, use_currency};
 
 /// Both members manage the catalog and read the Audit log in their own company.
 async fn managers() -> laravel::Result<TwoCompanies> {

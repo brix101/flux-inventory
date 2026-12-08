@@ -1,5 +1,3 @@
-mod support;
-
 use app::models::{CompanyProduct, Product, ProductType, User};
 use app::seeders;
 use laravel::storage;

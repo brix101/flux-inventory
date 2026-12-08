@@ -1,5 +1,6 @@
-mod support;
+use crate::support;
 
+use crate::support::{TwoCompanies, cell_format, join, product, put_in_groups, read_sheet, two_companies, zip_entry};
 use app::export::{self, Cell, Column, Kind, MAX_ROWS, Sheet};
 use app::http::handlers::product_exports;
 use app::http::handlers::products::ProductFilters;
@@ -11,7 +12,6 @@ use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 use laravel::time::tz::TimeZone;
 use serde_json::{Value, json};
-use support::{TwoCompanies, cell_format, join, product, put_in_groups, read_sheet, two_companies, zip_entry};
 
 /// Both members manage inventory (which includes `data:export` and `products:edit`).
 async fn managers() -> laravel::Result<TwoCompanies> {

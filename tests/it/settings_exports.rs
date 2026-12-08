@@ -1,7 +1,8 @@
-mod support;
+use crate::support;
 
 use std::collections::BTreeMap;
 
+use crate::support::{assert_cannot_reach, cell_format, join, put_in_groups, read_sheet, two_companies};
 use app::access::{self, Permission};
 use app::audit::{self, Record};
 use app::export::{self, Cell, MAX_ROWS};
@@ -14,7 +15,6 @@ use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use support::{assert_cannot_reach, cell_format, join, put_in_groups, read_sheet, two_companies};
 
 const EXPORTS: [&str; 3] = [
     "settings/users/export",

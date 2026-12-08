@@ -1,11 +1,11 @@
-mod support;
+use crate::support;
 
+use crate::support::{TwoCompanies, assert_cannot_reach, join, put_in_groups, two_companies};
 use app::models::{Category, Company, CompanyProduct, Product, Unit, UnitCategory, User};
 use laravel::model::create;
 use laravel::numeric::Decimal;
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};
-use support::{TwoCompanies, assert_cannot_reach, join, put_in_groups, two_companies};
 
 /// Both members can manage the catalog in their own company.
 async fn managers() -> laravel::Result<TwoCompanies> {

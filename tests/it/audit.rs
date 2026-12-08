@@ -1,7 +1,8 @@
-mod support;
+use crate::support;
 
 use std::collections::BTreeMap;
 
+use crate::support::{group, join, put_in_groups, two_companies};
 use app::access::{self, Permission};
 use app::audit::{self, FieldChange, Record};
 use app::http::handlers::invitations;
@@ -11,7 +12,6 @@ use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 use laravel::{mail, url};
 use serde_json::json;
-use support::{group, join, put_in_groups, two_companies};
 
 async fn entries(record_type: &str, record_id: i64) -> laravel::Result<Vec<AuditLog>> {
     AuditLog::query()

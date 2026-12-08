@@ -1,5 +1,4 @@
-mod support;
-
+use crate::support::{join, put_in_groups, two_companies};
 use app::access::ADMINISTRATOR;
 use app::models::User;
 use laravel::auth::ResetPasswordEmail;
@@ -7,7 +6,6 @@ use laravel::mail;
 use laravel::model::create;
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
-use support::{join, put_in_groups, two_companies};
 
 #[laravel::test]
 async fn guests_are_sent_to_the_login_page(app: Application) {
@@ -148,12 +146,7 @@ async fn admin_logged_out_of_the_audit_log(app: &Application, admin: &User) -> (
     logged_in.assert_authenticated_as(admin);
     let audit = app.get("/beta/settings/audit").with_cookies_from(&logged_in).await;
     audit.assert_ok();
-    let html = audit.text();
-    let version = html
-        .split_once(r#""version":""#)
-        .and_then(|(_, rest)| rest.split_once('"'))
-        .map(|(version, _)| version.to_owned())
-        .expect("the page has an asset version");
+    let version = audit.assert_inertia().page().version.clone();
     let logged_out = app.post("/logout").with_cookies_from(&audit).await;
     logged_out.assert_redirect_to("/login").assert_guest();
     (logged_out, version)

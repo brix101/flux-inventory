@@ -1,14 +1,12 @@
-mod support;
-
 use std::sync::Mutex;
 
+use crate::support::{put_in_groups, two_companies};
 use app::http::handlers::invitations;
 use app::mail::CompanyInvitation;
 use app::models::{AuditLog, Company, Invitation, User};
 use laravel::model::create;
 use laravel::testing::prelude::*;
 use laravel::{mail, url};
-use support::{put_in_groups, two_companies};
 
 fn path_of(signed: String) -> String {
     let start = signed.find("/invitations/").expect("invitation path");

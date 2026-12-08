@@ -1,7 +1,6 @@
-mod support;
-
 use std::borrow::Cow;
 
+use crate::support::{group, join, put_in_groups, two_companies};
 use app::access::{self, Permission};
 use app::audit::{self, FieldChange, Record};
 use app::models::{AuditLog, Company, Group, Invitation, User};
@@ -11,7 +10,6 @@ use laravel::numeric::Decimal;
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 use serde_json::json;
-use support::{group, join, put_in_groups, two_companies};
 
 async fn entries(record_type: &str, record_id: i64) -> laravel::Result<Vec<AuditLog>> {
     AuditLog::query()

@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 use app::access;
 use app::models::{AuditLog, Company, CompanyUser, Group, GroupUser, Product, User};
 use laravel::model::{create, joined, update};

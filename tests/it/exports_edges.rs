@@ -3,10 +3,11 @@
 //! query strings, formula-like text in every text column, file names per company, super admins,
 //! inactive companies and the `products:edit` rule for the average cost).
 
-mod support;
+use crate::support;
 
 use std::collections::BTreeMap;
 
+use crate::support::{TwoCompanies, join, product, put_in_groups, read_sheet, two_companies, zip_entry};
 use app::access::{self, Permission};
 use app::audit::{self, Record};
 use app::export::{self, Cell, MAX_ROWS, Sheet};
@@ -21,7 +22,6 @@ use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use support::{TwoCompanies, join, product, put_in_groups, read_sheet, two_companies, zip_entry};
 
 const EXPORTS: [&str; 4] = [
     "products/export",

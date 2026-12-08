@@ -1,12 +1,10 @@
-mod support;
-
 use std::sync::Mutex;
 
+use crate::support::{assert_cannot_reach, group, join, put_in_groups, two_companies};
 use app::models::{Company, Group, GroupPermission, GroupUser, User};
 use laravel::model::{create, joined};
 use laravel::testing::prelude::*;
 use serde_json::json;
-use support::{assert_cannot_reach, group, join, put_in_groups, two_companies};
 
 /// The permissions React gets for `user` on the company's dashboard.
 async fn permissions(app: &Application, user: &User, company: &str) -> Vec<String> {

@@ -1,11 +1,11 @@
-mod support;
+use crate::support;
 
+use crate::support::{join, put_in_groups, two_companies};
 use app::models::{AuditLog, Company, CompanyProduct, Product, Unit, UnitCategory, User};
 use laravel::model::create;
 use laravel::numeric::Decimal;
 use laravel::testing::prelude::*;
 use serde_json::json;
-use support::{join, put_in_groups, two_companies};
 
 async fn unit(name: &str, category: i64, factor: &str) -> laravel::Result<Unit> {
     create!(Unit::factory() {

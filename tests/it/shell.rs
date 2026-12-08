@@ -1,12 +1,10 @@
-mod support;
-
+use crate::support::{join, put_in_groups, two_companies};
 use app::PAGE_EXPIRED;
 use app::access::ADMINISTRATOR;
 use app::models::{Invitation, User};
 use laravel::model::update;
 use laravel::testing::prelude::*;
 use serde_json::Value;
-use support::{join, put_in_groups, two_companies};
 
 /// The `currency` and `timezone` of the shared company entry the page marks as current.
 fn current_company_settings(companies: &[Value], current_id: i64) -> (String, String) {

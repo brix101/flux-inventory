@@ -1,7 +1,6 @@
-mod support;
-
 use std::collections::HashSet;
 
+use crate::support::two_companies;
 use app::models::Company;
 use app::numbering;
 use laravel::db;
@@ -9,7 +8,6 @@ use laravel::model::create;
 use laravel::task;
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
-use support::two_companies;
 
 async fn next(company: &Company, code: &str) -> laravel::Result<String> {
     db::transaction(async |_| numbering::next(company, code).await).await

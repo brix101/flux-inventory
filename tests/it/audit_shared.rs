@@ -1,11 +1,11 @@
-mod support;
+use crate::support;
 
+use crate::support::{entries, gamma, manager_of, page_history, product, save_product, set_price_here, two_companies};
 use app::audit::{self, Record};
 use app::models::{AuditLog, Category, Company, CompanyProduct, Product, User};
 use laravel::model::create;
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};
-use support::{entries, gamma, manager_of, page_history, product, save_product, set_price_here, two_companies};
 
 async fn owned_by(company: &Company) -> laravel::Result<Product> {
     product(company, "Hex bolt M8", "HB-M8").await

@@ -1,14 +1,12 @@
 //! Every catalog route for each default group, plus super admins: what a group can't do is
 //! refused by the server (403), not only hidden in React.
 
-mod support;
-
+use crate::support::{TwoCompanies, join, product, put_in_groups, two_companies};
 use app::models::{Category, Company, CompanyProduct, Product, Unit, UnitCategory, User};
 use laravel::model::create;
 use laravel::numeric::Decimal;
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};
-use support::{TwoCompanies, join, product, put_in_groups, two_companies};
 
 const GROUPS: &[&str] = &[
     "viewer",

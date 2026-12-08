@@ -1,9 +1,7 @@
-mod support;
-
+use crate::support::{assert_cannot_reach, put_in_groups, two_companies};
 use app::models::{Company, Invitation, User};
 use laravel::model::create;
 use laravel::testing::prelude::*;
-use support::{assert_cannot_reach, put_in_groups, two_companies};
 
 #[laravel::test]
 async fn home_redirects_to_the_default_company(app: Application) -> laravel::Result<()> {

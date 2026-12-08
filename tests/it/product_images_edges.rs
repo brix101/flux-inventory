@@ -2,10 +2,11 @@
 //! crafted and corrupt files, transparency and WebP uploads, archived and hidden products, what
 //! `show` will and won't serve, removal while processing, and the guest 401.
 
-mod support;
+use crate::support;
 
 use std::io::Cursor;
 
+use crate::support::{entries, join, manager_of, product, put_in_groups, two_companies};
 use app::jobs::OptimizeProductImage;
 use app::models::{CompanyProduct, Product, User};
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, RgbImage, RgbaImage};
@@ -17,7 +18,6 @@ use laravel::stream::TryStreamExt;
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 use serde_json::Value;
-use support::{entries, join, manager_of, product, put_in_groups, two_companies};
 
 /// A JPEG stored 800×400 (top half red, bottom half blue) with EXIF Orientation 6 (turn 90°
 /// clockwise to show it), a `Make` of `FLUXEXIFMAKE` and a GPS block. Shown upright it is 400×800,
@@ -964,12 +964,7 @@ async fn a_guest_opening_a_page_is_still_sent_to_login_and_back(app: Application
     }
 
     let login_page = app.get("/login").await;
-    let version = login_page
-        .text()
-        .split_once(r#""version":""#)
-        .and_then(|(_, rest)| rest.split_once('"'))
-        .map(|(version, _)| version.to_owned())
-        .expect("the page has an asset version");
+    let version = login_page.assert_inertia().page().version.clone();
     let visit = app
         .get("/alpha/products")
         .with_cookies_from(&login_page)

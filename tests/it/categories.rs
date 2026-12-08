@@ -1,10 +1,10 @@
-mod support;
+use crate::support;
 
+use crate::support::{join, put_in_groups, two_companies};
 use app::models::{AuditLog, Category, Product, User};
 use laravel::model::create;
 use laravel::testing::prelude::*;
 use serde_json::json;
-use support::{join, put_in_groups, two_companies};
 
 async fn category(name: &str, parent: Option<&Category>) -> laravel::Result<Category> {
     create!(Category::factory() {

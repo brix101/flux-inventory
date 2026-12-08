@@ -1,14 +1,12 @@
-mod support;
-
+use crate::support::{
+    entries, gamma, manager_of, page_history, product, put_in_groups, save_product, two_companies, use_currency,
+};
 use app::audit::{self, FieldChange};
 use app::models::{AuditLog, Category, Company, Product, User};
 use laravel::model::{create, update};
 use laravel::numeric::Decimal;
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};
-use support::{
-    entries, gamma, manager_of, page_history, product, put_in_groups, save_product, two_companies, use_currency,
-};
 
 fn change(field: &str, old: Option<&str>, new: Option<&str>) -> FieldChange {
     FieldChange {

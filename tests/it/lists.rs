@@ -1,12 +1,12 @@
-mod support;
+use crate::support;
 
+use crate::support::{group, join, put_in_groups, two_companies};
 use app::access;
 use app::audit::{self, Record};
 use app::models::{Company, User};
 use laravel::model::create;
 use laravel::testing::prelude::*;
 use serde_json::Value;
-use support::{group, join, put_in_groups, two_companies};
 
 async fn admin_of(company: &Company) -> laravel::Result<User> {
     let admin = create!(User::factory() { name: "Ada Admin", email: "ada@flux.test" }).await?;
