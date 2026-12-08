@@ -13,8 +13,8 @@ use crate::access::Permission;
 use crate::audit;
 use crate::list::{GroupCount, GroupHeader, group_key, headers, page_size};
 use crate::models::{
-    Category, Company, CompanyPolicy, CompanyProduct, ImageSize, PriceSource, Product, ProductType, StockMove, Unit,
-    UnitCategory, User,
+    Category, Company, CompanyName, CompanyPolicy, CompanyProduct, ImageSize, PriceSource, Product, ProductType,
+    StockMove, Unit, UnitCategory, User,
 };
 use crate::money::round_half_up;
 use crate::stock;
@@ -151,21 +151,6 @@ struct ProductDetail {
     image_url: Option<String>,
     /// An upload is still being optimized.
     image_pending: bool,
-}
-
-#[derive(Serialize)]
-struct CompanyName {
-    id: i64,
-    name: String,
-}
-
-impl From<Company> for CompanyName {
-    fn from(company: Company) -> Self {
-        CompanyName {
-            id: company.id,
-            name: company.name,
-        }
-    }
 }
 
 impl ProductDetail {
@@ -776,7 +761,7 @@ pub async fn update(
         .await?;
     let original = product.clone();
     check(&input, Some(&original)).await?;
-    let owner_company_id = owner_after_save(&user, &original, input.request()).await?;
+    let requested_owner = requested_owner(&user, &original, input.request()).await?;
     let (form, _) = input.into_parts();
     // A price left as the page loaded it keeps what's stored, currency included; a changed one
     // is in this company's currency.
@@ -806,6 +791,7 @@ pub async fn update(
         if !errors.is_empty() {
             return Err(errors.into());
         }
+        let owner_company_id = requested_owner.unwrap_or(product.owner_company_id);
         update!(product {
             name: &form.name,
             sku: &form.sku,
@@ -841,11 +827,13 @@ async fn abilities(user: &User, company: &Company) -> laravel::Result<Abilities>
     })
 }
 
-/// The owner after the save. Only a super admin changes it, and only to an active company; the
-/// current owner stays even when it's no longer active.
-async fn owner_after_save(user: &User, product: &Product, request: &Request) -> laravel::Result<i64> {
+/// The owner a super admin asked for, or `None` to keep the owner the locked row has (apply it
+/// inside the save's transaction, so a change made meanwhile isn't undone). Only a super admin
+/// changes it, and only to an active company; the current owner stays even when it's no longer
+/// active.
+async fn requested_owner(user: &User, product: &Product, request: &Request) -> laravel::Result<Option<i64>> {
     if !user.is_super_admin {
-        return Ok(product.owner_company_id);
+        return Ok(None);
     }
     let change: OwnerChange = request.validate().await?;
     match change.owner_company_id {
@@ -853,9 +841,9 @@ async fn owner_after_save(user: &User, product: &Product, request: &Request) -> 
             if !Company::find(id).await?.is_some_and(|company| company.is_active) {
                 invalid!(owner_company_id => "Pick an active company.");
             }
-            Ok(id)
+            Ok(Some(id))
         }
-        _ => Ok(product.owner_company_id),
+        _ => Ok(None),
     }
 }
 

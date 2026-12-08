@@ -11,8 +11,8 @@ use laravel::{storage, task};
 
 use crate::access::{self, ADMINISTRATOR};
 use crate::models::{
-    AdjustmentReason, Category, Company, CompanyProduct, CompanyUser, Group, GroupUser, ImageSize, Location, Product,
-    ProductType, Unit, UnitCategory, User, Warehouse,
+    AdjustmentReason, Category, Company, CompanyPartner, CompanyProduct, CompanyUser, Group, GroupUser, ImageSize,
+    Location, Partner, Product, ProductType, Unit, UnitCategory, User, Warehouse,
 };
 use crate::money::round_half_up;
 use crate::stock::{self, NewMove};
@@ -89,6 +89,7 @@ pub async fn database() -> laravel::Result<()> {
         .collect();
     stock_alpha(&alpha, &alpha_stock, &alpha_settings).await?;
     stock_beta(&beta, &beta_stock, &alpha_settings).await?;
+    contacts(&alpha, &beta).await?;
     // It first empties `products/` on the default disk, which holds real uploads anywhere but a
     // developer's machine or the test suite.
     if matches!(laravel::config().app.env, Environment::Local | Environment::Testing) {
@@ -993,4 +994,390 @@ fn decimal(text: &str) -> Decimal {
 /// Prices and costs keep 4 decimals, like their columns, rounded half up.
 fn up_to_4_places(value: Decimal) -> Decimal {
     round_half_up(&value, 4)
+}
+
+/// What a seeded contact is to the companies.
+#[derive(Clone, Copy, PartialEq)]
+enum Role {
+    Customer,
+    Supplier,
+    Both,
+}
+
+/// A seeded contact: name, role, tax id, email, phone and address.
+type Contact = (
+    &'static str,
+    Role,
+    Option<&'static str>,
+    Option<&'static str>,
+    Option<&'static str>,
+    Option<&'static str>,
+);
+
+/// 16 suppliers, 20 customers and 4 that are both, with fixed names (no faker).
+const CONTACTS: &[Contact] = &[
+    (
+        "Apex Steel Corporation",
+        Role::Supplier,
+        Some("201-334-567-000"),
+        Some("sales@apexsteel.test"),
+        Some("+63 2 8812 3400"),
+        Some("12 Industrial Ave\nValenzuela City, Metro Manila"),
+    ),
+    (
+        "Bolt & Nut Trading",
+        Role::Supplier,
+        Some("201-445-678-000"),
+        Some("orders@boltandnut.test"),
+        Some("+63 2 8721 5566"),
+        Some("88 Rizal Ave\nSta. Cruz, Manila"),
+    ),
+    (
+        "Cebu Cement Supply",
+        Role::Supplier,
+        Some("202-556-789-000"),
+        Some("info@cebucement.test"),
+        Some("+63 32 255 7788"),
+        Some("4 Pier Road\nMandaue City, Cebu"),
+    ),
+    (
+        "Delta Wire & Cable",
+        Role::Supplier,
+        Some("203-667-890-000"),
+        Some("sales@deltawire.test"),
+        Some("+63 2 8634 1122"),
+        None,
+    ),
+    (
+        "Everbright Lighting",
+        Role::Supplier,
+        Some("204-778-901-000"),
+        Some("hello@everbright.test"),
+        None,
+        Some("221 Shaw Blvd\nMandaluyong City"),
+    ),
+    (
+        "Fortress Locks Inc.",
+        Role::Supplier,
+        Some("205-889-012-000"),
+        Some("orders@fortresslocks.test"),
+        Some("+63 2 8456 7890"),
+        None,
+    ),
+    (
+        "Golden Paints Manufacturing",
+        Role::Supplier,
+        Some("206-990-123-000"),
+        Some("trade@goldenpaints.test"),
+        Some("+63 2 8990 1234"),
+        Some("KM 21 East Service Road\nMuntinlupa City"),
+    ),
+    (
+        "Harbor Aggregates",
+        Role::Supplier,
+        None,
+        Some("dispatch@harboragg.test"),
+        Some("+63 917 555 0101"),
+        None,
+    ),
+    (
+        "Island Timber Co.",
+        Role::Supplier,
+        Some("207-101-234-000"),
+        None,
+        Some("+63 82 234 5678"),
+        Some("Lanang Industrial Park\nDavao City"),
+    ),
+    (
+        "Jade Plumbing Wholesale",
+        Role::Supplier,
+        Some("208-212-345-000"),
+        Some("sales@jadeplumbing.test"),
+        Some("+63 2 8345 6789"),
+        None,
+    ),
+    (
+        "Kingsway Tools",
+        Role::Supplier,
+        Some("209-323-456-000"),
+        Some("orders@kingswaytools.test"),
+        None,
+        None,
+    ),
+    (
+        "Luzon Hardware Distributors",
+        Role::Supplier,
+        Some("210-434-567-000"),
+        Some("ap@luzonhardware.test"),
+        Some("+63 45 963 2211"),
+        Some("MacArthur Highway\nSan Fernando, Pampanga"),
+    ),
+    (
+        "Metro Fasteners",
+        Role::Supplier,
+        Some("211-545-678-000"),
+        Some("hello@metrofasteners.test"),
+        Some("+63 2 8567 8901"),
+        None,
+    ),
+    (
+        "Northern Electrical Supply",
+        Role::Supplier,
+        Some("212-656-789-000"),
+        Some("sales@northernelectrical.test"),
+        None,
+        Some("Session Road\nBaguio City"),
+    ),
+    (
+        "Orient Pipes & Fittings",
+        Role::Supplier,
+        Some("213-767-890-000"),
+        Some("orders@orientpipes.test"),
+        Some("+63 2 8678 9012"),
+        None,
+    ),
+    (
+        "Pacific Sealants",
+        Role::Supplier,
+        None,
+        None,
+        Some("+63 2 8789 0123"),
+        None,
+    ),
+    (
+        "Acme Builders",
+        Role::Customer,
+        Some("301-111-222-000"),
+        Some("purchasing@acmebuilders.test"),
+        Some("+63 2 8111 2222"),
+        Some("5th Ave, Bonifacio Global City\nTaguig City"),
+    ),
+    (
+        "Bayview Condominium Corp.",
+        Role::Customer,
+        Some("302-222-333-000"),
+        Some("admin@bayviewcondo.test"),
+        Some("+63 2 8222 3333"),
+        Some("2200 Roxas Blvd\nPasay City"),
+    ),
+    (
+        "Casa Verde Homes",
+        Role::Customer,
+        Some("303-333-444-000"),
+        Some("projects@casaverde.test"),
+        None,
+        None,
+    ),
+    (
+        "Dela Cruz Construction",
+        Role::Customer,
+        Some("304-444-555-000"),
+        Some("dcc@delacruzconstruction.test"),
+        Some("+63 918 222 3344"),
+        Some("Brgy. San Isidro\nAntipolo City, Rizal"),
+    ),
+    (
+        "Eastwood Property Management",
+        Role::Customer,
+        Some("305-555-666-000"),
+        Some("maintenance@eastwoodpm.test"),
+        Some("+63 2 8555 6666"),
+        None,
+    ),
+    (
+        "Filipinas Hotel Group",
+        Role::Customer,
+        Some("306-666-777-000"),
+        Some("engineering@filipinashotels.test"),
+        None,
+        Some("Ayala Ave\nMakati City"),
+    ),
+    (
+        "Greenfield Schools",
+        Role::Customer,
+        Some("307-777-888-000"),
+        Some("facilities@greenfield.test"),
+        Some("+63 2 8777 8888"),
+        None,
+    ),
+    (
+        "Highland Resorts",
+        Role::Customer,
+        None,
+        Some("ops@highlandresorts.test"),
+        Some("+63 917 777 0202"),
+        Some("Km 5 Tagaytay-Nasugbu Road\nTagaytay City"),
+    ),
+    (
+        "Iloilo Builders Depot",
+        Role::Customer,
+        Some("308-888-999-000"),
+        Some("orders@iloilobuilders.test"),
+        Some("+63 33 320 4455"),
+        None,
+    ),
+    (
+        "Juan Santos",
+        Role::Customer,
+        None,
+        Some("juan.santos@mail.test"),
+        Some("+63 919 123 4567"),
+        Some("Blk 4 Lot 12, Villa Rosa\nCainta, Rizal"),
+    ),
+    (
+        "Kalayaan Hospital",
+        Role::Customer,
+        Some("309-999-000-000"),
+        Some("procurement@kalayaanhospital.test"),
+        Some("+63 2 8999 0000"),
+        None,
+    ),
+    (
+        "Laguna Agri Farms",
+        Role::Customer,
+        Some("310-121-232-000"),
+        None,
+        Some("+63 49 545 6677"),
+        Some("Brgy. Mayondon\nLos Baños, Laguna"),
+    ),
+    (
+        "Mabuhay Restaurants Inc.",
+        Role::Customer,
+        Some("311-232-343-000"),
+        Some("facilities@mabuhayresto.test"),
+        None,
+        None,
+    ),
+    (
+        "Northpoint Mall",
+        Role::Customer,
+        Some("312-343-454-000"),
+        Some("tenant.services@northpoint.test"),
+        Some("+63 2 8343 4545"),
+        Some("North Ave\nQuezon City"),
+    ),
+    (
+        "Oasis Water Refilling",
+        Role::Customer,
+        None,
+        None,
+        Some("+63 916 888 9900"),
+        None,
+    ),
+    (
+        "Pinnacle Realty",
+        Role::Customer,
+        Some("313-454-565-000"),
+        Some("admin@pinnaclerealty.test"),
+        Some("+63 2 8454 5656"),
+        None,
+    ),
+    (
+        "Quezon City Hall",
+        Role::Customer,
+        Some("314-565-676-000"),
+        Some("gso@quezoncity.test"),
+        Some("+63 2 8988 4242"),
+        Some("Elliptical Road\nDiliman, Quezon City"),
+    ),
+    (
+        "Riverside Clinic",
+        Role::Customer,
+        Some("315-676-787-000"),
+        Some("clinic@riverside.test"),
+        None,
+        None,
+    ),
+    (
+        "Sunrise Bakery",
+        Role::Customer,
+        None,
+        Some("orders@sunrisebakery.test"),
+        Some("+63 915 333 4455"),
+        None,
+    ),
+    (
+        "Tanza Fishing Supply",
+        Role::Customer,
+        Some("316-787-898-000"),
+        Some("tanzafishing@mail.test"),
+        Some("+63 46 437 8899"),
+        Some("Poblacion\nTanza, Cavite"),
+    ),
+    (
+        "Unified Hardware Co-op",
+        Role::Both,
+        Some("401-131-242-000"),
+        Some("coop@unifiedhardware.test"),
+        Some("+63 2 8131 2424"),
+        Some("Libertad St\nMandaluyong City"),
+    ),
+    (
+        "Visayas Builders Mart",
+        Role::Both,
+        Some("402-242-353-000"),
+        Some("trade@visayasbuilders.test"),
+        Some("+63 32 412 3535"),
+        None,
+    ),
+    (
+        "Westside Electric",
+        Role::Both,
+        Some("403-353-464-000"),
+        Some("sales@westsideelectric.test"),
+        None,
+        Some("MacArthur Highway\nMalolos, Bulacan"),
+    ),
+    (
+        "Yellowstone Trading",
+        Role::Both,
+        None,
+        Some("yellowstone.trading@mail.test"),
+        Some("+63 917 464 5757"),
+        None,
+    ),
+];
+
+/// The shared contacts and each company's settings. Fixed lists (no faker): Alpha owns two
+/// thirds and Beta the rest; two are archived. Alpha gives most of them payment terms and a few
+/// notes; Beta gives terms to about a third and hides one.
+async fn contacts(alpha: &Company, beta: &Company) -> laravel::Result<()> {
+    for (index, (name, role, tax_id, email, phone, address)) in CONTACTS.iter().enumerate() {
+        let partner = create!(Partner {
+            name: *name,
+            tax_id: *tax_id,
+            email: email.map(Partner::normalize_email),
+            phone: *phone,
+            address: *address,
+            is_customer: *role != Role::Supplier,
+            is_supplier: *role != Role::Customer,
+            active: !matches!(index, 13 | 30),
+            owner_company_id: if index % 3 == 2 { beta.id } else { alpha.id },
+        })
+        .await?;
+
+        if index % 5 != 4 {
+            create!(CompanyPartner {
+                company_id: alpha.id,
+                partner_id: partner.id,
+                customer_payment_days: partner.is_customer.then(|| [0, 15, 30, 45][index % 4]),
+                supplier_payment_days: partner.is_supplier.then(|| [30, 60, 15][index % 3]),
+                notes: (index % 9 == 2).then_some("Call before delivering; the gate closes at 5 pm."),
+            })
+            .await?;
+        }
+        let hidden_in_beta = index == 7;
+        if index % 3 == 0 || hidden_in_beta {
+            create!(CompanyPartner {
+                company_id: beta.id,
+                partner_id: partner.id,
+                active: !hidden_in_beta,
+                customer_payment_days: partner.is_customer.then_some(30),
+                supplier_payment_days: (partner.is_supplier && !hidden_in_beta).then_some(45),
+                notes: (index == 3).then_some("Ships from Cebu; allow a week."),
+            })
+            .await?;
+        }
+    }
+    Ok(())
 }

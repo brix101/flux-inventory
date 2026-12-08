@@ -3,7 +3,8 @@ use laravel::http::middleware::{PreventRequestForgery, Throttle, ValidateSignatu
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    categories, dashboard, home, invitation_logins, invitations, location_archives, locations, passwords,
+    categories, dashboard, home, invitation_logins, invitations, location_archives, locations, partner_archives,
+    partner_company_archives, partner_exports, partner_searches, partner_settings, partners, passwords,
     product_archives, product_company_archives, product_exports, product_images, product_searches, product_settings,
     products, sessions, settings, stock_adjustments, stock_level_exports, stock_levels, stock_move_exports,
     stock_moves, stock_receipts, stock_transfers, units, warehouse_archives, warehouses,
@@ -63,6 +64,24 @@ pub fn routes(route: &mut Router) {
                     route.post("/products/{product}/image", product_images::store);
                     route.delete("/products/{product}/image", product_images::destroy);
                     route.get("/products/{product}/image/{size}", product_images::show);
+                });
+
+                route.get("/contacts", partners::index);
+                route.get("/contacts/create", partners::create);
+                route.get("/contacts/search", partner_searches::index);
+                route
+                    .get("/contacts/export", partner_exports::index)
+                    .middleware(exports_limit());
+                route.post("/contacts", partners::store);
+                // Contacts are shared like products: see the product group above.
+                route.without_scoped_bindings().group(|route| {
+                    route.get("/contacts/{partner}", partners::edit);
+                    route.put("/contacts/{partner}", partners::update);
+                    route.put("/contacts/{partner}/settings", partner_settings::update);
+                    route.post("/contacts/{partner}/archive", partner_archives::store);
+                    route.delete("/contacts/{partner}/archive", partner_archives::destroy);
+                    route.post("/contacts/{partner}/company-archive", partner_company_archives::store);
+                    route.delete("/contacts/{partner}/company-archive", partner_company_archives::destroy);
                 });
 
                 route.get("/categories", categories::index);

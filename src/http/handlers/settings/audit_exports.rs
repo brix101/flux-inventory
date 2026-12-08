@@ -40,8 +40,8 @@ pub async fn index(
 
 /// The export's sheet: When (in the company's timezone, named in the header), User, Event, Record
 /// type, Record, Changes and the other company an entry was made in. Refuses more than
-/// [`MAX_ROWS`] entries. What `visible` leaves out (average costs, stock moves) is left out, as on
-/// the page.
+/// [`MAX_ROWS`] entries. What `visible` leaves out (average costs, stock moves, contacts the
+/// viewer may not see) is left out, as on the page.
 pub async fn sheet(company: &Company, filters: &AuditFilters, visible: Visible) -> laravel::Result<Sheet> {
     let logs = audit_logs::query(company, filters, visible)
         .limit(MAX_ROWS as u64 + 1)

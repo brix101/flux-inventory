@@ -4,16 +4,16 @@ export function joinNames(names: string[]) {
 }
 
 /**
- * The shared card's description: who uses the product, this company first. `usedBy` are the other
- * companies with settings for it (never this one).
+ * The shared card's description: which other companies use the record (product or contact), so a
+ * change here reaches them. `usedBy` are the other active companies with settings for it, never
+ * the current one, which may or may not use it itself.
  */
-export function sharedDetailsText(companyName: string, usedBy: { name: string }[]) {
+export function sharedDetailsText(usedBy: { name: string }[]) {
     if (usedBy.length === 0) {
-        return `Only ${companyName} uses it so far. Other companies would see the same details.`;
+        return 'No other company uses it yet. Every company sees the same details.';
     }
-    const names = [companyName, ...usedBy.map((company) => company.name)];
 
-    return `Used by ${joinNames(names)}: a change here updates ${names.length === 2 ? 'both' : 'all of them'}.`;
+    return `Other companies using it: ${joinNames(usedBy.map((company) => company.name))}. A change here shows there too.`;
 }
 
 /** The company card's description, naming only the fields it shows. */

@@ -1,9 +1,11 @@
 use laravel::auth::policy;
+use laravel::db::Value;
 use laravel::model::{BelongsToMany, Faker, HasMany, IntoCreate, create, factory, join_row, model};
 use laravel::time::Timestamp;
+use serde::Serialize;
 
 use crate::access::{self, Permission};
-use crate::audit::{Audited, Record};
+use crate::audit::{Audited, Format, Record};
 use crate::models::{Group, Location, User, Warehouse};
 
 #[model(route_key = "code")]
@@ -26,6 +28,39 @@ pub struct Company {
     pub warehouses: HasMany<Warehouse>,
     #[has_many]
     pub locations: HasMany<Location>,
+}
+
+/// A company as a page names it: "Owned by Beta Supply", "Also used by Alpha".
+#[derive(Serialize)]
+pub struct CompanyName {
+    pub id: i64,
+    pub name: String,
+}
+
+impl From<Company> for CompanyName {
+    fn from(company: Company) -> Self {
+        CompanyName {
+            id: company.id,
+            name: company.name,
+        }
+    }
+}
+
+impl Company {
+    /// A company id from a history entry, as the company's name ("#7" once it's gone): how an
+    /// owner change on a shared record (a product, a contact) reads.
+    pub async fn display_name(value: &Value<'static>, format: &Format) -> laravel::Result<Option<String>> {
+        let Some(id) = format.readable(value).and_then(|id| id.parse::<i64>().ok()) else {
+            return Ok(None);
+        };
+        Ok(Some(
+            Company::query()
+                .filter(Company::id.eq(id))
+                .first()
+                .await?
+                .map_or_else(|| format!("#{id}"), |company| company.name),
+        ))
+    }
 }
 
 impl Audited for Company {

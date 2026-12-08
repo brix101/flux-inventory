@@ -3,6 +3,7 @@ mod category;
 mod company;
 mod group;
 mod invitation;
+mod partner;
 mod product;
 mod stock;
 mod unit;
@@ -10,9 +11,10 @@ mod user;
 
 pub use audit_log::AuditLog;
 pub use category::{Category, CategoryFactory};
-pub use company::{Company, CompanyFactory, CompanyPolicy, CompanyUser};
+pub use company::{Company, CompanyFactory, CompanyName, CompanyPolicy, CompanyUser};
 pub use group::{Group, GroupPermission, GroupUser, PermissionOverride};
 pub use invitation::Invitation;
+pub use partner::{CompanyPartner, CompanyPartnerFactory, Duplicate, Partner, PartnerFactory, PartnerRole};
 pub use product::{
     CompanyProduct, CompanyProductFactory, ImageSize, PriceSource, Product, ProductFactory, ProductType,
 };

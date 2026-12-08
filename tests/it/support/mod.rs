@@ -1,4 +1,7 @@
-use app::models::{AuditLog, Company, CompanyUser, Group, GroupUser, Location, Product, StockMove, User, Warehouse};
+use app::models::{
+    AuditLog, Company, CompanyPartner, CompanyUser, Group, GroupUser, Location, Partner, Product, StockMove, User,
+    Warehouse,
+};
 use app::stock::{self, NewMove};
 use app::{access, audit};
 use laravel::model::{create, joined, update};
@@ -87,12 +90,130 @@ pub async fn product(owner: &Company, name: &str, sku: &str) -> laravel::Result<
     create!(Product::factory() { name: name, sku: sku, owner_company: owner }).await
 }
 
+/// A contact owned by `owner` that is only a customer, with a fixed name so tests can assert on
+/// it, and no tax id or email.
+pub async fn customer(owner: &Company, name: &str) -> laravel::Result<Partner> {
+    create!(Partner::factory().customer() { name: name, owner_company: owner }).await
+}
+
+/// A contact owned by `owner` that is only a supplier.
+pub async fn supplier(owner: &Company, name: &str) -> laravel::Result<Partner> {
+    create!(Partner::factory().supplier() { name: name, owner_company: owner }).await
+}
+
+/// A contact owned by `owner` that is both a customer and a supplier.
+pub async fn customer_and_supplier(owner: &Company, name: &str) -> laravel::Result<Partner> {
+    create!(Partner::factory().both() { name: name, owner_company: owner }).await
+}
+
+/// Sets the company's payment terms for the contact, in days (`None` = due at once), through the
+/// model as the settings handler saves them: creating the company's row on its first change.
+pub async fn set_terms(
+    company: &Company,
+    partner: &Partner,
+    customer_days: Option<i32>,
+    supplier_days: Option<i32>,
+) -> laravel::Result<CompanyPartner> {
+    audit::transaction(
+        async || match CompanyPartner::locked_for(company.id, partner.id).await? {
+            Some(mut row) => {
+                update!(row {
+                    customer_payment_days: customer_days,
+                    supplier_payment_days: supplier_days,
+                })
+                .await?;
+                Ok(row)
+            }
+            None => {
+                create!(CompanyPartner {
+                    company_id: company.id,
+                    partner_id: partner.id,
+                    customer_payment_days: customer_days,
+                    supplier_payment_days: supplier_days,
+                })
+                .await
+            }
+        },
+    )
+    .await
+}
+
 /// A member of `company` who manages the catalog and product settings there and reads its Audit
 /// log (Inventory Manager and Administrator).
 pub async fn manager_of(company: &Company, name: &str, email: &str) -> laravel::Result<User> {
     let user = create!(User::factory() { name: name, email: email }).await?;
     join(company, &user).await?;
     put_in_groups(company, &user, &["inventory_manager", access::ADMINISTRATOR]).await?;
+    Ok(user)
+}
+
+/// A new member of `company` in these default groups. Permissions load once per test, so each
+/// permission case gets its own user.
+pub async fn member_in(company: &Company, name: &str, email: &str, groups: &[&str]) -> laravel::Result<User> {
+    let user = create!(User::factory() { name: name, email: email }).await?;
+    join(company, &user).await?;
+    put_in_groups(company, &user, groups).await?;
+    Ok(user)
+}
+
+/// Two companies whose members manage customers and shared contacts in their own company.
+pub async fn sales_managers() -> laravel::Result<TwoCompanies> {
+    let s = two_companies().await?;
+    put_in_groups(&s.alpha, &s.alpha_user, &["sales_manager"]).await?;
+    put_in_groups(&s.beta, &s.beta_user, &["sales_manager"]).await?;
+    Ok(s)
+}
+
+/// The contact form for a customer, every optional field empty.
+pub fn contact_form(name: &str) -> Value {
+    json!({
+        "name": name,
+        "tax_id": null,
+        "email": null,
+        "phone": null,
+        "address": null,
+        "is_customer": true,
+        "is_supplier": false,
+    })
+}
+
+/// `form` with `changes` on top.
+pub fn with_changes(mut form: Value, changes: Value) -> Value {
+    for (key, value) in changes.as_object().expect("an object") {
+        form[key] = value.clone();
+    }
+    form
+}
+
+/// The contact form as the page fills it for `partner`, with `changes` on top.
+pub fn contact_edit_form(partner: &Partner, changes: Value) -> Value {
+    with_changes(
+        json!({
+            "name": partner.name,
+            "tax_id": partner.tax_id,
+            "email": partner.email,
+            "phone": partner.phone,
+            "address": partner.address,
+            "is_customer": partner.is_customer,
+            "is_supplier": partner.is_supplier,
+            "owner_company_id": partner.owner_company_id,
+        }),
+        changes,
+    )
+}
+
+/// A member of `company` who sees every contact there and reads its Audit log, where contact
+/// entries show only to who may see the contact (Sales Manager, Purchase Manager and
+/// Administrator).
+pub async fn contact_manager_of(company: &Company, name: &str, email: &str) -> laravel::Result<User> {
+    let user = create!(User::factory() { name: name, email: email }).await?;
+    join(company, &user).await?;
+    put_in_groups(
+        company,
+        &user,
+        &["sales_manager", "purchase_manager", access::ADMINISTRATOR],
+    )
+    .await?;
     Ok(user)
 }
 

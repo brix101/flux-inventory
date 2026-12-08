@@ -225,7 +225,7 @@ impl Audited for Product {
         match column {
             "category_id" => category_path(value, format).await,
             "stock_unit_id" | "purchase_unit_id" => unit_name(value, format).await,
-            "owner_company_id" => company_name(value, format).await,
+            "owner_company_id" => Company::display_name(value, format).await,
             "product_type" => Ok(format.readable(value).map(|key| match key.as_str() {
                 "stocked" => ProductType::Stocked.label().to_owned(),
                 "service" => ProductType::Service.label().to_owned(),
@@ -246,19 +246,6 @@ async fn unit_name(value: &Value<'static>, format: &Format) -> laravel::Result<O
             .first()
             .await?
             .map_or_else(|| format!("#{id}"), |unit| unit.name),
-    ))
-}
-
-async fn company_name(value: &Value<'static>, format: &Format) -> laravel::Result<Option<String>> {
-    let Some(id) = format.readable(value).and_then(|id| id.parse::<i64>().ok()) else {
-        return Ok(None);
-    };
-    Ok(Some(
-        Company::query()
-            .filter(Company::id.eq(id))
-            .first()
-            .await?
-            .map_or_else(|| format!("#{id}"), |company| company.name),
     ))
 }
 

@@ -47,6 +47,21 @@ group('describe', () => {
         expect(describe(entry('location.archived', 'location', 'WH/Shelf A'))).toBe('archived location WH/Shelf A');
         expect(describe(entry('warehouse.restored', 'warehouse', 'North'))).toBe('restored warehouse North');
     });
+
+    it('reads contact changes, archiving and hiding', () => {
+        expect(describe(entry('updated', 'partner', 'Acme Trading'))).toBe('changed contact Acme Trading');
+        expect(describe(entry('updated', 'partner_settings', 'Acme Trading'))).toBe(
+            'changed contact settings Acme Trading',
+        );
+        expect(describe(entry('partner.archived', 'partner', 'Acme Trading'))).toBe('archived contact Acme Trading');
+        expect(describe(entry('partner.restored', 'partner', 'Acme Trading'), false)).toBe('restored');
+        expect(describe(entry('partner.hidden', 'partner_settings', 'Acme Trading'))).toBe(
+            'hid contact Acme Trading in this company',
+        );
+        expect(describe(entry('partner.shown', 'partner_settings', 'Acme Trading'), false)).toBe(
+            'showed in this company',
+        );
+    });
 });
 
 group('labels', () => {
@@ -74,7 +89,20 @@ group('labels', () => {
         ]) {
             expect(eventLabels[key]).toBeTruthy();
         }
-        for (const key of ['product', 'product_settings', 'category', 'unit', 'stock_move', 'location', 'warehouse']) {
+        for (const key of ['partner.archived', 'partner.restored', 'partner.hidden', 'partner.shown']) {
+            expect(eventLabels[key]).toBeTruthy();
+        }
+        for (const key of [
+            'product',
+            'product_settings',
+            'category',
+            'unit',
+            'stock_move',
+            'location',
+            'warehouse',
+            'partner',
+            'partner_settings',
+        ]) {
             expect(recordLabels[key]).toBeTruthy();
         }
     });

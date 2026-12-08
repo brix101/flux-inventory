@@ -3,27 +3,19 @@ import { describe, expect, it } from 'vite-plus/test';
 import { companySettingsText, joinNames, sharedDetailsText } from './product-cards';
 
 describe('sharedDetailsText', () => {
-    it('says only this company uses it when no other does', () => {
-        expect(sharedDetailsText('Alpha', [])).toBe(
-            'Only Alpha uses it so far. Other companies would see the same details.',
+    it('says no other company uses it, without claiming this one does', () => {
+        expect(sharedDetailsText([])).toBe('No other company uses it yet. Every company sees the same details.');
+    });
+
+    it('names the one other company using it', () => {
+        expect(sharedDetailsText([{ name: 'Alpha' }])).toBe(
+            'Other companies using it: Alpha. A change here shows there too.',
         );
     });
 
-    it('says "both" with one other company, this one first', () => {
-        expect(sharedDetailsText('Alpha', [{ name: 'Beta' }])).toBe(
-            'Used by Alpha and Beta: a change here updates both.',
-        );
-    });
-
-    it('says "all of them" with two other companies', () => {
-        expect(sharedDetailsText('Alpha', [{ name: 'Beta' }, { name: 'Gamma' }])).toBe(
-            'Used by Alpha, Beta and Gamma: a change here updates all of them.',
-        );
-    });
-
-    it('lists three other companies with commas', () => {
-        expect(sharedDetailsText('Beta', [{ name: 'Alpha' }, { name: 'Gamma' }, { name: 'Delta' }])).toBe(
-            'Used by Beta, Alpha, Gamma and Delta: a change here updates all of them.',
+    it('lists several other companies with commas and a final "and"', () => {
+        expect(sharedDetailsText([{ name: 'Alpha' }, { name: 'Gamma' }, { name: 'Delta' }])).toBe(
+            'Other companies using it: Alpha, Gamma and Delta. A change here shows there too.',
         );
     });
 });

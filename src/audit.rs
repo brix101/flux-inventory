@@ -650,6 +650,10 @@ pub const EVENTS: &[&str] = &[
     "invitation.sent",
     "location.archived",
     "location.restored",
+    "partner.archived",
+    "partner.hidden",
+    "partner.restored",
+    "partner.shown",
     "product.archived",
     "product.hidden",
     "product.image_changed",
@@ -673,6 +677,8 @@ pub const RECORD_TYPES: &[&str] = &[
     "group",
     "invitation",
     "location",
+    "partner",
+    "partner_settings",
     "product",
     "product_settings",
     "stock_move",
@@ -694,6 +700,10 @@ pub fn event_label(event: &str) -> &str {
         "invitation.sent" => "Invitation sent",
         "location.archived" => "Location archived",
         "location.restored" => "Location restored",
+        "partner.archived" => "Contact archived",
+        "partner.hidden" => "Contact hidden in this company",
+        "partner.restored" => "Contact restored",
+        "partner.shown" => "Contact shown in this company",
         "product.archived" => "Product archived",
         "product.hidden" => "Hidden in this company",
         "product.image_changed" => "Image changed",
@@ -721,6 +731,8 @@ pub fn record_type_label(record_type: &str) -> &str {
         "group" => "Group",
         "invitation" => "Invitation",
         "location" => "Location",
+        "partner" => "Contact",
+        "partner_settings" => "Contact settings",
         "product" => "Product",
         "product_settings" => "Product settings",
         "stock_move" => "Stock move",
@@ -733,7 +745,7 @@ pub fn record_type_label(record_type: &str) -> &str {
 
 /// Records every company shares. Their entries are logged in the company the edit was made from,
 /// but show in the record's history in every company.
-pub const SHARED_RECORD_TYPES: &[&str] = &["product", "category", "unit"];
+pub const SHARED_RECORD_TYPES: &[&str] = &["product", "category", "unit", "partner"];
 
 /// How many entries a record's history shows.
 pub const HISTORY_LIMIT: u64 = 200;

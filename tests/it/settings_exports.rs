@@ -663,7 +663,7 @@ async fn the_audit_log_and_its_export_hide_the_average_cost_without_products_edi
         &filters(filter.clone()),
         Visible {
             cost: false,
-            moves: true,
+            ..Visible::ALL
         },
     )
     .await?;

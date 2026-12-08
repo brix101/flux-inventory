@@ -438,3 +438,117 @@ async fn the_dev_seeder_stocks_most_products_through_the_engine(app: Application
 
     Ok(())
 }
+
+/// About 40 shared contacts with fixed names: suppliers, customers and a few both, owned by Alpha
+/// and Beta, most with a tax id and email, two archived; terms on most in Alpha and some in Beta,
+/// one hidden in Beta, notes on a few. Seeding them writes no history.
+#[laravel::test]
+async fn the_dev_seeder_adds_shared_contacts(app: Application) -> laravel::Result<()> {
+    use app::models::{AuditLog, Company, CompanyPartner, Partner};
+
+    let _disk = storage::fake("local")?;
+    app.seed(seeders::database).await;
+
+    let alpha = Company::query()
+        .filter(Company::code.eq("alpha"))
+        .first_or_fail()
+        .await?;
+    let beta = Company::query()
+        .filter(Company::code.eq("beta"))
+        .first_or_fail()
+        .await?;
+
+    let contacts = Partner::query().get().await?;
+    assert_eq!(contacts.len(), 40);
+    let count = |test: &dyn Fn(&Partner) -> bool| contacts.iter().filter(|p| test(p)).count();
+    assert_eq!(count(&|p| p.is_supplier && !p.is_customer), 16, "suppliers");
+    assert_eq!(count(&|p| p.is_customer && !p.is_supplier), 20, "customers");
+    assert_eq!(count(&|p| p.is_customer && p.is_supplier), 4, "both");
+    assert_eq!(count(&|p| !p.active), 2, "archived");
+    let owned_by_alpha = count(&|p| p.owner_company_id == alpha.id);
+    let owned_by_beta = count(&|p| p.owner_company_id == beta.id);
+    assert_eq!(owned_by_alpha + owned_by_beta, 40);
+    assert!(owned_by_alpha > owned_by_beta && owned_by_beta >= 10);
+    assert!(count(&|p| p.tax_id.is_some()) >= 30, "tax ids on most");
+    assert!(count(&|p| p.email.is_some()) >= 30, "emails on most");
+    assert!(
+        contacts
+            .iter()
+            .filter_map(|p| p.email.as_deref())
+            .all(|email| email == email.to_lowercase())
+    );
+    assert!(count(&|p| p.address.as_deref().is_some_and(|a| a.contains('\n'))) >= 5);
+    let acme = contacts
+        .iter()
+        .find(|p| p.name == "Acme Builders")
+        .expect("a fixed name");
+    assert_eq!(acme.tax_id.as_deref(), Some("301-111-222-000"));
+
+    let settings = CompanyPartner::query().get().await?;
+    let of = |company: &Company| {
+        settings
+            .iter()
+            .filter(|row| row.company_id == company.id)
+            .collect::<Vec<_>>()
+    };
+    let with_terms = |rows: &[&CompanyPartner]| {
+        rows.iter()
+            .filter(|row| row.customer_payment_days.is_some() || row.supplier_payment_days.is_some())
+            .count()
+    };
+    assert!(with_terms(&of(&alpha)) >= 25, "terms on most in Alpha");
+    let beta_terms = with_terms(&of(&beta));
+    assert!((5..25).contains(&beta_terms), "terms on some in Beta, got {beta_terms}");
+    assert!(of(&alpha).iter().all(|row| row.active));
+    assert_eq!(
+        of(&beta).iter().filter(|row| !row.active).count(),
+        1,
+        "one hidden in Beta"
+    );
+    let notes = settings.iter().filter(|row| row.notes.is_some()).count();
+    assert!((2..=8).contains(&notes), "notes on a few, got {notes}");
+
+    let logs = AuditLog::query()
+        .filter(AuditLog::record_type.is_in(vec!["partner", "partner_settings"]))
+        .count()
+        .await?;
+    assert_eq!(logs, 0);
+
+    // Every seeded email is on a reserved `.test` domain, so nothing can ever be sent to a real
+    // mailbox.
+    for email in contacts.iter().filter_map(|p| p.email.as_deref()) {
+        assert!(email.ends_with(".test"), "{email} is not a .test address");
+    }
+
+    // The archived and hidden ones, by name.
+    let mut archived: Vec<&str> = contacts.iter().filter(|p| !p.active).map(|p| p.name.as_str()).collect();
+    archived.sort();
+    assert_eq!(archived, ["Northern Electrical Supply", "Oasis Water Refilling"]);
+    let hidden_in = async |company: &Company| -> laravel::Result<Vec<String>> {
+        let mut names: Vec<String> = Partner::query()
+            .filter(Partner::hidden_in(company.id))
+            .get()
+            .await?
+            .into_iter()
+            .map(|p| p.name)
+            .collect();
+        names.sort();
+        Ok(names)
+    };
+    assert_eq!(hidden_in(&beta).await?, ["Harbor Aggregates"]);
+    assert!(hidden_in(&alpha).await?.is_empty());
+
+    // Every seeded tax id and email is unique by the same keys the indexes use, and each one
+    // passes the duplicate check against everyone else.
+    for contact in &contacts {
+        assert!(
+            Partner::find_duplicate(contact.tax_id.as_deref(), contact.email.as_deref(), Some(contact.id))
+                .await?
+                .is_none(),
+            "{} clashes",
+            contact.name
+        );
+    }
+
+    Ok(())
+}

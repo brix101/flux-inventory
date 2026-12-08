@@ -331,7 +331,7 @@ function ProductCard({
                     {!editable && <ViewOnlyBadge />}
                 </CardTitle>
                 <CardDescription>
-                    {product ? sharedDetailsText(company.name, product.usedBy) : 'Every company shares these details.'}
+                    {product ? sharedDetailsText(product.usedBy) : 'Every company shares these details.'}
                 </CardDescription>
             </CardHeader>
             <form id={PRODUCT_FORM} onSubmit={submit}>

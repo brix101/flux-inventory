@@ -14,6 +14,10 @@ export const eventLabels: Record<string, string> = {
     'invitation.sent': 'Invitation sent',
     'location.archived': 'Location archived',
     'location.restored': 'Location restored',
+    'partner.archived': 'Contact archived',
+    'partner.hidden': 'Contact hidden in this company',
+    'partner.restored': 'Contact restored',
+    'partner.shown': 'Contact shown in this company',
     'product.archived': 'Product archived',
     'product.hidden': 'Hidden in this company',
     'product.image_changed': 'Image changed',
@@ -37,6 +41,8 @@ export const recordLabels: Record<string, string> = {
     group: 'Group',
     invitation: 'Invitation',
     location: 'Location',
+    partner: 'Contact',
+    partner_settings: 'Contact settings',
     product: 'Product',
     product_settings: 'Product settings',
     stock_move: 'Stock move',
@@ -51,6 +57,8 @@ const named: Record<string, string> = {
     'group.changed': 'changed',
     'product.archived': 'archived',
     'product.restored': 'restored',
+    'partner.archived': 'archived',
+    'partner.restored': 'restored',
     'location.archived': 'archived',
     'location.restored': 'restored',
     'warehouse.archived': 'archived',
@@ -77,6 +85,10 @@ export function describe(entry: HistoryEntry, showRecord = true): string {
             return `hid${showRecord ? ` product ${entry.recordLabel}` : ''} in this company`;
         case 'product.shown':
             return `showed${showRecord ? ` product ${entry.recordLabel}` : ''} in this company`;
+        case 'partner.hidden':
+            return `hid${showRecord ? ` contact ${entry.recordLabel}` : ''} in this company`;
+        case 'partner.shown':
+            return `showed${showRecord ? ` contact ${entry.recordLabel}` : ''} in this company`;
         case 'product.image_changed':
             return `changed the image${showRecord ? ` of product ${entry.recordLabel}` : ''}`;
         case 'product.image_removed':

@@ -10,7 +10,9 @@ use serde::Serialize;
 
 use crate::access::Permission;
 use crate::audit::{self, HistoryEntry};
-use crate::models::{AuditLog, Company, CompanyPolicy, CompanyProduct, MoveKind, StockMove, User};
+use crate::models::{
+    AuditLog, Company, CompanyPartner, CompanyPolicy, CompanyProduct, MoveKind, Partner, StockMove, User,
+};
 
 #[laravel::query]
 #[derive(Serialize)]
@@ -86,18 +88,23 @@ pub async fn index(
 
 /// What the viewer may read in the log, as on the product page: average costs only with
 /// `products:edit` here, stock moves only with `stock-movements:view` (they name quantities per
-/// location).
+/// location), and a contact's entries only when the viewer may see the contact as it is now (a
+/// customer with `customers:view`, a supplier with `suppliers:view`), as on the contact page.
 #[derive(Clone, Copy, Debug)]
 pub struct Visible {
     pub cost: bool,
     pub moves: bool,
+    pub customers: bool,
+    pub suppliers: bool,
 }
 
 impl Visible {
-    /// Everything, for a viewer with both permissions.
+    /// Everything, for a viewer with every permission.
     pub const ALL: Visible = Visible {
         cost: true,
         moves: true,
+        customers: true,
+        suppliers: true,
     };
 
     pub async fn to(user: &User, company: &Company) -> laravel::Result<Self> {
@@ -105,28 +112,42 @@ impl Visible {
         Ok(Visible {
             cost: can(Permission::ProductsEdit).await?,
             moves: can(Permission::StockMovementsView).await?,
+            customers: can(Permission::CustomersView).await?,
+            suppliers: can(Permission::SuppliersView).await?,
         })
     }
 
-    /// The event filter's options: without moves, no `stock.*` events.
+    /// Whether the viewer may see some contacts.
+    fn contacts(self) -> bool {
+        self.customers || self.suppliers
+    }
+
+    /// The event filter's options: without moves, no `stock.*` events; without contacts, no
+    /// `partner.*` events.
     fn events(self) -> Vec<&'static str> {
         let move_events = MoveKind::ALL.map(MoveKind::event);
         audit::EVENTS
             .iter()
             .copied()
             .filter(|event| self.moves || !move_events.contains(event))
+            .filter(|event| self.contacts() || !event.starts_with("partner."))
             .collect()
     }
 
-    /// The record type filter's options: without moves, no "Stock move".
+    /// The record type filter's options: without moves, no "Stock move"; without contacts, no
+    /// contact types.
     fn record_types(self) -> Vec<&'static str> {
         audit::RECORD_TYPES
             .iter()
             .copied()
             .filter(|kind| self.moves || *kind != StockMove::RECORD_TYPE)
+            .filter(|kind| self.contacts() || !CONTACT_RECORD_TYPES.contains(kind))
             .collect()
     }
 }
+
+/// The record types of a contact's own entries, for the record type filter's options.
+const CONTACT_RECORD_TYPES: [&str; 2] = [Partner::RECORD_TYPE, CompanyPartner::RECORD_TYPE];
 
 /// The entry without its average cost change when the viewer may not see it (pass each entry of
 /// [`query`] through it). Entries whose only change was the cost are already left out by the query.
@@ -143,8 +164,9 @@ const COST_RECORD_TYPE: &str = "product_settings";
 
 /// Every entry made in the company or on a record it owns that matches the filters, newest first:
 /// the Audit log page and its export share it. As in the product page's History, without
-/// `visible.cost` product settings entries that changed only the average cost are left out, and
-/// without `visible.moves` stock move entries.
+/// `visible.cost` product settings entries that changed only the average cost are left out,
+/// without `visible.moves` stock move entries, and contact entries the viewer may not see
+/// ([`contact_visible`]).
 pub(crate) fn query(company: &Company, filters: &AuditFilters, visible: Visible) -> db::Builder<AuditLog> {
     // A date the calendar can't hold (like the day after 9999-12-31) means no limit on that side.
     let start_of =
@@ -165,7 +187,22 @@ pub(crate) fn query(company: &Company, filters: &AuditFilters, visible: Visible)
         .when(!visible.moves, |q| {
             q.filter(AuditLog::record_type.ne(StockMove::RECORD_TYPE))
         })
+        .when(!(visible.customers && visible.suppliers), |q| {
+            q.filter(contact_visible(visible))
+        })
         .order_by(AuditLog::id.desc())
+}
+
+/// Any entry but one about a contact (its own, its settings', and anything later shown on its
+/// history) when the contact, as it is now, is one the viewer may not see: a customer needs
+/// `visible.customers`, a supplier `visible.suppliers`. Keyed on the subject, not the record type,
+/// so a new kind of entry about a contact is covered without a change here.
+fn contact_visible(visible: Visible) -> db::Expr {
+    let (customers, suppliers, contact) = (visible.customers, visible.suppliers, Partner::RECORD_TYPE);
+    db::Expr::from(db::raw!(
+        "(audit_logs.subject_type <> {contact} or exists (select 1 from partners p \
+         where p.id = audit_logs.subject_id and ((p.is_customer and {customers}) or (p.is_supplier and {suppliers}))))"
+    ))
 }
 
 /// Any entry but a product settings one whose every change is the average cost.
@@ -234,10 +271,13 @@ pub(crate) async fn other_companies(company: &Company, logs: &[AuditLog]) -> lar
 /// their latest entry, so super admins and people who left can still be picked.
 async fn actors(company: &Company, visible: Visible) -> laravel::Result<Vec<SelectOption>> {
     let (company_id, moves, move_type) = (company.id, visible.moves, StockMove::RECORD_TYPE);
+    let (customers, suppliers, contact) = (visible.customers, visible.suppliers, Partner::RECORD_TYPE);
     let mut actors = db::query!(
         "SELECT DISTINCT ON (user_id) user_id, user_name FROM audit_logs \
          WHERE (company_id = {company_id} OR owner_company_id = {company_id}) AND user_id IS NOT NULL \
          AND ({moves} OR record_type <> {move_type}) \
+         AND (audit_logs.subject_type <> {contact} OR EXISTS (SELECT 1 FROM partners p \
+           WHERE p.id = audit_logs.subject_id AND ((p.is_customer AND {customers}) OR (p.is_supplier AND {suppliers})))) \
          ORDER BY user_id, id DESC"
     )
     .select_as::<Actor>()
