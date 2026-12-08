@@ -4,11 +4,22 @@ import { LayoutDashboardIcon, PackageIcon, SettingsIcon, type LucideIcon } from 
 export interface NavItem {
     title: string;
     path: string;
-    permission?: string;
+    /** Shown when the user holds this permission, or any of a list. */
+    permission?: string | string[];
+    /** The sidebar's "+" for this item: its create page, shown only to holders of `permission` (any of a list). */
+    create?: NavCreate;
     /** A sub-heading inside its app ("Configuration"); grouped items come after the ungrouped ones. */
     group?: string;
     /** Other paths whose pages belong to this item (Warehouses under Locations); used only for matching. */
     aliases?: string[];
+}
+
+/** A quick-create link; `path` is relative to the company like the item's. */
+export interface NavCreate {
+    path: string;
+    permission: string | string[];
+    /** The "+" button's accessible name ("New product"). */
+    label: string;
 }
 
 /** A run of an app's items under one sub-heading; `group` is null for the ungrouped ones. */
@@ -47,11 +58,28 @@ export const apps: NavApp[] = [
         label: 'Inventory',
         icon: PackageIcon,
         items: [
-            { title: 'Products', path: '/products', permission: 'products:view' },
+            {
+                title: 'Products',
+                path: '/products',
+                permission: 'products:view',
+                create: { path: '/products/create', permission: 'products:create', label: 'New product' },
+            },
             { title: 'Stock', path: '/stock', permission: 'stock-levels:view' },
             { title: 'Moves', path: '/stock/moves', permission: 'stock-movements:view' },
-            { title: 'Categories', path: '/categories', permission: 'categories:view', group: 'Configuration' },
-            { title: 'Units of measure', path: '/units', permission: 'products:view', group: 'Configuration' },
+            {
+                title: 'Categories',
+                path: '/categories',
+                permission: 'categories:view',
+                group: 'Configuration',
+                create: { path: '/categories/create', permission: 'categories:create', label: 'New category' },
+            },
+            {
+                title: 'Units of measure',
+                path: '/units',
+                permission: 'products:view',
+                group: 'Configuration',
+                create: { path: '/units/create', permission: 'catalog:edit', label: 'New unit of measure' },
+            },
             {
                 title: 'Locations',
                 path: '/locations',
@@ -66,18 +94,44 @@ export const apps: NavApp[] = [
         label: 'Settings',
         icon: SettingsIcon,
         items: [
-            { title: 'Users', path: '/settings/users', permission: 'users:view' },
-            { title: 'Groups', path: '/settings/groups', permission: 'roles:manage' },
+            {
+                title: 'Users',
+                path: '/settings/users',
+                permission: 'users:view',
+                create: { path: '/settings/users?invite=1', permission: 'users:manage', label: 'Invite someone' },
+            },
+            {
+                title: 'Groups',
+                path: '/settings/groups',
+                permission: 'roles:manage',
+                create: { path: '/settings/groups/create', permission: 'roles:manage', label: 'New group' },
+            },
             { title: 'Audit log', path: '/settings/audit', permission: 'audit:view' },
         ],
     },
 ];
 
+type Can = (permission: string) => boolean;
+
+/** Whether the user holds the permission, or any of a list; no permission means everyone. */
+export function allows(permission: string | string[] | undefined, can: Can): boolean {
+    if (permission === undefined) {
+        return true;
+    }
+
+    return Array.isArray(permission) ? permission.some(can) : can(permission);
+}
+
 /** The apps with only the items the user may see; an app left with none is dropped. */
-export function visibleApps(menu: NavApp[], can: (permission: string) => boolean): NavApp[] {
+export function visibleApps(menu: NavApp[], can: Can): NavApp[] {
     return menu
-        .map((app) => ({ ...app, items: app.items.filter((item) => !item.permission || can(item.permission)) }))
+        .map((app) => ({ ...app, items: app.items.filter((item) => allows(item.permission, can)) }))
         .filter((app) => app.items.length > 0);
+}
+
+/** The item's quick-create link when the user may create there, else null. Only UI: the create page checks again. */
+export function createAction(item: NavItem, can: Can): NavCreate | null {
+    return item.create && allows(item.create.permission, can) ? item.create : null;
 }
 
 /** An app's items by sub-heading: the ungrouped ones first, then each group in menu order. A group with no items has no entry. */

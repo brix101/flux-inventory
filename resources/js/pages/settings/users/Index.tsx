@@ -1,6 +1,6 @@
-import { Form, router } from '@inertiajs/react';
+import { Form, router, usePage } from '@inertiajs/react';
 import { MailIcon, PlusIcon, UsersIcon } from 'lucide-react';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
 import { useConfirm } from '@/components/confirm-dialog';
@@ -27,6 +27,7 @@ import { Field, FieldError, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
 import { nextSort, visitList } from '@/lib/list-query';
+import { hasQueryFlag, withoutQueryParam } from '@/lib/query-flag';
 import type { Company, GroupSummary, Person } from '@/types';
 import type { Column, FilterDefinition, ListQuery, NumberedPage } from '@/types/list';
 
@@ -186,8 +187,27 @@ export default function UsersIndex({ company, users, filters, groups, invitation
     );
 }
 
+/**
+ * The Invite dialog. `?invite=1` (the sidebar's "+") opens it on arrival and is dropped from the URL at once, so a
+ * reload or the redirect back after sending doesn't open it again.
+ */
 function InviteDialog({ company }: { company: Company }) {
-    const [open, setOpen] = useState(false);
+    const { url } = usePage();
+    const asked = hasQueryFlag(url, 'invite');
+    const [open, setOpen] = useState(asked);
+    const [wasAsked, setWasAsked] = useState(asked);
+    // The flag leaves the URL right away, so clicking the "+" again while on this page sets it anew: open again.
+    if (asked !== wasAsked) {
+        setWasAsked(asked);
+        if (asked) {
+            setOpen(true);
+        }
+    }
+    useEffect(() => {
+        if (asked) {
+            router.replace({ url: withoutQueryParam(url, 'invite'), preserveState: true, preserveScroll: true });
+        }
+    }, [asked, url]);
 
     return (
         <Dialog open={open} onOpenChange={setOpen}>

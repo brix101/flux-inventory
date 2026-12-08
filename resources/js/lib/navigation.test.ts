@@ -2,8 +2,10 @@ import { SettingsIcon } from 'lucide-react';
 import { describe, expect, it } from 'vite-plus/test';
 
 import {
+    allows,
     apps,
     breadcrumbTrail,
+    createAction,
     findCurrent,
     groupItems,
     pathInCompany,
@@ -278,5 +280,348 @@ describe('navigation edge cases (tester)', () => {
 
         expect(apps.map((app) => app.items.length)).toEqual(counts);
         expect(counts.every((count) => count > 0)).toBe(true);
+    });
+});
+
+describe('createAction', () => {
+    const item = (title: string) => apps.flatMap((app) => app.items).find((entry) => entry.title === title)!;
+    const createPaths = (granted: string[]) =>
+        apps.flatMap((app) => app.items).map((entry) => [entry.title, createAction(entry, can(granted))?.path ?? null]);
+    const ana = can([
+        'products:view',
+        'products:create',
+        'catalog:edit',
+        'categories:view',
+        'categories:create',
+        'users:view',
+        'users:manage',
+        'roles:manage',
+    ]);
+
+    it('links each create page with the permission its handler checks', () => {
+        expect(
+            apps.flatMap((app) => app.items).flatMap((entry) => (entry.create ? [[entry.title, entry.create]] : [])),
+        ).toEqual([
+            ['Products', { path: '/products/create', permission: 'products:create', label: 'New product' }],
+            ['Categories', { path: '/categories/create', permission: 'categories:create', label: 'New category' }],
+            ['Units of measure', { path: '/units/create', permission: 'catalog:edit', label: 'New unit of measure' }],
+            ['Users', { path: '/settings/users?invite=1', permission: 'users:manage', label: 'Invite someone' }],
+            ['Groups', { path: '/settings/groups/create', permission: 'roles:manage', label: 'New group' }],
+        ]);
+    });
+
+    it('shows the "+" only on items with a create path', () => {
+        const all = createPaths([
+            'products:create',
+            'categories:create',
+            'catalog:edit',
+            'users:manage',
+            'roles:manage',
+        ]);
+
+        expect(all.filter(([, path]) => path === null).map(([title]) => title)).toEqual([
+            'Stock',
+            'Moves',
+            'Locations',
+            'Audit log',
+        ]);
+    });
+
+    it('needs the create permission, not the view one', () => {
+        expect(createAction(item('Products'), can(['products:view']))).toBeNull();
+        expect(createAction(item('Products'), can(['products:create']))?.path).toBe('/products/create');
+        expect(createAction(item('Units of measure'), can(['products:view', 'products:create']))).toBeNull();
+        expect(createAction(item('Units of measure'), can(['catalog:edit']))?.path).toBe('/units/create');
+        expect(createAction(item('Users'), can(['users:view']))).toBeNull();
+        expect(createAction(item('Users'), can(['users:manage']))?.path).toBe('/settings/users?invite=1');
+    });
+
+    it('gives an administrator and manager every "+"', () => {
+        expect(
+            apps
+                .flatMap((app) => app.items)
+                .filter((entry) => createAction(entry, ana))
+                .map((entry) => entry.title),
+        ).toEqual(['Products', 'Categories', 'Units of measure', 'Users', 'Groups']);
+    });
+
+    it('accepts any permission of a list', () => {
+        const entry = {
+            title: 'Contacts',
+            path: '/contacts',
+            create: { path: '/contacts/create', permission: ['customers:create', 'suppliers:create'], label: 'New' },
+        };
+
+        expect(createAction(entry, can(['suppliers:create']))?.path).toBe('/contacts/create');
+        expect(createAction(entry, can(['customers:create']))?.path).toBe('/contacts/create');
+        expect(createAction(entry, can(['customers:view', 'suppliers:view']))).toBeNull();
+    });
+
+    it('returns null for an item without a create path', () => {
+        expect(createAction(item('Audit log'), can(['audit:view']))).toBeNull();
+    });
+});
+
+describe('allows', () => {
+    it('means everyone without a permission, any of a list, and nobody for an empty list', () => {
+        expect(allows(undefined, can([]))).toBe(true);
+        expect(allows('a', can(['a']))).toBe(true);
+        expect(allows('a', can(['b']))).toBe(false);
+        expect(allows(['a', 'b'], can(['b']))).toBe(true);
+        expect(allows(['a', 'b'], can(['c']))).toBe(false);
+        expect(allows([], can(['a']))).toBe(false);
+    });
+});
+
+describe('visibleApps with permission lists', () => {
+    const menu: NavApp[] = [
+        {
+            key: 'contacts',
+            label: 'Contacts',
+            icon: SettingsIcon,
+            items: [
+                { title: 'Contacts', path: '/contacts', permission: ['customers:view', 'suppliers:view'] },
+                { title: 'Tags', path: '/tags', permission: ['customers:edit'] },
+            ],
+        },
+    ];
+
+    it('shows an item when the user holds any of its permissions', () => {
+        expect(visibleApps(menu, can(['suppliers:view']))[0].items.map((item) => item.title)).toEqual(['Contacts']);
+        expect(visibleApps(menu, can(['customers:view', 'customers:edit']))[0].items).toHaveLength(2);
+    });
+
+    it('drops the app when no item matches any permission', () => {
+        expect(visibleApps(menu, can(['products:view']))).toEqual([]);
+    });
+});
+
+describe('quick create with the seeded default groups (tester)', () => {
+    // Copied by hand from `DEFAULT_GROUPS` in src/access.rs (each group's own permissions; `implies` is followed by
+    // listing the implied keys in `holding`). Update these copies whenever a default group's permissions change there.
+    const groups: Record<string, string[]> = {
+        inventory_user: [
+            'dashboard:view',
+            'products:view',
+            'categories:view',
+            'locations:view',
+            'stock-levels:view',
+            'stock-movements:view',
+            'stock-movements:create',
+            'stock-movements:transfer',
+        ],
+        inventory_manager: [
+            'products:create',
+            'products:edit',
+            'products:delete',
+            'catalog:edit',
+            'categories:create',
+            'categories:edit',
+            'categories:delete',
+            'locations:create',
+            'locations:edit',
+            'locations:delete',
+            'stock-levels:edit',
+            'stock-movements:adjust',
+            'data:export',
+        ],
+        purchase_user: [
+            'dashboard:view',
+            'products:view',
+            'suppliers:view',
+            'suppliers:create',
+            'suppliers:edit',
+            'purchase-orders:view',
+            'purchase-orders:create',
+            'purchase-orders:edit',
+            'requisitions:view',
+            'requisitions:create',
+            'requisitions:edit',
+        ],
+        purchase_manager: [
+            'suppliers:delete',
+            'purchase-orders:approve',
+            'purchase-orders:receive',
+            'purchase-orders:cancel',
+            'requisitions:approve',
+            'requisitions:reject',
+            'requisitions:fulfill',
+            'requisitions:cancel',
+            'partners:edit',
+            'data:export',
+        ],
+        sales_own: [
+            'dashboard:view',
+            'products:view',
+            'customers:view',
+            'customers:create',
+            'customers:edit',
+            'pricelists:view',
+            'quotations:view',
+            'quotations:create',
+            'quotations:edit',
+            'quotations:send',
+            'quotations:confirm',
+            'quotations:cancel',
+        ],
+        sales_all: ['quotations:view-all'],
+        sales_manager: [
+            'customers:delete',
+            'pricelists:create',
+            'pricelists:edit',
+            'pricelists:delete',
+            'quotations:delete',
+            'partners:edit',
+            'data:export',
+        ],
+        settings_admin: [
+            'dashboard:view',
+            'users:view',
+            'users:manage',
+            'roles:manage',
+            'settings:view',
+            'settings:edit',
+            'audit:view',
+            'data:export',
+        ],
+    };
+    const holding = (...keys: string[]) => can(keys.flatMap((key) => groups[key]));
+    const plusTitles = (granted: (permission: string) => boolean) =>
+        visibleApps(apps, granted)
+            .flatMap((app) => app.items)
+            .filter((entry) => createAction(entry, granted))
+            .map((entry) => entry.title);
+    const entry = (title: string) => apps.flatMap((app) => app.items).find((item) => item.title === title)!;
+
+    it('gives no "+" for purchase or sales manager rights alone (partners:edit included)', () => {
+        expect(plusTitles(holding('purchase_user', 'purchase_manager'))).toEqual([]);
+        expect(plusTitles(holding('sales_own', 'sales_all', 'sales_manager'))).toEqual([]);
+    });
+
+    it('gives carl in Alpha (Sales all documents, Inventory User) no "+" anywhere, so none on Users or Groups', () => {
+        const carl = holding('sales_own', 'sales_all', 'inventory_user');
+
+        expect(plusTitles(carl)).toEqual([]);
+        expect(createAction(entry('Users'), carl)).toBeNull();
+        expect(createAction(entry('Groups'), carl)).toBeNull();
+        expect(
+            visibleApps(apps, carl)
+                .map((app) => app.key)
+                .includes('settings'),
+        ).toBe(false);
+    });
+
+    it('gives dana in Alpha (Inventory Manager, Purchase User) the catalog "+" but none in Settings', () => {
+        expect(plusTitles(holding('inventory_user', 'inventory_manager', 'purchase_user'))).toEqual([
+            'Products',
+            'Categories',
+            'Units of measure',
+        ]);
+    });
+
+    it('gives an Administrator only (no inventory group) the Users and Groups "+"', () => {
+        expect(plusTitles(holding('settings_admin'))).toEqual(['Users', 'Groups']);
+    });
+
+    it('gives ben in Beta (Administrator, Inventory Manager, Purchase Manager) every "+"', () => {
+        expect(plusTitles(holding('settings_admin', 'inventory_user', 'inventory_manager', 'purchase_user'))).toEqual([
+            'Products',
+            'Categories',
+            'Units of measure',
+            'Users',
+            'Groups',
+        ]);
+    });
+
+    it('never shows a "+" on an item the user cannot see', () => {
+        // A users:manage override without users:view: the Users item (and its "+") stays hidden.
+        expect(plusTitles(can(['users:manage']))).toEqual([]);
+    });
+
+    it('needs the exact create permission: neighbours and edit permissions are not enough', () => {
+        const editors = can(['products:view', 'products:edit', 'categories:view', 'categories:edit', 'users:view']);
+
+        expect(plusTitles(editors)).toEqual([]);
+    });
+
+    it('refuses an unknown permission and an empty list', () => {
+        const unknown = {
+            title: 'X',
+            path: '/x',
+            create: { path: '/x/create', permission: 'x:create', label: 'New x' },
+        };
+        const empty = { title: 'X', path: '/x', create: { path: '/x/create', permission: [], label: 'New x' } };
+        const everything = () => true;
+
+        expect(createAction(unknown, can(['products:create']))).toBeNull();
+        expect(createAction(empty, everything)).toBeNull();
+        expect(createAction({ title: 'X', path: '/x' }, everything)).toBeNull();
+    });
+
+    it('returns the item’s own create entry, unchanged', () => {
+        expect(createAction(entry('Products'), can(['products:create']))).toBe(entry('Products').create);
+    });
+
+    it('opens a page of the same menu item, in the company, with no company code in the path', () => {
+        for (const item of apps.flatMap((app) => app.items)) {
+            if (!item.create) {
+                continue;
+            }
+
+            expect(item.create.path.startsWith('/')).toBe(true);
+            expect(item.create.path.startsWith('//')).toBe(false);
+            expect(findCurrent(apps, `/alpha${item.create.path}`)?.item.title).toBe(item.title);
+            expect(item.create.label.trim()).not.toBe('');
+        }
+    });
+
+    it('names only permissions that exist in src/access.rs', () => {
+        const known = new Set([
+            ...Object.values(groups).flat(),
+            'customers:delete',
+            'suppliers:delete',
+            'pricelists:create',
+            'pricelists:edit',
+            'pricelists:delete',
+            'quotations:delete',
+            'purchase-orders:approve',
+            'purchase-orders:receive',
+            'purchase-orders:cancel',
+            'requisitions:approve',
+            'requisitions:reject',
+            'requisitions:fulfill',
+            'requisitions:cancel',
+        ]);
+        const named = apps
+            .flatMap((app) => app.items)
+            .flatMap((item) => [item.permission ?? [], item.create?.permission ?? []].flat());
+
+        expect(named.filter((permission) => !known.has(permission))).toEqual([]);
+    });
+});
+
+describe('allows edge cases (tester)', () => {
+    it('asks can() for each listed permission until one matches, and never for an empty string list', () => {
+        const asked: string[] = [];
+        const spy = (permission: string) => {
+            asked.push(permission);
+            return permission === 'b';
+        };
+
+        expect(allows(['a', 'b', 'c'], spy)).toBe(true);
+        expect(asked).toEqual(['a', 'b']);
+        expect(allows('', can(['a']))).toBe(false);
+    });
+
+    it('lets visibleApps treat a single-item list like the plain string', () => {
+        const menu = (permission: string | string[]): NavApp[] => [
+            { key: 'x', label: 'X', icon: SettingsIcon, items: [{ title: 'X', path: '/x', permission }] },
+        ];
+
+        expect(visibleApps(menu(['users:view']), can(['users:view']))).toEqual(
+            menu(['users:view']).map((app) => ({ ...app })),
+        );
+        expect(visibleApps(menu(['users:view']), can([]))).toEqual([]);
+        expect(visibleApps(menu([]), () => true)).toEqual([]);
     });
 });

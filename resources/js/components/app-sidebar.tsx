@@ -1,5 +1,5 @@
 import { Link, usePage } from '@inertiajs/react';
-import { CheckIcon, ChevronRightIcon } from 'lucide-react';
+import { CheckIcon, ChevronRightIcon, PlusIcon } from 'lucide-react';
 import { useState } from 'react';
 
 import { CompanySwitcher } from '@/components/company-switcher';
@@ -32,7 +32,17 @@ import {
 } from '@/components/ui/sidebar';
 import { useCan } from '@/hooks/use-can';
 import { useCurrentCompany } from '@/hooks/use-company';
-import { apps, dashboard, findCurrent, groupItems, pathInCompany, visibleApps, type NavApp } from '@/lib/navigation';
+import {
+    apps,
+    createAction,
+    dashboard,
+    findCurrent,
+    groupItems,
+    pathInCompany,
+    visibleApps,
+    type NavApp,
+} from '@/lib/navigation';
+import { cn } from '@/lib/utils';
 import { rememberSection, sectionStartsOpen, storedSection } from '@/lib/sidebar-sections';
 
 export function AppSidebar() {
@@ -69,6 +79,7 @@ export function AppSidebar() {
                                     companyCode={company.code}
                                     isCurrent={current?.app.key === app.key}
                                     currentPath={current?.item.path}
+                                    can={can}
                                 />
                             ))}
                         </SidebarMenu>
@@ -88,10 +99,11 @@ interface AppSectionProps {
     companyCode: string;
     isCurrent: boolean;
     currentPath?: string;
+    can: (permission: string) => boolean;
 }
 
 /** One app: a collapsible list of its pages, or in icon mode its icon opening a menu of them (on hover, click or keyboard). */
-function AppSection({ app, companyCode, isCurrent, currentPath }: AppSectionProps) {
+function AppSection({ app, companyCode, isCurrent, currentPath, can }: AppSectionProps) {
     const { state, isMobile } = useSidebar();
     const Icon = app.icon;
     const [open, setOpen] = useState(() => sectionStartsOpen(storedSection(app.key), isCurrent));
@@ -171,16 +183,38 @@ function AppSection({ app, companyCode, isCurrent, currentPath }: AppSectionProp
                                 <SidebarGroupLabel className="mt-2 h-6 px-2">{group}</SidebarGroupLabel>
                             </SidebarMenuSubItem>
                         ),
-                        ...items.map((item) => (
-                            <SidebarMenuSubItem key={item.path}>
-                                <SidebarMenuSubButton
-                                    isActive={item.path === currentPath}
-                                    render={<Link href={`/${companyCode}${item.path}`} />}
-                                >
-                                    <span>{item.title}</span>
-                                </SidebarMenuSubButton>
-                            </SidebarMenuSubItem>
-                        )),
+                        ...items.map((item) => {
+                            const create = createAction(item, can);
+                            const active = item.path === currentPath;
+
+                            return (
+                                <SidebarMenuSubItem key={item.path}>
+                                    <SidebarMenuSubButton
+                                        isActive={active}
+                                        className={cn(create && 'pr-8')}
+                                        render={<Link href={`/${companyCode}${item.path}`} />}
+                                    >
+                                        <span>{item.title}</span>
+                                    </SidebarMenuSubButton>
+                                    {create && (
+                                        <Link
+                                            href={`/${companyCode}${create.path}`}
+                                            aria-label={create.label}
+                                            title={create.label}
+                                            className={cn(
+                                                'absolute top-1 right-1 flex size-5 items-center justify-center rounded-md ring-sidebar-ring outline-hidden group-data-[collapsible=icon]:hidden focus-visible:ring-2 md:pointer-fine:opacity-0 md:pointer-fine:group-focus-within/menu-sub-item:opacity-100 md:pointer-fine:group-hover/menu-sub-item:opacity-100 [&>svg]:size-4',
+                                                // The active row (and a hovered one) is already sidebar-accent, so the "+" darkens on hover to stand out.
+                                                active
+                                                    ? 'text-sidebar-accent-foreground hover:bg-sidebar-foreground/10'
+                                                    : 'text-sidebar-foreground hover:bg-sidebar-foreground/10 hover:text-sidebar-accent-foreground',
+                                            )}
+                                        >
+                                            <PlusIcon />
+                                        </Link>
+                                    )}
+                                </SidebarMenuSubItem>
+                            );
+                        }),
                     ])}
                 </SidebarMenuSub>
             </CollapsibleContent>
