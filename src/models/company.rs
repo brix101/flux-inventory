@@ -4,7 +4,7 @@ use laravel::time::Timestamp;
 
 use crate::access::{self, Permission};
 use crate::audit::{Audited, Record};
-use crate::models::{Group, User};
+use crate::models::{Group, Location, User, Warehouse};
 
 #[model(route_key = "code")]
 pub struct Company {
@@ -22,6 +22,10 @@ pub struct Company {
     pub users: BelongsToMany<User, CompanyUser>,
     #[has_many]
     pub groups: HasMany<Group>,
+    #[has_many]
+    pub warehouses: HasMany<Warehouse>,
+    #[has_many]
+    pub locations: HasMany<Location>,
 }
 
 impl Audited for Company {

@@ -2,8 +2,10 @@ use laravel::db::Value;
 use laravel::model::{BelongsTo, Faker, HasMany, IntoCreate, create, factory, model};
 use laravel::numeric::Decimal;
 use laravel::time::Timestamp;
+use laravel::validation::invalid;
 
 use crate::audit::{Audited, Format, Record, current_company_id};
+use crate::money::round_half_up;
 
 /// Count, Weight, Volume or Length. Created by the migration and never edited.
 #[model]
@@ -47,6 +49,32 @@ impl Unit {
     pub const KG: i64 = 2;
     pub const LITRE: i64 = 3;
     pub const METRE: i64 = 4;
+
+    /// A quantity in `unit` as a quantity in the product's `stock_unit`, rounded half up to 3
+    /// decimals: 5 × Box of 100 is 500 pcs. Refused when the units are in different categories or
+    /// the result rounds to 0.
+    pub fn to_stock(quantity: &Decimal, unit: &Unit, stock_unit: &Unit) -> laravel::Result<Decimal> {
+        Unit::ensure_same_category(unit, stock_unit)?;
+        let converted = round_half_up(&(quantity * &unit.factor / &stock_unit.factor), 3);
+        if converted.is_zero() {
+            invalid!(quantity => format!("That is less than 0.001 {}.", stock_unit.name));
+        }
+        Ok(converted)
+    }
+
+    /// A price per `unit` as a cost per `stock_unit`, rounded half up to 4 decimals: 250.00 a Box
+    /// of 100 is 2.5000 a pcs.
+    pub fn price_to_stock(price: &Decimal, unit: &Unit, stock_unit: &Unit) -> laravel::Result<Decimal> {
+        Unit::ensure_same_category(unit, stock_unit)?;
+        Ok(round_half_up(&(price * &stock_unit.factor / &unit.factor), 4))
+    }
+
+    fn ensure_same_category(unit: &Unit, stock_unit: &Unit) -> laravel::Result<()> {
+        if unit.unit_category_id != stock_unit.unit_category_id {
+            invalid!(unit_id => format!("Pick a unit in the same category as {}.", stock_unit.name));
+        }
+        Ok(())
+    }
 }
 
 impl Audited for Unit {

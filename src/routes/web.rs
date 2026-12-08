@@ -3,8 +3,10 @@ use laravel::http::middleware::{PreventRequestForgery, Throttle, ValidateSignatu
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    categories, dashboard, home, invitation_logins, invitations, passwords, product_archives, product_company_archives,
-    product_exports, product_images, product_searches, product_settings, products, sessions, settings, units,
+    categories, dashboard, home, invitation_logins, invitations, location_archives, locations, passwords,
+    product_archives, product_company_archives, product_exports, product_images, product_searches, product_settings,
+    products, sessions, settings, stock_adjustments, stock_level_exports, stock_levels, stock_move_exports,
+    stock_moves, stock_receipts, stock_transfers, units, warehouse_archives, warehouses,
 };
 use crate::http::middleware::{ensure_company_member, record_audit_actor, redirect_inertia_guests};
 
@@ -77,6 +79,34 @@ pub fn routes(route: &mut Router) {
                 route.put("/units/{unit}", units::update);
                 route.delete("/units/{unit}", units::destroy);
 
+                route.get("/stock", stock_levels::index);
+                route
+                    .get("/stock/export", stock_level_exports::index)
+                    .middleware(exports_limit());
+                route.get("/stock/moves", stock_moves::index);
+                route
+                    .get("/stock/moves/export", stock_move_exports::index)
+                    .middleware(exports_limit());
+                route.post("/stock/receipts", stock_receipts::store);
+                route.post("/stock/adjustments", stock_adjustments::store);
+                route.post("/stock/transfers", stock_transfers::store);
+
+                route.get("/locations", locations::index);
+                route.get("/locations/create", locations::create);
+                route.post("/locations", locations::store);
+                route.get("/locations/{location}", locations::edit);
+                route.put("/locations/{location}", locations::update);
+                route.delete("/locations/{location}", locations::destroy);
+                route.post("/locations/{location}/archive", location_archives::store);
+                route.delete("/locations/{location}/archive", location_archives::destroy);
+
+                route.get("/warehouses/create", warehouses::create);
+                route.post("/warehouses", warehouses::store);
+                route.get("/warehouses/{warehouse}", warehouses::edit);
+                route.put("/warehouses/{warehouse}", warehouses::update);
+                route.post("/warehouses/{warehouse}/archive", warehouse_archives::store);
+                route.delete("/warehouses/{warehouse}/archive", warehouse_archives::destroy);
+
                 route.get("/settings/users", settings::users::index);
                 route
                     .get("/settings/users/export", settings::user_exports::index)
@@ -114,7 +144,7 @@ pub fn routes(route: &mut Router) {
         .without_middleware::<PreventRequestForgery>();
 }
 
-/// The four Excel exports share one count per user: each runs a query of up to 10,000 rows.
+/// The Excel exports share one count per user: each runs a query of up to 10,000 rows.
 fn exports_limit() -> Throttle {
     Throttle::per_minute(10).bucket("exports")
 }

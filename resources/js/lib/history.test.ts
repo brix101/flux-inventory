@@ -39,6 +39,14 @@ group('describe', () => {
         );
         expect(describe(entry('data.exported', 'company', 'Alpha Trading'))).toBe('exported a list from Alpha Trading');
     });
+
+    it('reads stock moves and archiving locations', () => {
+        expect(describe(entry('stock.received', 'stock_move'))).toBe('received stock of Hex bolt M8');
+        expect(describe(entry('stock.adjusted', 'stock_move'), false)).toBe('adjusted stock');
+        expect(describe(entry('stock.transferred', 'stock_move'))).toBe('transferred stock of Hex bolt M8');
+        expect(describe(entry('location.archived', 'location', 'WH/Shelf A'))).toBe('archived location WH/Shelf A');
+        expect(describe(entry('warehouse.restored', 'warehouse', 'North'))).toBe('restored warehouse North');
+    });
 });
 
 group('labels', () => {
@@ -55,7 +63,18 @@ group('labels', () => {
         ]) {
             expect(eventLabels[key]).toBeTruthy();
         }
-        for (const key of ['product', 'product_settings', 'category', 'unit']) {
+        for (const key of [
+            'stock.received',
+            'stock.adjusted',
+            'stock.transferred',
+            'location.archived',
+            'location.restored',
+            'warehouse.archived',
+            'warehouse.restored',
+        ]) {
+            expect(eventLabels[key]).toBeTruthy();
+        }
+        for (const key of ['product', 'product_settings', 'category', 'unit', 'stock_move', 'location', 'warehouse']) {
             expect(recordLabels[key]).toBeTruthy();
         }
     });

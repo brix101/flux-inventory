@@ -455,6 +455,7 @@ async fn each_companys_files_are_named_after_its_code_and_its_own_date(app: Appl
     let s = exporter().await?;
     let york = create!(Company::factory() { name: "York", code: "york", timezone: "America/New_York" }).await?;
     access::create_default_groups(&york).await?;
+    app::stock::create_main_warehouse(&york).await?;
     let yuri = create!(User::factory() { name: "Yuri York", email: "yuri@york.test" }).await?;
     join(&york, &yuri).await?;
     put_in_groups(&york, &yuri, &["inventory_manager", access::ADMINISTRATOR]).await?;
@@ -487,6 +488,7 @@ async fn formula_like_text_stays_text_in_every_column_of_every_export(app: Appli
     let s = two_companies().await?;
     let evil_owner = create!(Company::factory() { name: "=HYPERLINK(\"x\")", code: "evil" }).await?;
     access::create_default_groups(&evil_owner).await?;
+    app::stock::create_main_warehouse(&evil_owner).await?;
     let admin = create!(User::factory() { name: "=1+1", email: "+cmd@evil.test" }).await?;
     join(&s.alpha, &admin).await?;
     put_in_groups(&s.alpha, &admin, &["inventory_manager", access::ADMINISTRATOR]).await?;
@@ -834,6 +836,7 @@ async fn an_inactive_or_unknown_company_has_no_exports(app: Application) -> lara
     let root = create!(User::factory() { name: "Root", email: "root@super.test", is_super_admin: true }).await?;
     let closed = create!(Company::factory() { name: "Closed", code: "closed", is_active: false }).await?;
     access::create_default_groups(&closed).await?;
+    app::stock::create_main_warehouse(&closed).await?;
     join(&closed, &s.alpha_user).await?;
     put_in_groups(&closed, &s.alpha_user, &["inventory_manager", access::ADMINISTRATOR]).await?;
 

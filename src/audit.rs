@@ -350,6 +350,11 @@ pub fn act_as(user: &User) {
     context::add_hidden("audit.user_name", user.name.clone());
 }
 
+/// The signed-in user the entries of this request are written as; none for System work.
+pub fn actor_id() -> Option<i64> {
+    context::get_hidden("audit.user_id")
+}
+
 pub fn set_request(request_id: String, ip: IpAddr) {
     context::add_hidden("audit.request_id", request_id);
     context::add_hidden("audit.ip", ip.to_string());
@@ -643,6 +648,8 @@ pub const EVENTS: &[&str] = &[
     "group.changed",
     "invitation.accepted",
     "invitation.sent",
+    "location.archived",
+    "location.restored",
     "product.archived",
     "product.hidden",
     "product.image_changed",
@@ -650,8 +657,13 @@ pub const EVENTS: &[&str] = &[
     "product.image_removed",
     "product.restored",
     "product.shown",
+    "stock.adjusted",
+    "stock.received",
+    "stock.transferred",
     "user.access_changed",
     "user.joined",
+    "warehouse.archived",
+    "warehouse.restored",
 ];
 
 /// The record types the audit log can be filtered by. `lib/history.ts` has their labels.
@@ -660,10 +672,13 @@ pub const RECORD_TYPES: &[&str] = &[
     "company",
     "group",
     "invitation",
+    "location",
     "product",
     "product_settings",
+    "stock_move",
     "unit",
     "user",
+    "warehouse",
 ];
 
 /// The label people read for an event, as the History panel and the Audit log page show it
@@ -677,6 +692,8 @@ pub fn event_label(event: &str) -> &str {
         "group.changed" => "Group changed",
         "invitation.accepted" => "Invitation accepted",
         "invitation.sent" => "Invitation sent",
+        "location.archived" => "Location archived",
+        "location.restored" => "Location restored",
         "product.archived" => "Product archived",
         "product.hidden" => "Hidden in this company",
         "product.image_changed" => "Image changed",
@@ -684,8 +701,13 @@ pub fn event_label(event: &str) -> &str {
         "product.image_removed" => "Image removed",
         "product.restored" => "Product restored",
         "product.shown" => "Shown in this company",
+        "stock.adjusted" => "Stock adjusted",
+        "stock.received" => "Stock received",
+        "stock.transferred" => "Stock transferred",
         "user.access_changed" => "Access rights changed",
         "user.joined" => "Added to the company",
+        "warehouse.archived" => "Warehouse archived",
+        "warehouse.restored" => "Warehouse restored",
         other => other,
     }
 }
@@ -698,10 +720,13 @@ pub fn record_type_label(record_type: &str) -> &str {
         "company" => "Company",
         "group" => "Group",
         "invitation" => "Invitation",
+        "location" => "Location",
         "product" => "Product",
         "product_settings" => "Product settings",
+        "stock_move" => "Stock move",
         "unit" => "Unit",
         "user" => "User",
+        "warehouse" => "Warehouse",
         other => other,
     }
 }

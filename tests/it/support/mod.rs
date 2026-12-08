@@ -1,5 +1,6 @@
-use app::access;
-use app::models::{AuditLog, Company, CompanyUser, Group, GroupUser, Product, User};
+use app::models::{AuditLog, Company, CompanyUser, Group, GroupUser, Location, Product, StockMove, User, Warehouse};
+use app::stock::{self, NewMove};
+use app::{access, audit};
 use laravel::model::{create, joined, update};
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};
@@ -30,6 +31,8 @@ pub async fn two_companies() -> laravel::Result<TwoCompanies> {
         .await?;
     access::create_default_groups(&alpha).await?;
     access::create_default_groups(&beta).await?;
+    stock::create_main_warehouse(&alpha).await?;
+    stock::create_main_warehouse(&beta).await?;
 
     Ok(TwoCompanies {
         alpha,
@@ -93,11 +96,58 @@ pub async fn manager_of(company: &Company, name: &str, email: &str) -> laravel::
     Ok(user)
 }
 
-/// A third company, Gamma (code `gamma`), with its default groups and no members yet.
+/// A third company, Gamma (code `gamma`), with its default groups, its main warehouse and no
+/// members yet.
 pub async fn gamma() -> laravel::Result<Company> {
     let gamma = create!(Company::factory() { name: "Gamma", code: "gamma" }).await?;
     access::create_default_groups(&gamma).await?;
+    stock::create_main_warehouse(&gamma).await?;
     Ok(gamma)
+}
+
+/// The company's main warehouse, "Main warehouse" (`WH`).
+pub async fn main_warehouse(company: &Company) -> laravel::Result<Warehouse> {
+    Warehouse::query()
+        .filter(Warehouse::company_id.eq(company.id) & Warehouse::code.eq(Warehouse::MAIN_CODE))
+        .first_or_fail()
+        .await
+}
+
+/// The company's main location, "WH/Stock".
+pub async fn main_location(company: &Company) -> laravel::Result<Location> {
+    Location::main_of(company.id).await
+}
+
+/// A new active location named `name` in the company's `warehouse` ("WH/Shelf A").
+pub async fn location(company: &Company, warehouse: &Warehouse, name: &str) -> laravel::Result<Location> {
+    audit::transaction(async || {
+        create!(Location {
+            company_id: company.id,
+            warehouse_id: warehouse.id,
+            name: name,
+        })
+        .await
+    })
+    .await
+}
+
+/// Receives `quantity` of the product into `location` at `unit_cost` per stock unit, through the
+/// stock engine: `receive(&s.alpha, &bolt, &stock, "10", "12.50")`.
+pub async fn receive(
+    company: &Company,
+    product: &Product,
+    location: &Location,
+    quantity: &str,
+    unit_cost: &str,
+) -> laravel::Result<StockMove> {
+    let quantity = quantity.parse().expect("a quantity");
+    let unit_cost = unit_cost.parse().expect("a unit cost");
+    let moves = stock::apply(
+        company,
+        vec![NewMove::receipt(product.id, location.id, quantity, Some(unit_cost))],
+    )
+    .await?;
+    Ok(moves.into_iter().next().expect("one move"))
 }
 
 /// Switches the company to another currency.

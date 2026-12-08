@@ -474,6 +474,9 @@ async fn updated_at_and_untracked_columns_are_never_logged(app: Application) -> 
         "Currency",
         "Timezone",
         "Active",
+        // The main warehouse and its location, created with each company.
+        "Code",
+        "Warehouse",
     ];
     for log in AuditLog::query().get().await? {
         for field in &log.changes.0 {

@@ -136,7 +136,7 @@ Every test connection is pinned inside the test's own transaction (`refresh.rs`:
   1. runs 10 concurrent `stock::apply` transfers of 5 out of a location holding exactly 5, each in its own `task::spawn` (outside any transaction, so separate pooled connections). It checks that exactly one succeeds, the source ends at 0, the destination at 5, and there is one move;
   2. runs two concurrent two-product moves given in opposite order and checks both succeed (no deadlock);
   3. repeats 20 rounds.
-- `scripts/check-stock-locks.sh` creates a throwaway database (`flux_stock_locks`), migrates it with `DATABASE_URL=... laravel migrate:fresh`, runs `cargo test --test main stock_locks -- --ignored`, then drops the database.
+- `scripts/check-stock-locks.sh` creates a throwaway database (`flux_stock_locks`), migrates it with `DATABASE_URL=... laravel migrate:fresh`, runs `cargo test --test it stock_locks:: -- --ignored`, then drops the database.
 - It runs at wrap-up, not in CI until Sprint 18.
 
 ### What it deliberately leaves out
@@ -188,7 +188,7 @@ Nobody but A touches `web.rs`, `handlers/mod.rs`, `lib.rs`, `audit.rs`, `history
   - `GET /locations` → `locations::index`; `/locations/create`, `POST /locations`, `GET|PUT|DELETE /locations/{location}`, `POST|DELETE /locations/{location}/archive`
   - `/warehouses/create`, `POST /warehouses`, `GET|PUT /warehouses/{warehouse}`, `POST|DELETE /warehouses/{warehouse}/archive`
   - Both exports use `exports_limit()`.
-- **Rust:** the `stock::apply`, `NewMove`, `create_main_warehouse` and `totals` signatures above. Engine error keys are `quantity`, `product_id`, `from_location_id` and `to_location_id`. Handlers check their own form's location fields first. `Location::full_names(company_id) -> HashMap<i64, String>`.
+- **Rust:** the `stock::apply`, `NewMove`, `create_main_warehouse` and `totals` signatures above. Engine error keys are `quantity`, `product_id`, `from_location_id`, `to_location_id`, `unit_cost`, `reason` and `note`; `Unit::to_stock`/`price_to_stock` use `unit_id`. Part C names its form fields to match (`reason`, `note`, `unit_id`) and validates its own price field (a price per entered unit) before converting. Handlers check their own form's location fields first. `Location::full_names(company_id) -> HashMap<i64, String>`.
 - **Props:**
   - Product page: `stock?: { onHand?: string; forecast?: string; unit: string }`, `margin?: { amount: string; percent: string } | null`, `settings.averageCostLocked: boolean`.
   - Quantities are sent as `with_scale(3)` strings and costs as `with_scale(4)` strings.
@@ -207,4 +207,13 @@ Nobody but A touches `web.rs`, `handlers/mod.rs`, `lib.rs`, `audit.rs`, `history
 
 ## Changes after testing and review
 
-(none yet)
+Part A review (2026-12-08, reviewer + security, no blocking findings):
+- **Lock order now starts with locations:** `stock::apply` locks the move's locations `FOR SHARE` in id order and re-checks `active`, before the product locks. Archiving or deleting a location (Part B) locks the location `FOR UPDATE` first, then checks its levels, inside the same `audit::transaction`; archiving a warehouse locks its locations the same way. Otherwise a receipt and an archive could both commit and leave stock in an archived location.
+- **Only the stock engine writes `stock_levels`** (Sprint 16's reservations too, or they take the same settings-row lock); the negative-stock guarantee depends on every level write holding the company's `company_products` row `FOR UPDATE`.
+- **Callers of `stock::apply`:** pass every product of one operation in one call (the `product_id` lock order holds only within a call; Sprint 12 receipts). Sprint 17 (transfers between companies): calling `apply` for two companies on the same product in one transaction upgrades the product lock (FOR SHARE, then FOR UPDATE on the second company's first move) and can deadlock; lock products in id order up front or create the settings rows first.
+- **Size limits:** the engine refuses a quantity ≥ 10^11 and a unit cost ≥ 10^10 with a field error (not a 500); Part C's forms also cap them and limit the note to 1,000 characters.
+- **Product page history (Part D):** without `stock-movements:view`, `stock_move` entries are left out of the product page's History (otherwise sales users could rebuild stock per location from them); test with a `sales_own` user.
+- **Direct database writes:** Postgres rounds a value to the column's scale before any check or trigger sees it, so 1.2345 written straight to `quantity` is stored as 1.235, and a Service's move written straight to the table isn't refused either. The engine refuses both; the database refuses 0, negatives, no ends and the same location on both ends. No trigger (the engine is the only writer).
+- **Archived or hidden products:** the engine accepts them (a PO line for a product archived later must still be receivable in Sprint 12); the stock pickers (`/products/search?stocked=1`, Part C) leave out archived products and those hidden in the company.
+- **Kept from the developer:** stricter engine checks (a receipt has no source, a transfer both ends, an adjustment one end and a reason, Other needs a note, only a receipt has a cost); `warehouse.archived/restored` and `location.archived/restored` events; quantities shown as "10 pcs" in history; a database check that the main location stays active (Part B refuses it first with a field error); "Active: Yes" in created entries.
+- Known and accepted: the "Only 3 pcs available at WH/Stock" refusal tells a user who may transfer but not view stock levels how much is available (no default group has that mix).

@@ -68,6 +68,8 @@ pub async fn database() -> laravel::Result<()> {
 
     access::create_default_groups(&alpha).await?;
     access::create_default_groups(&beta).await?;
+    crate::stock::create_main_warehouse(&alpha).await?;
+    crate::stock::create_main_warehouse(&beta).await?;
 
     put_in_groups(&alpha, &ana, &[ADMINISTRATOR, "sales_manager", "inventory_user"]).await?;
     put_in_groups(&beta, &ana, &["sales_own", "inventory_user"]).await?;

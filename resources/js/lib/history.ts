@@ -12,6 +12,8 @@ export const eventLabels: Record<string, string> = {
     'group.changed': 'Group changed',
     'invitation.accepted': 'Invitation accepted',
     'invitation.sent': 'Invitation sent',
+    'location.archived': 'Location archived',
+    'location.restored': 'Location restored',
     'product.archived': 'Product archived',
     'product.hidden': 'Hidden in this company',
     'product.image_changed': 'Image changed',
@@ -19,8 +21,13 @@ export const eventLabels: Record<string, string> = {
     'product.image_removed': 'Image removed',
     'product.restored': 'Product restored',
     'product.shown': 'Shown in this company',
+    'stock.adjusted': 'Stock adjusted',
+    'stock.received': 'Stock received',
+    'stock.transferred': 'Stock transferred',
     'user.access_changed': 'Access rights changed',
     'user.joined': 'Added to the company',
+    'warehouse.archived': 'Warehouse archived',
+    'warehouse.restored': 'Warehouse restored',
 };
 
 /** Labels for the audit log's record filter; the keys match `audit::RECORD_TYPES`. */
@@ -29,10 +36,13 @@ export const recordLabels: Record<string, string> = {
     company: 'Company',
     group: 'Group',
     invitation: 'Invitation',
+    location: 'Location',
     product: 'Product',
     product_settings: 'Product settings',
+    stock_move: 'Stock move',
     unit: 'Unit',
     user: 'User',
+    warehouse: 'Warehouse',
 };
 
 const named: Record<string, string> = {
@@ -41,6 +51,10 @@ const named: Record<string, string> = {
     'group.changed': 'changed',
     'product.archived': 'archived',
     'product.restored': 'restored',
+    'location.archived': 'archived',
+    'location.restored': 'restored',
+    'warehouse.archived': 'archived',
+    'warehouse.restored': 'restored',
 };
 
 /** "created the group Sales: Manager", "invited ana@example.com", ... */
@@ -69,6 +83,12 @@ export function describe(entry: HistoryEntry, showRecord = true): string {
             return `removed the image${showRecord ? ` of product ${entry.recordLabel}` : ''}`;
         case 'product.image_failed':
             return `uploaded an image${showRecord ? ` for product ${entry.recordLabel}` : ''} that couldn't be processed`;
+        case 'stock.received':
+            return `received stock${showRecord ? ` of ${entry.recordLabel}` : ''}`;
+        case 'stock.adjusted':
+            return `adjusted stock${showRecord ? ` of ${entry.recordLabel}` : ''}`;
+        case 'stock.transferred':
+            return `transferred stock${showRecord ? ` of ${entry.recordLabel}` : ''}`;
         case 'data.exported':
             return `exported a list${showRecord ? ` from ${entry.recordLabel}` : ''}`;
         default:
