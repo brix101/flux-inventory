@@ -13,8 +13,14 @@ export interface SharedCompany {
     timezone: string;
 }
 
+/** The running server's Flux version (Cargo.toml's `version`). */
+export interface SharedApp {
+    version: string;
+}
+
 export interface SharedProps {
     name: string;
+    app: SharedApp;
     status: string | null;
     auth: { user: SharedUser | null; permissions: string[] };
     companies: SharedCompany[];

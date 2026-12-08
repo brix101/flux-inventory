@@ -16,6 +16,11 @@ struct SharedUser {
 }
 
 #[derive(Serialize)]
+struct SharedApp {
+    version: &'static str,
+}
+
+#[derive(Serialize)]
 struct SharedCompany {
     id: i64,
     name: String,
@@ -53,6 +58,9 @@ impl inertia::Middleware for HandleInertiaRequests {
 
         Ok(props! {
             name => laravel::config().app.name.clone(),
+            app => SharedApp {
+                version: env!("CARGO_PKG_VERSION"),
+            },
             status => request.session().ok().and_then(|session| session.get::<String>("status")),
             auth => props! {
                 user => user.map(|user| SharedUser {

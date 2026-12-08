@@ -5,6 +5,7 @@ mod support;
 
 mod access;
 mod api;
+mod app_version;
 mod audit;
 mod audit_shared;
 mod auth;
