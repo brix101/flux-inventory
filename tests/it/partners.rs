@@ -477,7 +477,8 @@ async fn the_page_sends_this_companys_settings(app: Application) -> laravel::Res
         .await
         .assert_inertia()
         .equals("settings.customerPaymentDays", 15)
-        .equals("settings.supplierPaymentDays", 45)
+        // Stored, but Acme is no supplier: terms of a role it doesn't have never show.
+        .equals("settings.supplierPaymentDays", Value::Null)
         .equals("can.editCustomerTerms", true)
         .equals("can.editSupplierTerms", false)
         // A customer only: sales managers hold customers:delete.

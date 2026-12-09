@@ -62,6 +62,85 @@ impl PartnerRole {
             PartnerRole::Supplier => Permission::SuppliersView,
         }
     }
+
+    /// The permission to give a contact this role, and to take it away.
+    pub fn create_permission(self) -> Permission {
+        match self {
+            PartnerRole::Customer => Permission::CustomersCreate,
+            PartnerRole::Supplier => Permission::SuppliersCreate,
+        }
+    }
+
+    /// The permission to hide a contact with this role in a company (Hide here).
+    pub fn delete_permission(self) -> Permission {
+        match self {
+            PartnerRole::Customer => Permission::CustomersDelete,
+            PartnerRole::Supplier => Permission::SuppliersDelete,
+        }
+    }
+}
+
+/// The roles a user may see in a company: customers with `customers:view`, suppliers with
+/// `suppliers:view`. The contact page, list, export, search and Audit log all decide by it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ViewableRoles {
+    pub customers: bool,
+    pub suppliers: bool,
+}
+
+impl ViewableRoles {
+    /// Both roles, as a super admin sees them.
+    pub const ALL: ViewableRoles = ViewableRoles {
+        customers: true,
+        suppliers: true,
+    };
+
+    pub async fn load(user: &User, company: &Company) -> laravel::Result<Self> {
+        Ok(ViewableRoles {
+            customers: access::allows(user, company, PartnerRole::Customer.view_permission()).await?,
+            suppliers: access::allows(user, company, PartnerRole::Supplier.view_permission()).await?,
+        })
+    }
+
+    pub fn allows(self, role: PartnerRole) -> bool {
+        match role {
+            PartnerRole::Customer => self.customers,
+            PartnerRole::Supplier => self.suppliers,
+        }
+    }
+
+    /// Whether the user may see some contacts.
+    pub fn any(self) -> bool {
+        self.customers || self.suppliers
+    }
+
+    /// Refuses (403) a user who may see neither role.
+    pub fn ensure_any(self) -> laravel::Result<()> {
+        laravel::abort_unless(self.any(), 403)
+    }
+
+    /// A condition on `partners`: the contacts these roles show (a contact that is both shows
+    /// with either). Neither gives nothing.
+    pub fn condition(self) -> Condition {
+        db::any(
+            [
+                self.customers.then(|| Partner::is_customer.eq(true)),
+                self.suppliers.then(|| Partner::is_supplier.eq(true)),
+            ]
+            .into_iter()
+            .flatten(),
+        )
+    }
+
+    pub fn roles(self) -> Vec<PartnerRole> {
+        [
+            self.customers.then_some(PartnerRole::Customer),
+            self.suppliers.then_some(PartnerRole::Supplier),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
+    }
 }
 
 /// Another contact already holding a tax id or email ([`Partner::find_duplicate`]).
@@ -158,37 +237,11 @@ impl Partner {
         Partner::query().when_some(except, |query, id| query.filter(Partner::id.ne(id)))
     }
 
-    /// A condition on `partners`: the contacts a company member may see, customers with
-    /// `customers:view` and suppliers with `suppliers:view` (a contact that is both shows with
-    /// either). Neither gives nothing.
-    pub fn visible_to(can_customers: bool, can_suppliers: bool) -> Condition {
-        db::any(
-            [
-                can_customers.then(|| Partner::is_customer.eq(true)),
-                can_suppliers.then(|| Partner::is_supplier.eq(true)),
-            ]
-            .into_iter()
-            .flatten(),
-        )
-    }
-
-    /// [`Partner::visible_to`] for `user`'s permissions in `company`.
-    pub async fn visible_for(user: &User, company: &Company) -> laravel::Result<Condition> {
-        Ok(Partner::visible_to(
-            access::allows(user, company, Permission::CustomersView).await?,
-            access::allows(user, company, Permission::SuppliersView).await?,
-        ))
-    }
-
     /// Whether `user` may see this contact in `company`: a customer with `customers:view`, a
-    /// supplier with `suppliers:view`.
+    /// supplier with `suppliers:view` ([`ViewableRoles`]).
     pub async fn can_view(&self, user: &User, company: &Company) -> laravel::Result<bool> {
-        for role in self.roles() {
-            if access::allows(user, company, role.view_permission()).await? {
-                return Ok(true);
-            }
-        }
-        Ok(false)
+        let viewable = ViewableRoles::load(user, company).await?;
+        Ok(self.roles().into_iter().any(|role| viewable.allows(role)))
     }
 
     /// Refuses (403) a user who may not see this contact in `company`. Every contact handler
@@ -308,16 +361,18 @@ impl CompanyPartner {
             .await
     }
 
-    /// Like [`CompanyPartner::for_company`], after locking the contact row until the transaction
-    /// ends, so two saves of the company's settings run one after the other and the second sees
-    /// the row the first created. Call it inside `audit::transaction`.
-    pub async fn locked_for(company_id: i64, partner_id: i64) -> laravel::Result<Option<CompanyPartner>> {
-        Partner::query()
+    /// The contact, locked until the transaction ends, and the company's row for it (as
+    /// [`CompanyPartner::for_company`]). Two saves of the company's settings run one after the
+    /// other and the second sees the row the first created; check access again on the returned
+    /// contact, which may have changed since the request loaded it. Call it inside
+    /// `audit::transaction`.
+    pub async fn locked_for(company_id: i64, partner_id: i64) -> laravel::Result<(Partner, Option<CompanyPartner>)> {
+        let partner = Partner::query()
             .filter(Partner::id.eq(partner_id))
             .lock_for_update()
             .first_or_fail()
             .await?;
-        CompanyPartner::for_company(company_id, partner_id).await
+        Ok((partner, CompanyPartner::for_company(company_id, partner_id).await?))
     }
 }
 
@@ -353,6 +408,14 @@ impl Audited for CompanyPartner {
         match (event, changed) {
             (ModelEvent::Created | ModelEvent::Updated, ["active"]) if self.active => Some("partner.shown"),
             (ModelEvent::Created | ModelEvent::Updated, ["active"]) => Some("partner.hidden"),
+            _ => None,
+        }
+    }
+
+    /// Empty terms and 0 days both mean due at once, and read the same.
+    fn display_empty(column: &'static str) -> Option<&'static str> {
+        match column {
+            "customer_payment_days" | "supplier_payment_days" => Some("Due at once"),
             _ => None,
         }
     }

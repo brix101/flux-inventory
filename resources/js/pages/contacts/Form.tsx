@@ -8,6 +8,7 @@ import { RecordHeader } from '@/components/record/record-header';
 import { RecordPage } from '@/components/record/record-page';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { DecimalInput } from '@/components/fields/decimal-input';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Field, FieldDescription, FieldError, FieldLabel, FieldLegend, FieldSet } from '@/components/ui/field';
@@ -41,6 +42,13 @@ interface PartnerData {
     owner_company_id: number | null;
 }
 
+/** This company's settings as the card edits them: days as text, `''` for due at once. */
+interface SettingsData {
+    customer_payment_days: string;
+    supplier_payment_days: string;
+    notes: string;
+}
+
 const ROLES: { role: PartnerRole; field: 'is_customer' | 'is_supplier'; label: string; hint: string }[] = [
     { role: 'customer', field: 'is_customer', label: 'Customer', hint: 'You sell to them.' },
     { role: 'supplier', field: 'is_supplier', label: 'Supplier', hint: 'You buy from them.' },
@@ -71,6 +79,21 @@ function formData(partner: PartnerDetail | null, role: PartnerRole | null): Part
     };
 }
 
+function settingsData(settings: PartnerSettings | null): SettingsData {
+    return {
+        customer_payment_days: settings?.customerPaymentDays?.toString() ?? '',
+        supplier_payment_days: settings?.supplierPaymentDays?.toString() ?? '',
+        notes: settings?.notes ?? '',
+    };
+}
+
+/** The fields of `data` that differ from `stored`. */
+function changedFields(data: SettingsData, stored: SettingsData): Partial<SettingsData> {
+    return Object.fromEntries(
+        Object.entries(data).filter(([field, value]) => value !== stored[field as keyof SettingsData]),
+    );
+}
+
 /** The role a new contact starts with: the one asked for, else the only one the user may create. */
 function startingRole({ role, can }: Props): PartnerRole | null {
     if (role) return role;
@@ -80,7 +103,7 @@ function startingRole({ role, can }: Props): PartnerRole | null {
 }
 
 export default function ContactForm(props: Props) {
-    const { company, partner, can } = props;
+    const { company, partner, settings, can } = props;
     const base = `/${company.code}/contacts`;
     const title = partner ? partner.name : 'New contact';
 
@@ -90,10 +113,23 @@ export default function ContactForm(props: Props) {
                 header={
                     <RecordHeader
                         title={title}
-                        description={partner && <ContactStatus partner={partner} />}
+                        description={
+                            partner && <ContactStatus partner={partner} settings={settings} company={company} />
+                        }
                         actions={
-                            partner &&
-                            can.editShared && <ArchiveToggle url={`${base}/${partner.id}/archive`} partner={partner} />
+                            partner && (
+                                <>
+                                    {can.hide && settings && (
+                                        <HideToggle
+                                            url={`${base}/${partner.id}/company-archive`}
+                                            {...{ partner, settings, company }}
+                                        />
+                                    )}
+                                    {can.editShared && (
+                                        <ArchiveToggle url={`${base}/${partner.id}/archive`} partner={partner} />
+                                    )}
+                                </>
+                            )
                         }
                     />
                 }
@@ -107,19 +143,29 @@ export default function ContactForm(props: Props) {
 }
 
 function Cards(props: Props & { base: string }) {
-    const { partner, can } = props;
+    const { partner, settings, can } = props;
     const form = useForm<PartnerData>(formData(partner, startingRole(props)));
-    useUnsavedChanges(form.isDirty);
+    const settingsForm = useForm<SettingsData>(settingsData(settings));
+    useUnsavedChanges(form.isDirty || settingsForm.isDirty);
+
+    // A role given back brings back the terms kept for it: show them unless the card is being edited.
+    const resyncSettings = (saved: PartnerSettings | null) => {
+        if (settingsForm.isDirty) return;
+        const data = settingsData(saved);
+        settingsForm.setDefaults(data);
+        settingsForm.setData(data);
+    };
 
     return (
         <>
-            <ContactCard {...props} form={form} editable={partner ? can.editShared : true} />
-            {/* This company's settings card (terms, notes) comes below, with its own Save. */}
+            <ContactCard {...props} form={form} editable={partner ? can.editShared : true} onSaved={resyncSettings} />
+            {partner && settings && <SettingsCard {...props} partner={partner} form={settingsForm} />}
         </>
     );
 }
 
 type ContactFormHandle = ReturnType<typeof useForm<PartnerData>>;
+type SettingsFormHandle = ReturnType<typeof useForm<SettingsData>>;
 
 function ContactCard({
     company,
@@ -128,7 +174,13 @@ function ContactCard({
     base,
     form,
     editable,
-}: Props & { base: string; form: ContactFormHandle; editable: boolean }) {
+    onSaved,
+}: Props & {
+    base: string;
+    form: ContactFormHandle;
+    editable: boolean;
+    onSaved: (settings: PartnerSettings | null) => void;
+}) {
     const confirm = useConfirm();
     // On a contact, changing a role needs the permission to add that kind of contact.
     const lockedRoles = ROLES.filter(({ role }) => !can.create[role]);
@@ -151,9 +203,11 @@ function ContactCard({
             preserveScroll: true,
             // The server tidies what was typed (a lowercase email, blanks cleared): start again from it.
             onSuccess: (page) => {
-                const saved = formData((page.props as unknown as Props).partner, null);
+                const props = page.props as unknown as Props;
+                const saved = formData(props.partner, null);
                 form.setDefaults(saved);
                 form.setData(saved);
+                onSaved(props.settings);
             },
         });
     };
@@ -290,6 +344,155 @@ function ContactCard({
     );
 }
 
+/** When the terms start counting, and who may change them when the user can't. */
+function termsHint(after: string, editable: boolean, role: string) {
+    const hint = `Days after ${after}, up to 365. Empty: due at once.`;
+    return editable ? hint : `${hint} Only users who may edit ${role} change it.`;
+}
+
+function SettingsCard({
+    company,
+    partner,
+    settings,
+    can,
+    base,
+    form,
+}: Props & { partner: PartnerDetail; base: string; form: SettingsFormHandle }) {
+    const editable = can.editCustomerTerms || can.editSupplierTerms;
+
+    const submit = (event: React.FormEvent) => {
+        event.preventDefault();
+        // Only what changed: a field left out keeps what's stored, such as the terms of a role the
+        // contact doesn't have now (the card hides them, so its form may not hold them).
+        const stored = settingsData(settings);
+        form.transform((data) => changedFields(data, stored));
+        form.put(`${base}/${partner.id}/settings`, {
+            preserveScroll: true,
+            // The contact form is on the same page, so these errors come back under their own name.
+            errorBag: 'settings',
+            // Field errors show on the card; a refusal (403) has no field, so it shows as a toast.
+            onError: (errors) => {
+                if (!Object.keys(errors).some((field) => field in form.data)) showError(errors);
+            },
+            // The server tidies what was typed (notes trimmed): start again from what it saved.
+            onSuccess: (page) => {
+                const saved = settingsData((page.props as unknown as Props).settings);
+                form.setDefaults(saved);
+                form.setData(saved);
+            },
+        });
+    };
+
+    return (
+        <Card className={ROOMY_CARD}>
+            <CardHeader className={ROOMY_HEADER}>
+                <CardTitle className="flex flex-wrap items-center gap-2">
+                    {company.name} settings
+                    <Badge variant="outline">{company.name} only</Badge>
+                    {!editable && (
+                        <Badge variant="outline">
+                            <LockIcon data-icon="inline-start" />
+                            View only
+                        </Badge>
+                    )}
+                </CardTitle>
+                <CardDescription>
+                    Payment terms and notes for {company.name}. Other companies keep their own.
+                </CardDescription>
+            </CardHeader>
+            <form onSubmit={submit}>
+                <fieldset disabled={!editable} className="contents">
+                    <CardContent className="flex flex-col gap-6">
+                        {(partner.isCustomer || partner.isSupplier) && (
+                            <div className="grid gap-4 md:grid-cols-2">
+                                {partner.isCustomer && (
+                                    <DaysField
+                                        id="customer_payment_days"
+                                        label="Customer payment terms"
+                                        hint={termsHint(
+                                            'a sales order is confirmed',
+                                            can.editCustomerTerms,
+                                            'customers',
+                                        )}
+                                        editable={can.editCustomerTerms}
+                                        form={form}
+                                    />
+                                )}
+                                {partner.isSupplier && (
+                                    <DaysField
+                                        id="supplier_payment_days"
+                                        label="Supplier payment terms"
+                                        hint={termsHint(
+                                            'a purchase order is approved',
+                                            can.editSupplierTerms,
+                                            'suppliers',
+                                        )}
+                                        editable={can.editSupplierTerms}
+                                        form={form}
+                                    />
+                                )}
+                            </div>
+                        )}
+                        <Field data-invalid={!!form.errors.notes}>
+                            <FieldLabel htmlFor="settings_notes">Notes</FieldLabel>
+                            <Textarea
+                                id="settings_notes"
+                                value={form.data.notes}
+                                onChange={(event) => form.setData('notes', event.target.value)}
+                                aria-invalid={!!form.errors.notes || undefined}
+                                maxLength={2000}
+                                rows={3}
+                            />
+                            <FieldDescription>Only {company.name} sees these.</FieldDescription>
+                            <FieldError>{form.errors.notes}</FieldError>
+                        </Field>
+                    </CardContent>
+                </fieldset>
+                {editable && (
+                    <CardFooter className={ROOMY_FOOTER}>
+                        <Button type="submit" disabled={form.processing || !form.isDirty}>
+                            Save {company.name} settings
+                        </Button>
+                    </CardFooter>
+                )}
+            </form>
+        </Card>
+    );
+}
+
+function DaysField({
+    id,
+    label,
+    hint,
+    editable,
+    form,
+}: {
+    id: 'customer_payment_days' | 'supplier_payment_days';
+    label: string;
+    hint: string;
+    editable: boolean;
+    form: SettingsFormHandle;
+}) {
+    return (
+        <Field data-invalid={!!form.errors[id]}>
+            <FieldLabel htmlFor={id}>{label}</FieldLabel>
+            <DecimalInput
+                id={id}
+                scale={0}
+                maxLength={3}
+                after="days"
+                value={form.data[id]}
+                onChange={(value) => form.setData(id, value)}
+                aria-invalid={!!form.errors[id] || undefined}
+                placeholder="Due at once"
+                readOnly={!editable}
+            />
+            <FieldDescription>{hint}</FieldDescription>
+            <FieldError>{form.errors[id]}</FieldError>
+        </Field>
+    );
+}
+
 function OwnerField({ partner, form }: { partner: PartnerDetail; form: ContactFormHandle }) {
     const { companies } = usePage<SharedProps>().props;
     // The owner may be a company that's no longer active, which the shared list leaves out.
@@ -317,12 +520,21 @@ function OwnerField({ partner, form }: { partner: PartnerDetail; form: ContactFo
     );
 }
 
-function ContactStatus({ partner }: { partner: PartnerDetail }) {
+function ContactStatus({
+    partner,
+    settings,
+    company,
+}: {
+    partner: PartnerDetail;
+    settings: PartnerSettings | null;
+    company: Company;
+}) {
     return (
         <span className="flex flex-wrap items-center gap-2">
             {partner.isCustomer && <Badge variant="secondary">Customer</Badge>}
             {partner.isSupplier && <Badge variant="secondary">Supplier</Badge>}
             {!partner.active && <Badge variant="outline">Archived in every company</Badge>}
+            {settings && !settings.active && <Badge variant="outline">Hidden in {company.name}</Badge>}
         </span>
     );
 }
@@ -358,6 +570,50 @@ function ArchiveToggle({ url, partner }: { url: string; partner: PartnerDetail }
     return (
         <Button type="button" variant="outline" onClick={toggle}>
             {partner.active ? 'Archive' : 'Restore'}
+        </Button>
+    );
+}
+
+function HideToggle({
+    url,
+    partner,
+    settings,
+    company,
+}: {
+    url: string;
+    partner: PartnerDetail;
+    settings: PartnerSettings;
+    company: Company;
+}) {
+    const confirm = useConfirm();
+
+    const toggle = async () => {
+        const confirmed = await confirm(
+            settings.active
+                ? {
+                      title: `Hide ${partner.name} in ${company.name}?`,
+                      description:
+                          'It leaves this company’s contact lists, search and pickers only. Other companies still see it, and it still opens here.',
+                      confirmLabel: 'Hide here',
+                  }
+                : {
+                      title: `Show ${partner.name} in ${company.name} again?`,
+                      description: 'It comes back in this company’s contact lists, search and pickers.',
+                      confirmLabel: 'Show here',
+                  },
+        );
+        if (!confirmed) return;
+        const options = { preserveScroll: true, onError: showError };
+        if (settings.active) {
+            router.post(url, {}, options);
+        } else {
+            router.delete(url, options);
+        }
+    };
+
+    return (
+        <Button type="button" variant="outline" onClick={toggle}>
+            {settings.active ? 'Hide here' : 'Show here'}
         </Button>
     );
 }

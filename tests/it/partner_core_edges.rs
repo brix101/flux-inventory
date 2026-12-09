@@ -7,7 +7,7 @@ use crate::support::{
     two_companies,
 };
 use app::audit;
-use app::models::{AuditLog, Company, CompanyPartner, Partner, User};
+use app::models::{AuditLog, Company, CompanyPartner, Partner, User, ViewableRoles};
 use laravel::db;
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
@@ -200,14 +200,14 @@ async fn a_super_admin_sees_every_contact_and_a_member_without_groups_none(_app:
 
     let admin = create!(User::factory() { name: "Sam Super", email: "sam@super.test", is_super_admin: true }).await?;
     assert_eq!(
-        names(Partner::visible_for(&admin, &s.alpha).await?).await?,
+        names(ViewableRoles::load(&admin, &s.alpha).await?.condition()).await?,
         ["Acme Builders", "Apex Steel"]
     );
     assert!(apex.ensure_can_view(&admin, &s.alpha).await.is_ok());
 
     // `two_companies` members belong to no group.
     assert!(
-        names(Partner::visible_for(&s.alpha_user, &s.alpha).await?)
+        names(ViewableRoles::load(&s.alpha_user, &s.alpha).await?.condition())
             .await?
             .is_empty()
     );
@@ -231,7 +231,7 @@ async fn a_buyer_without_customer_view_sees_a_both_roles_contact_only_as_a_suppl
 
     let buyer = member_in(&s.alpha, "Pat Purchase", "pat@buyer.test", &["purchase_user"]).await?;
     assert_eq!(
-        names(Partner::visible_for(&buyer, &s.alpha).await?).await?,
+        names(ViewableRoles::load(&buyer, &s.alpha).await?.condition()).await?,
         ["Apex Steel", "Unified Hardware"]
     );
     assert!(unified.can_view(&buyer, &s.alpha).await?);
@@ -279,7 +279,15 @@ async fn a_hidden_contact_is_hidden_only_where_it_was_hidden(_app: Application) 
     assert!(names(Partner::hidden_in(s.alpha.id)).await?.is_empty());
     // Combines with the role condition.
     assert_eq!(
-        names(Partner::visible_to(true, false) & !Partner::hidden_in(gamma.id)).await?,
+        names(
+            ViewableRoles {
+                customers: true,
+                suppliers: false
+            }
+            .condition()
+                & !Partner::hidden_in(gamma.id)
+        )
+        .await?,
         ["Bayview Condo"]
     );
 
@@ -478,7 +486,8 @@ async fn clearing_terms_and_hiding_with_terms_read_plainly(_app: Application) ->
     assert_eq!(latest.changes.0.len(), 1);
     assert_eq!(latest.changes.0[0].field, "Customer payment terms");
     assert_eq!(latest.changes.0[0].old.as_deref(), Some("30 days"));
-    assert_eq!(latest.changes.0[0].new, None);
+    // Empty terms mean due at once, and say so.
+    assert_eq!(latest.changes.0[0].new.as_deref(), Some("Due at once"));
 
     // Hiding together with another change is an ordinary update listing both.
     let mut row = CompanyPartner::for_company(s.beta.id, acme.id).await?.expect("a row");

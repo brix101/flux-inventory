@@ -6,7 +6,7 @@ use crate::support::{
 };
 use app::access::{self, DEFAULT_GROUPS, Permission};
 use app::audit;
-use app::models::{AuditLog, Company, CompanyPartner, GroupPermission, Partner, User};
+use app::models::{AuditLog, Company, CompanyPartner, GroupPermission, Partner, User, ViewableRoles};
 use laravel::db;
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
@@ -455,23 +455,46 @@ async fn a_member_sees_the_roles_their_permissions_cover(_app: Application) -> l
     customer_and_supplier(&s.beta, "Unified Hardware").await?;
 
     assert_eq!(
-        ids(Partner::visible_to(true, false)).await?,
+        ids(ViewableRoles {
+            customers: true,
+            suppliers: false
+        }
+        .condition())
+        .await?,
         ["Acme Builders", "Unified Hardware"]
     );
     assert_eq!(
-        ids(Partner::visible_to(false, true)).await?,
+        ids(ViewableRoles {
+            customers: false,
+            suppliers: true
+        }
+        .condition())
+        .await?,
         ["Apex Steel", "Unified Hardware"]
     );
     assert_eq!(
-        ids(Partner::visible_to(true, true)).await?,
+        ids(ViewableRoles {
+            customers: true,
+            suppliers: true
+        }
+        .condition())
+        .await?,
         ["Acme Builders", "Apex Steel", "Unified Hardware"]
     );
-    assert!(ids(Partner::visible_to(false, false)).await?.is_empty());
+    assert!(
+        ids(ViewableRoles {
+            customers: false,
+            suppliers: false
+        }
+        .condition())
+        .await?
+        .is_empty()
+    );
 
     // Sales: own documents has customers:view and no suppliers:view.
     put_in_groups(&s.alpha, &s.alpha_user, &["sales_own"]).await?;
     assert_eq!(
-        ids(Partner::visible_for(&s.alpha_user, &s.alpha).await?).await?,
+        ids(ViewableRoles::load(&s.alpha_user, &s.alpha).await?.condition()).await?,
         ["Acme Builders", "Unified Hardware"]
     );
 

@@ -1,4 +1,4 @@
-import { LayoutDashboardIcon, PackageIcon, SettingsIcon, type LucideIcon } from 'lucide-react';
+import { ContactRoundIcon, LayoutDashboardIcon, PackageIcon, SettingsIcon, type LucideIcon } from 'lucide-react';
 
 /** A menu page. `path` is relative to the company (`/settings/users`). */
 export interface NavItem {
@@ -86,6 +86,23 @@ export const apps: NavApp[] = [
                 permission: 'locations:view',
                 group: 'Configuration',
                 aliases: ['/warehouses'],
+            },
+        ],
+    },
+    {
+        key: 'contacts',
+        label: 'Contacts',
+        icon: ContactRoundIcon,
+        items: [
+            {
+                title: 'Contacts',
+                path: '/contacts',
+                permission: ['customers:view', 'suppliers:view'],
+                create: {
+                    path: '/contacts/create',
+                    permission: ['customers:create', 'suppliers:create'],
+                    label: 'New contact',
+                },
             },
         ],
     },

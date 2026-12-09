@@ -30,6 +30,15 @@ describe('acceptsDecimal', () => {
         }
     });
 
+    it('takes whole numbers only for scale 0, without a dot', () => {
+        for (const text of ['', '0', '30', '365']) {
+            expect(acceptsDecimal(text, 0), text).toBe(true);
+        }
+        for (const text of ['30.', '.', '.5', '3.0', '-1', '1e3']) {
+            expect(acceptsDecimal(text, 0), text).toBe(false);
+        }
+    });
+
     it('refuses more whole digits than the column holds', () => {
         expect(acceptsDecimal('999999999999', 2)).toBe(true);
         expect(acceptsDecimal('9999999999999', 2)).toBe(false);

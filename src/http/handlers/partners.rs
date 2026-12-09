@@ -1,7 +1,10 @@
 //! Contacts: the shared details every company sees (name, tax id, email, phone, address, roles).
 //! This company's terms and notes are `partner_settings`; archiving is `partner_archives`.
 
+use std::collections::HashMap;
+
 use laravel::auth::Authenticated;
+use laravel::db::{self, Condition};
 use laravel::http::Method;
 use laravel::inertia::{self, Page, props};
 use laravel::model::{create, update};
@@ -11,7 +14,8 @@ use serde::Serialize;
 
 use crate::access::Permission;
 use crate::audit;
-use crate::models::{Company, CompanyName, CompanyPartner, CompanyPolicy, Partner, PartnerRole, User};
+use crate::list::{page_size, search_term};
+use crate::models::{Company, CompanyName, CompanyPartner, CompanyPolicy, Partner, PartnerRole, User, ViewableRoles};
 use crate::unique::explain_unique_violation;
 
 #[laravel::input]
@@ -134,12 +138,14 @@ struct PartnerSettings {
 }
 
 impl PartnerSettings {
-    fn new(row: Option<CompanyPartner>) -> Self {
+    /// The terms of a role the contact no longer has stay stored but are sent as `null`, so they
+    /// show again if it gets the role back.
+    fn new(row: Option<CompanyPartner>, partner: &Partner) -> Self {
         match row {
             Some(row) => PartnerSettings {
                 active: row.active,
-                customer_payment_days: row.customer_payment_days,
-                supplier_payment_days: row.supplier_payment_days,
+                customer_payment_days: row.customer_payment_days.filter(|_| partner.is_customer),
+                supplier_payment_days: row.supplier_payment_days.filter(|_| partner.is_supplier),
                 notes: row.notes,
             },
             None => PartnerSettings {
@@ -165,13 +171,13 @@ impl CreateAbilities {
             customer: user
                 .can(
                     CompanyPolicy::allows,
-                    (company, &create_permission(PartnerRole::Customer)),
+                    (company, &PartnerRole::Customer.create_permission()),
                 )
                 .await?,
             supplier: user
                 .can(
                     CompanyPolicy::allows,
-                    (company, &create_permission(PartnerRole::Supplier)),
+                    (company, &PartnerRole::Supplier.create_permission()),
                 )
                 .await?,
         })
@@ -196,26 +202,11 @@ struct Abilities {
     change_owner: bool,
 }
 
-/// The permission to give a contact this role, and to take it away.
-fn create_permission(role: PartnerRole) -> Permission {
-    match role {
-        PartnerRole::Customer => Permission::CustomersCreate,
-        PartnerRole::Supplier => Permission::SuppliersCreate,
-    }
-}
-
-fn delete_permission(role: PartnerRole) -> Permission {
-    match role {
-        PartnerRole::Customer => Permission::CustomersDelete,
-        PartnerRole::Supplier => Permission::SuppliersDelete,
-    }
-}
-
 async fn abilities(user: &User, company: &Company, partner: Option<&Partner>) -> laravel::Result<Abilities> {
     let can = async |permission: Permission| user.can(CompanyPolicy::allows, (company, &permission)).await;
     let mut hide = partner.is_some();
     for role in partner.map(Partner::roles).unwrap_or_default() {
-        hide = hide && can(delete_permission(role)).await?;
+        hide = hide && can(role.delete_permission()).await?;
     }
     Ok(Abilities {
         create: CreateAbilities::load(user, company).await?,
@@ -227,8 +218,234 @@ async fn abilities(user: &User, company: &Company, partner: Option<&Partner>) ->
     })
 }
 
-pub async fn index(_user: Authenticated<User>, _company: Company) -> laravel::Result<Page> {
-    Err(laravel::abort(404))
+/// The Contacts list's search, filters, sort and page size, in the URL.
+#[laravel::query]
+#[derive(Serialize)]
+pub struct PartnerFilters {
+    /// Cut to [`crate::list::MAX_SEARCH_CHARS`] by [`search_term`], never dropped.
+    search: Option<String>,
+    #[validate(one_of("customer", "supplier"))]
+    role: Option<String>,
+    #[validate(one_of("active", "hidden", "archived", "all"))]
+    status: Option<String>,
+    #[validate(one_of("name", "-name"))]
+    sort: Option<String>,
+    #[validate(one_of("25", "50", "100"))]
+    per_page: Option<u64>,
+}
+
+/// A row of the Contacts list (`PartnerRow` in `types/contacts.ts`).
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PartnerRow {
+    id: i64,
+    name: String,
+    roles: Vec<PartnerRole>,
+    tax_id: Option<String>,
+    email: Option<String>,
+    phone: Option<String>,
+    /// The owning company's name.
+    owner: String,
+    status: PartnerStatus,
+}
+
+/// A contact's status here: archived for every company, hidden in this one, or active.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum PartnerStatus {
+    Active,
+    Hidden,
+    Archived,
+}
+
+impl PartnerStatus {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            PartnerStatus::Active => "Active",
+            PartnerStatus::Hidden => "Hidden here",
+            PartnerStatus::Archived => "Archived",
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct RoleOption {
+    value: PartnerRole,
+    label: &'static str,
+}
+
+/// Contacts: the shared customers and suppliers, only the roles the user may view, with this
+/// company's Hide here.
+pub async fn index(
+    user: Authenticated<User>,
+    company: Company,
+    Query(filters): Query<PartnerFilters>,
+) -> laravel::Result<Page> {
+    let viewable = ViewableRoles::load(&user, &company).await?;
+    viewable.ensure_any()?;
+
+    let page = query(&company, &filters, viewable)
+        .paginate(page_size(filters.per_page))
+        .await?
+        .on_each_side(1);
+    let rows = Rows::load(&company, page.items()).await?;
+    let partners = page
+        .appends(&filters)
+        // Relative links, so they never carry the request's Host header.
+        .with_path(format!("/{}/contacts", company.code))
+        .map(|partner| rows.row(partner));
+
+    let can_create = CreateAbilities::load(&user, &company).await?;
+    let roles: Vec<RoleOption> = viewable
+        .roles()
+        .into_iter()
+        .map(|role| RoleOption {
+            value: role,
+            label: role.label(),
+        })
+        .collect();
+
+    Ok(inertia::render(
+        "contacts/Index",
+        props! {
+            "partners" => partners,
+            "filters" => filters,
+            "roles" => roles,
+            "canCreate" => can_create.customer || can_create.supplier,
+            "company" => company,
+        },
+    ))
+}
+
+/// The contacts of the list in page order: the Contacts page pages through it and its export
+/// reads it whole. Only the roles `viewable` shows.
+pub(crate) fn query(company: &Company, filters: &PartnerFilters, viewable: ViewableRoles) -> db::Builder<Partner> {
+    let status = match filters.status.as_deref() {
+        Some("all") => None,
+        Some("archived") => Some(Partner::active.eq(false)),
+        Some("hidden") => Some(Partner::active.eq(true) & Partner::hidden_in(company.id)),
+        _ => Some(Partner::active.eq(true) & !Partner::hidden_in(company.id)),
+    };
+    let role = match filters.role.as_deref() {
+        Some("customer") => Some(Partner::is_customer.eq(true)),
+        Some("supplier") => Some(Partner::is_supplier.eq(true)),
+        _ => None,
+    };
+    let ordered = Partner::query()
+        .filter(viewable.condition())
+        .filter(status)
+        .filter(role)
+        .when_some(search_term(filters.search.as_deref()), |q, term| {
+            q.filter(matching(term) | Partner::phone.contains(term))
+        });
+    let ordered = match filters.sort.as_deref() {
+        Some("-name") => ordered.order_by(Partner::name.desc()),
+        _ => ordered,
+    };
+    ordered.order_by(Partner::name).order_by(Partner::id)
+}
+
+/// A condition on `partners`: the name or email contains `term`, or the tax id does ignoring
+/// case, spaces and punctuation ("123456789000" finds "123-456-789 000").
+pub(crate) fn matching(term: &str) -> Condition {
+    let by_text = Partner::name.contains(term) | Partner::email.contains(term);
+    let key = Partner::tax_id_key(term);
+    if key.is_empty() {
+        return by_text;
+    }
+    // Only letters and digits, so no LIKE wildcards.
+    let pattern = format!("%{key}%");
+    let by_tax_id: Condition =
+        db::raw!("upper(regexp_replace(partners.tax_id, '[^A-Za-z0-9]', '', 'g')) like {pattern}").into();
+    by_text | by_tax_id
+}
+
+/// What the rows need besides the contacts: this company's settings rows and the owners' names.
+pub(crate) struct Rows {
+    settings: HashMap<i64, CompanyPartner>,
+    owners: HashMap<i64, String>,
+}
+
+impl Rows {
+    pub(crate) async fn load(company: &Company, partners: &[Partner]) -> laravel::Result<Self> {
+        let ids: Vec<i64> = partners.iter().map(|partner| partner.id).collect();
+        let owner_ids: Vec<i64> = partners.iter().map(|partner| partner.owner_company_id).collect();
+        let settings = CompanyPartner::query()
+            .filter(CompanyPartner::company_id.eq(company.id) & CompanyPartner::partner_id.is_in(ids))
+            .get()
+            .await?
+            .into_iter()
+            .map(|row| (row.partner_id, row))
+            .collect();
+        let owners = Company::query()
+            .filter(Company::id.is_in(owner_ids))
+            .get()
+            .await?
+            .into_iter()
+            .map(|owner| (owner.id, owner.name))
+            .collect();
+        Ok(Rows { settings, owners })
+    }
+
+    /// This company's settings row for the contact, if it has one.
+    pub(crate) fn settings(&self, partner_id: i64) -> Option<&CompanyPartner> {
+        self.settings.get(&partner_id)
+    }
+
+    pub(crate) fn owner(&self, partner: &Partner) -> String {
+        self.owners.get(&partner.owner_company_id).cloned().unwrap_or_default()
+    }
+
+    pub(crate) fn status(&self, partner: &Partner) -> PartnerStatus {
+        match (partner.active, self.settings(partner.id).is_some_and(|row| !row.active)) {
+            (false, _) => PartnerStatus::Archived,
+            (true, true) => PartnerStatus::Hidden,
+            (true, false) => PartnerStatus::Active,
+        }
+    }
+
+    fn row(&self, partner: Partner) -> PartnerRow {
+        PartnerRow {
+            roles: partner.roles(),
+            owner: self.owner(&partner),
+            status: self.status(&partner),
+            id: partner.id,
+            name: partner.name,
+            tax_id: partner.tax_id,
+            email: partner.email,
+            phone: partner.phone,
+        }
+    }
+}
+
+/// The list's filters in words, for the export's history entry: `Search "acme"; Role Customer;
+/// Status Archived; sorted by Name (Z–A)`, or `No filters`.
+pub(crate) fn describe(filters: &PartnerFilters) -> String {
+    let mut parts = Vec::new();
+    if let Some(term) = search_term(filters.search.as_deref()) {
+        parts.push(format!("Search \"{term}\""));
+    }
+    match filters.role.as_deref() {
+        Some("customer") => parts.push("Role Customer".to_owned()),
+        Some("supplier") => parts.push("Role Supplier".to_owned()),
+        _ => {}
+    }
+    match filters.status.as_deref() {
+        Some("hidden") => parts.push("Status Hidden here".to_owned()),
+        Some("archived") => parts.push("Status Archived".to_owned()),
+        Some("all") => parts.push("Status All".to_owned()),
+        _ => {}
+    }
+    match filters.sort.as_deref() {
+        Some("name") => parts.push("sorted by Name (A–Z)".to_owned()),
+        Some("-name") => parts.push("sorted by Name (Z–A)".to_owned()),
+        _ => {}
+    }
+    if parts.is_empty() {
+        "No filters".to_owned()
+    } else {
+        parts.join("; ")
+    }
 }
 
 pub async fn create(
@@ -264,7 +481,7 @@ pub async fn store(
     // `PartnerForm::authorize` needs one of the create permissions; each role sent needs its own,
     // refused before the duplicate check, which names other contacts.
     for role in form.roles() {
-        user.authorize(CompanyPolicy::allows, (&company, &create_permission(role)))
+        user.authorize(CompanyPolicy::allows, (&company, &role.create_permission()))
             .await?;
     }
     check(&form, None, &user, &company).await?;
@@ -302,7 +519,7 @@ pub async fn edit(user: Authenticated<User>, company: Company, partner: Partner)
         props! {
             "history" => inertia::defer(history).rescue(),
             "partner" => Some(PartnerDetail::load(&partner, &company).await?),
-            "settings" => Some(PartnerSettings::new(settings)),
+            "settings" => Some(PartnerSettings::new(settings, &partner)),
             "can" => abilities(&user, &company, Some(&partner)).await?,
             "company" => company,
         },

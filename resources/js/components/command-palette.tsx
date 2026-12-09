@@ -1,6 +1,5 @@
 import { router, usePage } from '@inertiajs/react';
-import { defaultFilter } from 'cmdk';
-import { Building2Icon, PackageIcon, SearchIcon } from 'lucide-react';
+import { Building2Icon, ContactRoundIcon, PackageIcon, SearchIcon } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -17,17 +16,13 @@ import { Kbd } from '@/components/ui/kbd';
 import { useCan } from '@/hooks/use-can';
 import { useCurrentCompany } from '@/hooks/use-company';
 import { useRecordSearch } from '@/hooks/use-record-search';
+import { paletteFilter, recordHref, recordValue } from '@/lib/command-palette';
 import { apps, dashboard, switchCompanyHref, visibleApps } from '@/lib/navigation';
 import type { SharedProps } from '@/types';
 
-const PRODUCT_LIMIT = 5;
-const PRODUCT_VALUE = 'product:';
+const RECORD_LIMIT = 5;
 
-/** Products keep the server's order: every one scores the same, so cmdk's sort leaves them as they came. */
-const filter = (value: string, search: string, keywords?: string[]) =>
-    value.startsWith(PRODUCT_VALUE) ? 1 : defaultFilter(value, search, keywords);
-
-/** ⌘K / Ctrl+K: jump to any page in the user's menu, open a product, or switch company. */
+/** ⌘K / Ctrl+K: jump to any page in the user's menu, open a product or contact, or switch company. */
 export function CommandPalette() {
     const { props } = usePage<SharedProps>();
     const companies = props.companies ?? [];
@@ -36,13 +31,21 @@ export function CommandPalette() {
     const [open, setOpen] = useState(false);
     const [shortcut, setShortcut] = useState('Ctrl K');
     const [query, setQuery] = useState('');
-    const searchProducts = open && company !== null && query.trim().length >= 2 && can('products:view');
-    const { results } = useRecordSearch(
+    const searching = open && company !== null && query.trim().length >= 2;
+    const searchProducts = searching && can('products:view');
+    const searchContacts = searching && (can('customers:view') || can('suppliers:view'));
+    const { results: productResults } = useRecordSearch(
         company ? `/${company.code}/products/search` : undefined,
         query,
         searchProducts,
     );
-    const products = searchProducts ? results.slice(0, PRODUCT_LIMIT) : [];
+    const { results: contactResults } = useRecordSearch(
+        company ? `/${company.code}/contacts/search` : undefined,
+        query,
+        searchContacts,
+    );
+    const products = searchProducts ? productResults.slice(0, RECORD_LIMIT) : [];
+    const contacts = searchContacts ? contactResults.slice(0, RECORD_LIMIT) : [];
 
     useEffect(() => {
         if (/Mac|iPhone|iPad/.test(navigator.platform)) {
@@ -96,11 +99,11 @@ export function CommandPalette() {
                 open={open}
                 onOpenChange={changeOpen}
                 title="Jump to"
-                description="Go to a page, open a product or switch company"
+                description="Go to a page, open a product or contact, or switch company"
             >
-                <Command filter={filter}>
+                <Command filter={paletteFilter}>
                     <CommandInput
-                        placeholder="Go to a page, product or company…"
+                        placeholder="Go to a page, product, contact or company…"
                         value={query}
                         onValueChange={setQuery}
                     />
@@ -111,14 +114,32 @@ export function CommandPalette() {
                                 {products.map((product) => (
                                     <CommandItem
                                         key={product.value}
-                                        value={`${PRODUCT_VALUE}${product.value}`}
+                                        value={recordValue('product', product.value)}
                                         forceMount
-                                        onSelect={() => go(`/${company.code}/products/${product.value}`)}
+                                        onSelect={() => go(recordHref(company.code, 'product', product.value))}
                                     >
                                         <PackageIcon />
                                         {product.label}
                                         {product.description && (
                                             <span className="text-muted-foreground">{product.description}</span>
+                                        )}
+                                    </CommandItem>
+                                ))}
+                            </CommandGroup>
+                        )}
+                        {contacts.length > 0 && (
+                            <CommandGroup heading="Contacts" forceMount>
+                                {contacts.map((contact) => (
+                                    <CommandItem
+                                        key={contact.value}
+                                        value={recordValue('contact', contact.value)}
+                                        forceMount
+                                        onSelect={() => go(recordHref(company.code, 'contact', contact.value))}
+                                    >
+                                        <ContactRoundIcon />
+                                        {contact.label}
+                                        {contact.description && (
+                                            <span className="text-muted-foreground">{contact.description}</span>
                                         )}
                                     </CommandItem>
                                 ))}

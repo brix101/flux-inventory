@@ -3,9 +3,13 @@ const PRECISION = 14;
 
 /**
  * Whether `text` can be the value of a decimal field with `scale` decimals, including half-typed values like `12.`.
- * No signs, letters, separators or exponents; no more whole digits than the column holds.
+ * No signs, letters, separators or exponents; no more whole digits than the column holds. A whole number (scale 0)
+ * takes no dot at all, so Enter never sends `30.`.
  */
 export function acceptsDecimal(text: string, scale: number): boolean {
+    if (scale === 0) {
+        return new RegExp(`^\\d{0,${PRECISION}}$`).test(text);
+    }
     return new RegExp(`^\\d{0,${PRECISION - scale}}(\\.\\d{0,${scale}})?$`).test(text);
 }
 

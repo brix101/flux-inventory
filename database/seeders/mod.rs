@@ -1360,7 +1360,8 @@ async fn contacts(alpha: &Company, beta: &Company) -> laravel::Result<()> {
             create!(CompanyPartner {
                 company_id: alpha.id,
                 partner_id: partner.id,
-                customer_payment_days: partner.is_customer.then(|| [0, 15, 30, 45][index % 4]),
+                // Due at once is NULL, never 0.
+                customer_payment_days: [None, Some(15), Some(30), Some(45)][index % 4].filter(|_| partner.is_customer),
                 supplier_payment_days: partner.is_supplier.then(|| [30, 60, 15][index % 3]),
                 notes: (index % 9 == 2).then_some("Call before delivering; the gate closes at 5 pm."),
             })

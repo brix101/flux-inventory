@@ -14,7 +14,9 @@ pub use category::{Category, CategoryFactory};
 pub use company::{Company, CompanyFactory, CompanyName, CompanyPolicy, CompanyUser};
 pub use group::{Group, GroupPermission, GroupUser, PermissionOverride};
 pub use invitation::Invitation;
-pub use partner::{CompanyPartner, CompanyPartnerFactory, Duplicate, Partner, PartnerFactory, PartnerRole};
+pub use partner::{
+    CompanyPartner, CompanyPartnerFactory, Duplicate, Partner, PartnerFactory, PartnerRole, ViewableRoles,
+};
 pub use product::{
     CompanyProduct, CompanyProductFactory, ImageSize, PriceSource, Product, ProductFactory, ProductType,
 };

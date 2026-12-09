@@ -115,7 +115,7 @@ pub async fn set_terms(
     supplier_days: Option<i32>,
 ) -> laravel::Result<CompanyPartner> {
     audit::transaction(
-        async || match CompanyPartner::locked_for(company.id, partner.id).await? {
+        async || match CompanyPartner::locked_for(company.id, partner.id).await?.1 {
             Some(mut row) => {
                 update!(row {
                     customer_payment_days: customer_days,

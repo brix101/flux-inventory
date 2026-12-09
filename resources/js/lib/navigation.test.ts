@@ -101,8 +101,8 @@ describe('breadcrumbTrail', () => {
 });
 
 describe('Inventory menu', () => {
-    it('comes before Settings', () => {
-        expect(apps.map((app) => app.key)).toEqual(['inventory', 'settings']);
+    it('comes before Contacts, then Settings', () => {
+        expect(apps.map((app) => app.key)).toEqual(['inventory', 'contacts', 'settings']);
     });
 
     it('gates Products and Units of measure on products:view and Categories on categories:view', () => {
@@ -293,6 +293,8 @@ describe('createAction', () => {
         'catalog:edit',
         'categories:view',
         'categories:create',
+        'customers:view',
+        'customers:create',
         'users:view',
         'users:manage',
         'roles:manage',
@@ -305,6 +307,14 @@ describe('createAction', () => {
             ['Products', { path: '/products/create', permission: 'products:create', label: 'New product' }],
             ['Categories', { path: '/categories/create', permission: 'categories:create', label: 'New category' }],
             ['Units of measure', { path: '/units/create', permission: 'catalog:edit', label: 'New unit of measure' }],
+            [
+                'Contacts',
+                {
+                    path: '/contacts/create',
+                    permission: ['customers:create', 'suppliers:create'],
+                    label: 'New contact',
+                },
+            ],
             ['Users', { path: '/settings/users?invite=1', permission: 'users:manage', label: 'Invite someone' }],
             ['Groups', { path: '/settings/groups/create', permission: 'roles:manage', label: 'New group' }],
         ]);
@@ -315,6 +325,7 @@ describe('createAction', () => {
             'products:create',
             'categories:create',
             'catalog:edit',
+            'customers:create',
             'users:manage',
             'roles:manage',
         ]);
@@ -342,7 +353,7 @@ describe('createAction', () => {
                 .flatMap((app) => app.items)
                 .filter((entry) => createAction(entry, ana))
                 .map((entry) => entry.title),
-        ).toEqual(['Products', 'Categories', 'Units of measure', 'Users', 'Groups']);
+        ).toEqual(['Products', 'Categories', 'Units of measure', 'Contacts', 'Users', 'Groups']);
     });
 
     it('accepts any permission of a list', () => {
@@ -493,15 +504,18 @@ describe('quick create with the seeded default groups (tester)', () => {
             .map((entry) => entry.title);
     const entry = (title: string) => apps.flatMap((app) => app.items).find((item) => item.title === title)!;
 
-    it('gives no "+" for purchase or sales manager rights alone (partners:edit included)', () => {
-        expect(plusTitles(holding('purchase_user', 'purchase_manager'))).toEqual([]);
-        expect(plusTitles(holding('sales_own', 'sales_all', 'sales_manager'))).toEqual([]);
+    it('gives purchase or sales rights alone only the Contacts "+"', () => {
+        expect(plusTitles(holding('purchase_user', 'purchase_manager'))).toEqual(['Contacts']);
+        expect(plusTitles(holding('sales_own', 'sales_all', 'sales_manager'))).toEqual(['Contacts']);
+        expect(plusTitles(holding('purchase_user'))).toEqual(['Contacts']);
+        expect(plusTitles(holding('sales_own'))).toEqual(['Contacts']);
     });
 
-    it('gives carl in Alpha (Sales all documents, Inventory User) no "+" anywhere, so none on Users or Groups', () => {
+    it('gives carl in Alpha (Sales all documents, Inventory User) the Contacts "+" but none on Users or Groups', () => {
         const carl = holding('sales_own', 'sales_all', 'inventory_user');
 
-        expect(plusTitles(carl)).toEqual([]);
+        expect(plusTitles(carl)).toEqual(['Contacts']);
+        expect(visibleApps(apps, carl).map((app) => app.key)).toEqual(['inventory', 'contacts']);
         expect(createAction(entry('Users'), carl)).toBeNull();
         expect(createAction(entry('Groups'), carl)).toBeNull();
         expect(
@@ -511,11 +525,12 @@ describe('quick create with the seeded default groups (tester)', () => {
         ).toBe(false);
     });
 
-    it('gives dana in Alpha (Inventory Manager, Purchase User) the catalog "+" but none in Settings', () => {
+    it('gives dana in Alpha (Inventory Manager, Purchase User) the catalog and Contacts "+" but none in Settings', () => {
         expect(plusTitles(holding('inventory_user', 'inventory_manager', 'purchase_user'))).toEqual([
             'Products',
             'Categories',
             'Units of measure',
+            'Contacts',
         ]);
     });
 
@@ -528,6 +543,7 @@ describe('quick create with the seeded default groups (tester)', () => {
             'Products',
             'Categories',
             'Units of measure',
+            'Contacts',
             'Users',
             'Groups',
         ]);
@@ -623,5 +639,39 @@ describe('allows edge cases (tester)', () => {
         );
         expect(visibleApps(menu(['users:view']), can([]))).toEqual([]);
         expect(visibleApps(menu([]), () => true)).toEqual([]);
+    });
+});
+
+describe('Contacts menu', () => {
+    const contacts = (granted: string[]) =>
+        visibleApps(apps, can(granted))
+            .find((app) => app.key === 'contacts')
+            ?.items.map((item) => item.title);
+    const item = apps.find((app) => app.key === 'contacts')!.items[0];
+
+    it('shows Contacts with either view permission, and nothing without', () => {
+        expect(contacts(['customers:view'])).toEqual(['Contacts']);
+        expect(contacts(['suppliers:view'])).toEqual(['Contacts']);
+        expect(contacts(['customers:create', 'suppliers:create', 'partners:edit'])).toBeUndefined();
+    });
+
+    it('shows the "+" with either create permission', () => {
+        expect(createAction(item, can(['customers:create']))?.path).toBe('/contacts/create');
+        expect(createAction(item, can(['suppliers:create']))?.path).toBe('/contacts/create');
+        expect(createAction(item, can(['customers:view', 'suppliers:view', 'partners:edit']))).toBeNull();
+    });
+
+    it('selects Contacts on the list, the new-contact page and a contact, with its trail', () => {
+        expect(findCurrent(apps, '/alpha/contacts?status=all')?.item.title).toBe('Contacts');
+        expect(findCurrent(apps, '/alpha/contacts/create')?.item.title).toBe('Contacts');
+        const current = findCurrent(apps, '/alpha/contacts/12');
+
+        expect(current?.app.key).toBe('contacts');
+        expect(breadcrumbTrail('alpha', current, [{ label: 'Acme Trading' }], 'Acme Trading')).toEqual([
+            { label: 'Contacts' },
+            { label: 'Contacts', href: '/alpha/contacts' },
+            { label: 'Acme Trading' },
+        ]);
+        expect(findCurrent(apps, '/alpha/contactsx')).toBeNull();
     });
 });

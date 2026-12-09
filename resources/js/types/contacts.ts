@@ -45,3 +45,18 @@ export interface PartnerAbilities {
     hide: boolean;
     changeOwner: boolean;
 }
+
+/** A contact's status here: archived in every company, hidden in this one, or active. */
+export type PartnerStatus = 'active' | 'hidden' | 'archived';
+
+/** A row of the Contacts list. `owner` is the owning company's name. */
+export interface PartnerRow {
+    id: number;
+    name: string;
+    roles: PartnerRole[];
+    taxId: string | null;
+    email: string | null;
+    phone: string | null;
+    owner: string;
+    status: PartnerStatus;
+}

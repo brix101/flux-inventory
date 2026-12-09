@@ -10,7 +10,7 @@ use app::audit::{self, Record};
 use app::export::Cell;
 use app::http::handlers::settings::audit_exports;
 use app::http::handlers::settings::audit_logs::{AuditFilters, Visible};
-use app::models::{AuditLog, Company, CompanyPartner, Partner, User};
+use app::models::{AuditLog, Company, CompanyPartner, Partner, User, ViewableRoles};
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};
@@ -1115,7 +1115,10 @@ async fn the_audit_log_shows_contact_entries_only_to_who_may_see_the_contact(app
     let all = audit_exports::sheet(&s.alpha, &filters, Visible::ALL).await?;
     assert_eq!(all.rows.len(), 2);
     let only_customers = Visible {
-        suppliers: false,
+        contacts: ViewableRoles {
+            customers: true,
+            suppliers: false,
+        },
         ..Visible::ALL
     };
     assert_eq!(

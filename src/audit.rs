@@ -138,6 +138,14 @@ pub trait Audited: Model {
         let _ = column;
         async move { Ok(format.readable(value)) }
     }
+
+    /// How an empty tracked value reads when it means something, such as "Due at once" for
+    /// payment terms; `None` (the default) shows it as empty. A record's first save still leaves
+    /// out empty values.
+    fn display_empty(column: &'static str) -> Option<&'static str> {
+        let _ = column;
+        None
+    }
 }
 
 /// Registers the model's create, update and delete listeners. They run inside the transaction
@@ -225,7 +233,12 @@ fn show_model<'a, M: Audited>(
     value: &'a Value<'static>,
     format: &'a Format,
 ) -> Pin<Box<dyn Future<Output = laravel::Result<Option<String>>> + Send + 'a>> {
-    Box::pin(M::display(column, value, format))
+    Box::pin(async move {
+        match format.readable(value) {
+            Some(_) => M::display(column, value, format).await,
+            None => Ok(M::display_empty(column).map(str::to_owned)),
+        }
+    })
 }
 
 fn show_text<'a>(
@@ -553,8 +566,9 @@ async fn flush(entries: Vec<Entry>) -> laravel::Result<()> {
 
 async fn shown(pending: &Pending, value: Option<&Value<'static>>, format: &Format) -> laravel::Result<Option<String>> {
     match value {
-        Some(value) if format.readable(value).is_some() => (pending.show)(pending.column, value, format).await,
-        _ => Ok(None),
+        // Each `show` handles empty values itself (`Audited::display_empty`).
+        Some(value) => (pending.show)(pending.column, value, format).await,
+        None => Ok(None),
     }
 }
 
