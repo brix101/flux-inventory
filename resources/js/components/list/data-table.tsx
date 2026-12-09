@@ -4,8 +4,9 @@ import { useState } from 'react';
 import type { MouseEvent, ReactNode } from 'react';
 
 import { ColumnChooser } from '@/components/list/column-chooser';
+import { useTableScroll } from '@/components/list/use-table-scroll';
 import { Checkbox } from '@/components/ui/checkbox';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import {
     browserStorage,
     hasOfferedChanges,
@@ -50,6 +51,23 @@ interface Props<T extends { id: number }> {
 
 const INTERACTIVE = 'a, button, input, select, textarea, label, [role="checkbox"]';
 
+// Header cells stay at the top of the table's own scroll area. Sticky cells leave collapsed table borders
+// behind, so their lines are inset shadows.
+const HEAD = 'sticky top-0 z-20 bg-background shadow-[inset_0_-1px_0_var(--color-border)]';
+// Edge shadows are darker in dark mode, as strong as the right-edge gradient there.
+const HEAD_EDGE =
+    'shadow-[inset_0_-1px_0_var(--color-border),inset_-1px_0_0_var(--color-border),6px_0_8px_-6px_rgb(0_0_0/0.2)] dark:shadow-[inset_0_-1px_0_var(--color-border),inset_-1px_0_0_var(--color-border),6px_0_8px_-6px_rgb(0_0_0/0.6)]';
+// A pinned body cell is solid (columns slide under it) yet matches its row's hover, open-menu and selected tint.
+// (Written out in full: Tailwind only finds whole class names.)
+const PINNED_BODY =
+    'z-10 bg-background transition-colors group-hover/row:bg-[color-mix(in_srgb,var(--color-muted)_50%,var(--color-background))] group-has-aria-expanded/row:bg-[color-mix(in_srgb,var(--color-muted)_50%,var(--color-background))] group-data-[state=selected]/row:bg-muted';
+const BODY_EDGE =
+    'shadow-[inset_-1px_0_0_var(--color-border),6px_0_8px_-6px_rgb(0_0_0/0.2)] dark:shadow-[inset_-1px_0_0_var(--color-border),6px_0_8px_-6px_rgb(0_0_0/0.6)]';
+const CHOOSER_EDGE = 'shadow-[inset_1px_0_0_var(--color-border),inset_0_-1px_0_var(--color-border)]';
+const CHOOSER_SHADOW =
+    'shadow-[inset_1px_0_0_var(--color-border),inset_0_-1px_0_var(--color-border),-6px_0_8px_-6px_rgb(0_0_0/0.2)] dark:shadow-[inset_1px_0_0_var(--color-border),inset_0_-1px_0_var(--color-border),-6px_0_8px_-6px_rgb(0_0_0/0.6)]';
+const SHADOW = 'pointer-events-none absolute top-0 w-6 from-black/10 to-transparent dark:from-black/40';
+
 export function DataTable<T extends { id: number }>({
     name,
     rows,
@@ -72,6 +90,7 @@ export function DataTable<T extends { id: number }>({
     const [collapsed, setCollapsed] = useState<{ view: string; keys: string[] }>({ view, keys: [] });
     const collapsedKeys = collapsed.view === view ? collapsed.keys : [];
     const [changes, chooseColumns] = useColumnChanges(name);
+    const [scrollRef, scroll] = useTableScroll();
 
     if (rows.length === 0 && empty) return <>{empty}</>;
 
@@ -99,134 +118,208 @@ export function DataTable<T extends { id: number }>({
         router.visit(href(row));
     };
 
+    // The last pinned column on the left carries the edge and the shadow once columns slide under it.
+    const leftEdge = scroll.stuck ? 'link' : scroll.left && selectable ? 'select' : null;
+    const pinned = (pin: 'select' | 'link', head: boolean) =>
+        cn(
+            head ? 'z-30' : PINNED_BODY,
+            'sticky',
+            leftEdge === pin && (head ? HEAD_EDGE : BODY_EDGE),
+            pin === 'select' && 'left-0',
+        );
+    const linkLeft = selectable ? scroll.pinLeft : 0;
+
     return (
-        <div className="rounded-lg border">
-            <Table>
-                <TableHeader>
-                    {/* No hover or open-menu tint: the pinned chooser cell's solid background would show as a square. */}
-                    <TableRow className="hover:bg-transparent has-aria-expanded:bg-transparent">
-                        {selectable && (
-                            <TableHead className="w-8">
-                                <Checkbox
-                                    aria-label="Select all on this page"
-                                    checked={allSelected}
-                                    indeterminate={someSelected}
-                                    onCheckedChange={(checked) =>
-                                        onSelectedChange(checked ? rows.map((row) => row.id) : [])
-                                    }
-                                />
-                            </TableHead>
-                        )}
-                        {shown.map((column) => (
-                            <TableHead
-                                key={column.key}
-                                className={column.className}
-                                aria-sort={sortState(sort, column.sort)}
-                            >
-                                {column.sort && onSort ? (
-                                    <button
-                                        type="button"
-                                        className="-mx-1 inline-flex items-center gap-1 rounded px-1 hover:text-foreground"
-                                        onClick={() => onSort(column.sort!)}
+        <div className="relative overflow-hidden rounded-lg border">
+            <div
+                ref={scrollRef}
+                // Inertia resets this box on a new page (Next, page links), keeps it for `preserveScroll`
+                // visits (filters, sort) and restores it on Back, as it does the window.
+                scroll-region=""
+                className="overflow-auto"
+                style={{ maxHeight: scroll.maxHeight ?? undefined, scrollPaddingTop: scroll.headerHeight }}
+            >
+                <table data-slot="table" className="w-full caption-bottom text-sm">
+                    <TableHeader className="[&_tr]:border-b-0">
+                        {/* No hover or open-menu tint: the pinned header cells' solid background would show as squares. */}
+                        <TableRow className="hover:bg-transparent has-aria-expanded:bg-transparent">
+                            {selectable && (
+                                <TableHead data-pin="select" className={cn(HEAD, 'w-8', pinned('select', true))}>
+                                    <Checkbox
+                                        aria-label="Select all on this page"
+                                        checked={allSelected}
+                                        indeterminate={someSelected}
+                                        onCheckedChange={(checked) =>
+                                            onSelectedChange(checked ? rows.map((row) => row.id) : [])
+                                        }
+                                    />
+                                </TableHead>
+                            )}
+                            {shown.map((column) => {
+                                const isLink = column.key === linkKey;
+                                return (
+                                    <TableHead
+                                        key={column.key}
+                                        data-pin={isLink ? 'link' : undefined}
+                                        className={cn(HEAD, column.className, isLink && pinned('link', true))}
+                                        style={isLink ? { left: linkLeft } : undefined}
+                                        aria-sort={sortState(sort, column.sort)}
                                     >
-                                        {column.label}
-                                        <SortIcon sort={sort} column={column.sort} />
-                                    </button>
-                                ) : (
-                                    column.label
-                                )}
-                            </TableHead>
-                        ))}
-                        {chooser && (
-                            // Pinned to the right edge so it stays reachable while the table scrolls sideways.
-                            // Menu clicks bubble through React from the portal: stop them here in case an
-                            // ancestor ever handles clicks.
-                            <TableHead
-                                className="sticky right-0 w-10 border-l bg-background px-1 text-right"
-                                onClick={(event) => event.stopPropagation()}
-                            >
-                                <ColumnChooser
-                                    columns={hideable}
-                                    shown={new Set(shown.map((column) => column.key))}
-                                    onChange={(key, show) =>
-                                        chooseColumns(withColumnChange(columns, changes, key, show))
-                                    }
-                                    changed={hasOfferedChanges(columns, changes)}
-                                    onReset={() => chooseColumns(withoutOfferedChanges(columns, changes))}
-                                />
-                            </TableHead>
-                        )}
-                    </TableRow>
-                </TableHeader>
-                <TableBody>
-                    {withGroupHeaders(rows, grouped ? groupOf : undefined).map((item) => {
-                        if (item.type === 'header') {
-                            const header = groups?.find((group) => group.key === item.key);
-                            const isCollapsed = collapsedKeys.includes(item.key);
+                                        {column.sort && onSort ? (
+                                            <button
+                                                type="button"
+                                                className="-mx-1 inline-flex items-center gap-1 rounded px-1 hover:text-foreground"
+                                                onClick={() => onSort(column.sort!)}
+                                            >
+                                                {column.label}
+                                                <SortIcon sort={sort} column={column.sort} />
+                                            </button>
+                                        ) : (
+                                            column.label
+                                        )}
+                                    </TableHead>
+                                );
+                            })}
+                            {chooser && (
+                                // Pinned to the right edge so it stays reachable while the table scrolls sideways.
+                                // Menu clicks bubble through React from the portal: stop them here in case an
+                                // ancestor ever handles clicks.
+                                <TableHead
+                                    className={cn(
+                                        HEAD,
+                                        'right-0 z-30 w-10 px-1 text-right',
+                                        scroll.right ? CHOOSER_SHADOW : CHOOSER_EDGE,
+                                    )}
+                                    onClick={(event) => event.stopPropagation()}
+                                >
+                                    <ColumnChooser
+                                        columns={hideable}
+                                        shown={new Set(shown.map((column) => column.key))}
+                                        onChange={(key, show) =>
+                                            chooseColumns(withColumnChange(columns, changes, key, show))
+                                        }
+                                        changed={hasOfferedChanges(columns, changes)}
+                                        onReset={() => chooseColumns(withoutOfferedChanges(columns, changes))}
+                                    />
+                                </TableHead>
+                            )}
+                        </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                        {withGroupHeaders(rows, grouped ? groupOf : undefined).map((item) => {
+                            if (item.type === 'header') {
+                                const header = groups?.find((group) => group.key === item.key);
+                                const isCollapsed = collapsedKeys.includes(item.key);
+                                return (
+                                    <TableRow key={`group-${item.id}`} className="bg-muted/50 hover:bg-muted/50">
+                                        <TableCell colSpan={columnCount} className="py-1.5">
+                                            {/* Pinned left, so the group's name stays in view while the table scrolls sideways. */}
+                                            <button
+                                                type="button"
+                                                className="sticky left-2 inline-flex items-center gap-1.5 rounded px-1 font-medium hover:text-foreground"
+                                                aria-expanded={!isCollapsed}
+                                                onClick={() => toggleGroup(item.key)}
+                                            >
+                                                {isCollapsed ? (
+                                                    <ChevronRightIcon className="size-4" />
+                                                ) : (
+                                                    <ChevronDownIcon className="size-4" />
+                                                )}
+                                                {header?.label ?? item.key}
+                                                {header && (
+                                                    <span className="font-normal text-muted-foreground">
+                                                        ({formatCount(header.count)})
+                                                    </span>
+                                                )}
+                                            </button>
+                                        </TableCell>
+                                    </TableRow>
+                                );
+                            }
+
+                            const row = item.row;
+                            const rowGroup = grouped ? groupOf(row) : undefined;
+                            if (rowGroup !== undefined && collapsedKeys.includes(rowGroup)) return null;
                             return (
-                                <TableRow key={`group-${item.id}`} className="bg-muted/50 hover:bg-muted/50">
-                                    <TableCell colSpan={columnCount} className="py-1.5">
-                                        <button
-                                            type="button"
-                                            className="inline-flex items-center gap-1.5 rounded px-1 font-medium hover:text-foreground"
-                                            aria-expanded={!isCollapsed}
-                                            onClick={() => toggleGroup(item.key)}
+                                <TableRow
+                                    key={row.id}
+                                    className="group/row cursor-pointer"
+                                    data-state={selected?.includes(row.id) ? 'selected' : undefined}
+                                    onClick={(event) => open(event, row)}
+                                >
+                                    {selectable && (
+                                        <TableCell
+                                            className={pinned('select', false)}
+                                            onClick={(event) => event.stopPropagation()}
                                         >
-                                            {isCollapsed ? (
-                                                <ChevronRightIcon className="size-4" />
-                                            ) : (
-                                                <ChevronDownIcon className="size-4" />
-                                            )}
-                                            {header?.label ?? item.key}
-                                            {header && (
-                                                <span className="font-normal text-muted-foreground">
-                                                    ({formatCount(header.count)})
-                                                </span>
-                                            )}
-                                        </button>
-                                    </TableCell>
+                                            <Checkbox
+                                                aria-label={`Select ${rowLabel ? rowLabel(row) : `row ${row.id}`}`}
+                                                checked={selected.includes(row.id)}
+                                                onCheckedChange={(checked) => toggle(row.id, checked)}
+                                            />
+                                        </TableCell>
+                                    )}
+                                    {shown.map((column) => {
+                                        const isLink = column.key === linkKey;
+                                        return (
+                                            <TableCell
+                                                key={column.key}
+                                                className={cn(column.className, isLink && pinned('link', false))}
+                                                style={isLink ? { left: linkLeft } : undefined}
+                                            >
+                                                {isLink ? (
+                                                    // Capped, so the pinned column always leaves room to scroll the others.
+                                                    <Link
+                                                        href={href(row)}
+                                                        className="block max-w-[min(50vw,24rem)] overflow-hidden text-ellipsis hover:underline"
+                                                        onMouseEnter={(event) =>
+                                                            showCutLabel(event.currentTarget, rowLabel?.(row))
+                                                        }
+                                                    >
+                                                        {column.cell(row)}
+                                                    </Link>
+                                                ) : (
+                                                    column.cell(row)
+                                                )}
+                                            </TableCell>
+                                        );
+                                    })}
+                                    {chooser && <TableCell />}
                                 </TableRow>
                             );
-                        }
-
-                        const row = item.row;
-                        const rowGroup = grouped ? groupOf(row) : undefined;
-                        if (rowGroup !== undefined && collapsedKeys.includes(rowGroup)) return null;
-                        return (
-                            <TableRow
-                                key={row.id}
-                                className="cursor-pointer"
-                                data-state={selected?.includes(row.id) ? 'selected' : undefined}
-                                onClick={(event) => open(event, row)}
-                            >
-                                {selectable && (
-                                    <TableCell onClick={(event) => event.stopPropagation()}>
-                                        <Checkbox
-                                            aria-label={`Select ${rowLabel ? rowLabel(row) : `row ${row.id}`}`}
-                                            checked={selected.includes(row.id)}
-                                            onCheckedChange={(checked) => toggle(row.id, checked)}
-                                        />
-                                    </TableCell>
-                                )}
-                                {shown.map((column) => (
-                                    <TableCell key={column.key} className={column.className}>
-                                        {column.key === linkKey ? (
-                                            <Link href={href(row)} className="block hover:underline">
-                                                {column.cell(row)}
-                                            </Link>
-                                        ) : (
-                                            column.cell(row)
-                                        )}
-                                    </TableCell>
-                                ))}
-                                {chooser && <TableCell />}
-                            </TableRow>
-                        );
-                    })}
-                </TableBody>
-            </Table>
+                        })}
+                    </TableBody>
+                </table>
+            </div>
+            {scroll.left && leftEdge === null && (
+                <div
+                    aria-hidden
+                    className={cn(SHADOW, 'left-0 bg-linear-to-r')}
+                    style={{ bottom: scroll.scrollbarBottom }}
+                />
+            )}
+            {scroll.right && (
+                <div
+                    aria-hidden
+                    className={cn(SHADOW, 'bg-linear-to-l')}
+                    style={{
+                        top: chooser ? scroll.headerHeight : 0,
+                        right: scroll.scrollbarRight,
+                        bottom: scroll.scrollbarBottom,
+                    }}
+                />
+            )}
         </div>
     );
+}
+
+/** A link cut by its column's width gets the full label as a tooltip; an uncut one gets none. */
+function showCutLabel(link: HTMLElement, label: string | undefined) {
+    if (link.scrollWidth > link.clientWidth) {
+        link.title = label ?? link.textContent?.trim() ?? '';
+    } else {
+        link.removeAttribute('title');
+    }
 }
 
 /**
