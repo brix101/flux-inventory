@@ -1,23 +1,28 @@
 import { router, useForm, usePage } from '@inertiajs/react';
 import { GlobeIcon, LockIcon } from 'lucide-react';
+import { useRef } from 'react';
 import { toast } from 'sonner';
 
 import { useConfirm } from '@/components/confirm-dialog';
 import { HistoryPanel } from '@/components/history-panel';
 import { RecordHeader } from '@/components/record/record-header';
 import { RecordPage } from '@/components/record/record-page';
+import { EnterSubmits, SaveActions, UnsavedBadge } from '@/components/record/save-actions';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { DecimalInput } from '@/components/fields/decimal-input';
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Field, FieldDescription, FieldError, FieldLabel, FieldLegend, FieldSet } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
 import { Textarea } from '@/components/ui/textarea';
+import { useRecordSave } from '@/hooks/use-record-save';
+import { useSaveShortcut } from '@/hooks/use-save-shortcut';
 import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
 import { AppLayout } from '@/layouts/app-layout';
 import { joinNames, sharedDetailsText } from '@/lib/product-cards';
+import { changedFields, keepEdits, submitPart, type SaveResult } from '@/lib/record-save';
 import type { Company, HistoryEntry, SharedProps } from '@/types';
 import type { PartnerAbilities, PartnerDetail, PartnerRole, PartnerSettings } from '@/types/contacts';
 
@@ -57,7 +62,6 @@ const ROLES: { role: PartnerRole; field: 'is_customer' | 'is_supplier'; label: s
 // The record cards get more room than the default card, as on the product page.
 const ROOMY_CARD = '[--card-spacing:--spacing(6)]';
 const ROOMY_HEADER = 'gap-1.5 border-b';
-const ROOMY_FOOTER = 'justify-end px-6 py-4';
 
 const showError = (errors: Record<string, string>) => toast.error(Object.values(errors)[0]);
 
@@ -87,13 +91,6 @@ function settingsData(settings: PartnerSettings | null): SettingsData {
     };
 }
 
-/** The fields of `data` that differ from `stored`. */
-function changedFields(data: SettingsData, stored: SettingsData): Partial<SettingsData> {
-    return Object.fromEntries(
-        Object.entries(data).filter(([field, value]) => value !== stored[field as keyof SettingsData]),
-    );
-}
-
 /** The role a new contact starts with: the one asked for, else the only one the user may create. */
 function startingRole({ role, can }: Props): PartnerRole | null {
     if (role) return role;
@@ -103,64 +100,160 @@ function startingRole({ role, can }: Props): PartnerRole | null {
 }
 
 export default function ContactForm(props: Props) {
-    const { company, partner, settings, can } = props;
+    const { company, partner } = props;
     const base = `/${company.code}/contacts`;
     const title = partner ? partner.name : 'New contact';
 
     return (
         <AppLayout title={title} breadcrumbs={[{ label: title }]}>
-            <RecordPage
-                header={
-                    <RecordHeader
-                        title={title}
-                        description={
-                            partner && <ContactStatus partner={partner} settings={settings} company={company} />
-                        }
-                        actions={
-                            partner && (
-                                <>
-                                    {can.hide && settings && (
-                                        <HideToggle
-                                            url={`${base}/${partner.id}/company-archive`}
-                                            {...{ partner, settings, company }}
-                                        />
-                                    )}
-                                    {can.editShared && (
-                                        <ArchiveToggle url={`${base}/${partner.id}/archive`} partner={partner} />
-                                    )}
-                                </>
-                            )
-                        }
-                    />
-                }
-                aside={partner && <HistoryPanel history={props.history} timeZone={company.timezone} />}
-            >
-                {/* A new form state per contact: after creating, the page opens on the saved contact. */}
-                <Cards key={partner?.id ?? 'new'} {...props} base={base} />
-            </RecordPage>
+            {/* A new form state per contact: after creating, the page opens on the saved contact. */}
+            <ContactRecord key={partner?.id ?? 'new'} {...props} base={base} title={title} />
         </AppLayout>
     );
 }
 
-function Cards(props: Props & { base: string }) {
-    const { partner, settings, can } = props;
+function ContactRecord(props: Props & { base: string; title: string }) {
+    const { company, partner, settings, can, base, title } = props;
+    const confirm = useConfirm();
     const form = useForm<PartnerData>(formData(partner, startingRole(props)));
     const settingsForm = useForm<SettingsData>(settingsData(settings));
-    useUnsavedChanges(form.isDirty || settingsForm.isDirty);
+    // What the settings form was built from or last given by the server (its defaults): the
+    // settings save sends only the fields that differ from it, so a field the user didn't touch
+    // never overwrites what's stored.
+    const settingsBaseline = useRef(settingsData(settings));
 
-    // A role given back brings back the terms kept for it: show them unless the card is being edited.
+    // A role given back brings back the terms kept for it: every field the user hasn't touched takes
+    // the server's value, even while they edit another one (notes).
     const resyncSettings = (saved: PartnerSettings | null) => {
-        if (settingsForm.isDirty) return;
-        const data = settingsData(saved);
-        settingsForm.setDefaults(data);
-        settingsForm.setData(data);
+        const latest = settingsData(saved);
+        const baseline = settingsBaseline.current;
+        settingsForm.setData((current) => keepEdits(current, baseline, latest));
+        settingsForm.setDefaults(latest);
+        settingsBaseline.current = latest;
+    };
+
+    const saveContact = async (): Promise<SaveResult> => {
+        if (!partner) {
+            return submitPart((options) => form.post(base, options), { onSuccess: () => form.setDefaults() });
+        }
+        if (partner.usedBy.length > 0) {
+            const confirmed = await confirm({
+                title: `Change ${partner.name} for every company?`,
+                description: usedByText(partner.usedBy),
+                confirmLabel: 'Save for every company',
+            });
+            if (!confirmed) return 'cancelled';
+        }
+        let sent = form.data;
+        form.transform((data) => {
+            sent = data;
+            return data;
+        });
+        return submitPart((options) => form.put(`${base}/${partner.id}`, options), {
+            preserveScroll: true,
+            // The server tidies what was typed (a lowercase email, blanks cleared): start again from
+            // it, keeping anything typed while it saved.
+            onSuccess: (page) => {
+                const props = page.props as unknown as Props;
+                const saved = formData(props.partner, null);
+                form.setData((current) => keepEdits(current, sent, saved));
+                form.setDefaults(saved);
+                resyncSettings(props.settings);
+            },
+        });
+    };
+
+    const saveSettings = (): Promise<SaveResult> => {
+        if (!partner) return Promise.resolve('cancelled');
+        // Only what changed: a field left out keeps what's stored, such as the terms of a role the
+        // contact doesn't have now (the card hides them, so its form may not hold them).
+        let sent = settingsForm.data;
+        settingsForm.transform((data) => {
+            sent = data;
+            return changedFields(data, settingsBaseline.current);
+        });
+        return submitPart((options) => settingsForm.put(`${base}/${partner.id}/settings`, options), {
+            preserveScroll: true,
+            // The contact form is on the same page, so these errors come back under their own name.
+            errorBag: 'settings',
+            // Field errors show on the card; a refusal (403) has no field, so it shows as a toast.
+            onError: (errors) => {
+                if (!Object.keys(errors).some((field) => field in settingsForm.data)) showError(errors);
+            },
+            // The server tidies what was typed (notes trimmed): start again from what it saved.
+            onSuccess: (page) => {
+                const saved = settingsData((page.props as unknown as Props).settings);
+                settingsForm.setData((current) => keepEdits(current, sent, saved));
+                settingsForm.setDefaults(saved);
+                settingsBaseline.current = saved;
+            },
+        });
+    };
+
+    const contactEditable = partner ? can.editShared : true;
+    const settingsEditable = !!partner && !!settings && (can.editCustomerTerms || can.editSupplierTerms);
+    const record = useRecordSave([
+        { form, editable: contactEditable, always: !partner, save: saveContact },
+        { form: settingsForm, editable: settingsEditable, save: saveSettings },
+    ]);
+    const save = () => void record.save();
+    useUnsavedChanges(record.dirty);
+    useSaveShortcut(save, record.dirty && !record.running);
+
+    const submit = (event: React.FormEvent) => {
+        event.preventDefault();
+        save();
     };
 
     return (
-        <>
-            <ContactCard {...props} form={form} editable={partner ? can.editShared : true} onSaved={resyncSettings} />
-            {partner && settings && <SettingsCard {...props} partner={partner} form={settingsForm} />}
-        </>
+        <RecordPage
+            header={
+                <RecordHeader
+                    title={title}
+                    description={partner && <ContactStatus partner={partner} settings={settings} company={company} />}
+                    actions={
+                        <>
+                            {partner && can.hide && settings && (
+                                <HideToggle
+                                    url={`${base}/${partner.id}/company-archive`}
+                                    {...{ partner, settings, company }}
+                                    disabled={record.running}
+                                />
+                            )}
+                            {partner && can.editShared && (
+                                <ArchiveToggle
+                                    url={`${base}/${partner.id}/archive`}
+                                    partner={partner}
+                                    disabled={record.running}
+                                />
+                            )}
+                            {(contactEditable || settingsEditable) && (
+                                <SaveActions
+                                    isNew={!partner}
+                                    dirty={record.dirty}
+                                    running={record.running}
+                                    onSave={save}
+                                    onDiscard={record.discard}
+                                />
+                            )}
+                        </>
+                    }
+                />
+            }
+            aside={partner && <HistoryPanel history={props.history} timeZone={company.timezone} />}
+        >
+            <ContactCard {...props} form={form} editable={contactEditable} locked={record.running} onSubmit={submit} />
+            {partner && settings && (
+                <SettingsCard
+                    {...props}
+                    partner={partner}
+                    form={settingsForm}
+                    editable={settingsEditable}
+                    locked={record.running}
+                    onSubmit={submit}
+                />
+            )}
+        </RecordPage>
     );
 }
 
@@ -171,46 +264,19 @@ function ContactCard({
     company,
     partner,
     can,
-    base,
     form,
     editable,
-    onSaved,
+    locked,
+    onSubmit,
 }: Props & {
-    base: string;
     form: ContactFormHandle;
     editable: boolean;
-    onSaved: (settings: PartnerSettings | null) => void;
+    /** Off while the page saves, so nothing typed meanwhile is lost or marked saved. */
+    locked: boolean;
+    onSubmit: (event: React.FormEvent) => void;
 }) {
-    const confirm = useConfirm();
     // On a contact, changing a role needs the permission to add that kind of contact.
     const lockedRoles = ROLES.filter(({ role }) => !can.create[role]);
-
-    const submit = async (event: React.FormEvent) => {
-        event.preventDefault();
-        if (!partner) {
-            form.post(base, { onSuccess: () => form.setDefaults() });
-            return;
-        }
-        if (partner.usedBy.length > 0) {
-            const confirmed = await confirm({
-                title: `Change ${partner.name} for every company?`,
-                description: usedByText(partner.usedBy),
-                confirmLabel: 'Save for every company',
-            });
-            if (!confirmed) return;
-        }
-        form.put(`${base}/${partner.id}`, {
-            preserveScroll: true,
-            // The server tidies what was typed (a lowercase email, blanks cleared): start again from it.
-            onSuccess: (page) => {
-                const props = page.props as unknown as Props;
-                const saved = formData(props.partner, null);
-                form.setDefaults(saved);
-                form.setData(saved);
-                onSaved(props.settings);
-            },
-        });
-    };
 
     return (
         <Card className={ROOMY_CARD}>
@@ -227,6 +293,7 @@ function ContactCard({
                             View only
                         </Badge>
                     )}
+                    <UnsavedBadge show={form.isDirty} />
                 </CardTitle>
                 <CardDescription>
                     {partner
@@ -234,8 +301,8 @@ function ContactCard({
                         : `Every company shares these details. ${company.name} will own the contact.`}
                 </CardDescription>
             </CardHeader>
-            <form onSubmit={submit}>
-                <fieldset disabled={!editable} className="contents">
+            <form onSubmit={onSubmit}>
+                <fieldset disabled={!editable || locked} className="contents">
                     <CardContent className="flex flex-col gap-6">
                         <Field data-invalid={!!form.errors.name}>
                             <FieldLabel htmlFor="name">Name</FieldLabel>
@@ -331,14 +398,8 @@ function ContactCard({
                             <FieldError>{form.errors.address}</FieldError>
                         </Field>
                     </CardContent>
+                    <EnterSubmits />
                 </fieldset>
-                {editable && (
-                    <CardFooter className={ROOMY_FOOTER}>
-                        <Button type="submit" disabled={form.processing || (!!partner && !form.isDirty)}>
-                            {partner ? 'Save contact' : 'Create contact'}
-                        </Button>
-                    </CardFooter>
-                )}
             </form>
         </Card>
     );
@@ -353,36 +414,19 @@ function termsHint(after: string, editable: boolean, role: string) {
 function SettingsCard({
     company,
     partner,
-    settings,
     can,
-    base,
     form,
-}: Props & { partner: PartnerDetail; base: string; form: SettingsFormHandle }) {
-    const editable = can.editCustomerTerms || can.editSupplierTerms;
-
-    const submit = (event: React.FormEvent) => {
-        event.preventDefault();
-        // Only what changed: a field left out keeps what's stored, such as the terms of a role the
-        // contact doesn't have now (the card hides them, so its form may not hold them).
-        const stored = settingsData(settings);
-        form.transform((data) => changedFields(data, stored));
-        form.put(`${base}/${partner.id}/settings`, {
-            preserveScroll: true,
-            // The contact form is on the same page, so these errors come back under their own name.
-            errorBag: 'settings',
-            // Field errors show on the card; a refusal (403) has no field, so it shows as a toast.
-            onError: (errors) => {
-                if (!Object.keys(errors).some((field) => field in form.data)) showError(errors);
-            },
-            // The server tidies what was typed (notes trimmed): start again from what it saved.
-            onSuccess: (page) => {
-                const saved = settingsData((page.props as unknown as Props).settings);
-                form.setDefaults(saved);
-                form.setData(saved);
-            },
-        });
-    };
-
+    editable,
+    locked,
+    onSubmit,
+}: Props & {
+    partner: PartnerDetail;
+    form: SettingsFormHandle;
+    editable: boolean;
+    /** Off while the page saves, so nothing typed meanwhile is lost or marked saved. */
+    locked: boolean;
+    onSubmit: (event: React.FormEvent) => void;
+}) {
     return (
         <Card className={ROOMY_CARD}>
             <CardHeader className={ROOMY_HEADER}>
@@ -395,13 +439,14 @@ function SettingsCard({
                             View only
                         </Badge>
                     )}
+                    <UnsavedBadge show={form.isDirty} />
                 </CardTitle>
                 <CardDescription>
                     Payment terms and notes for {company.name}. Other companies keep their own.
                 </CardDescription>
             </CardHeader>
-            <form onSubmit={submit}>
-                <fieldset disabled={!editable} className="contents">
+            <form onSubmit={onSubmit}>
+                <fieldset disabled={!editable || locked} className="contents">
                     <CardContent className="flex flex-col gap-6">
                         {(partner.isCustomer || partner.isSupplier) && (
                             <div className="grid gap-4 md:grid-cols-2">
@@ -447,14 +492,8 @@ function SettingsCard({
                             <FieldError>{form.errors.notes}</FieldError>
                         </Field>
                     </CardContent>
+                    <EnterSubmits />
                 </fieldset>
-                {editable && (
-                    <CardFooter className={ROOMY_FOOTER}>
-                        <Button type="submit" disabled={form.processing || !form.isDirty}>
-                            Save {company.name} settings
-                        </Button>
-                    </CardFooter>
-                )}
             </form>
         </Card>
     );
@@ -539,7 +578,7 @@ function ContactStatus({
     );
 }
 
-function ArchiveToggle({ url, partner }: { url: string; partner: PartnerDetail }) {
+function ArchiveToggle({ url, partner, disabled }: { url: string; partner: PartnerDetail; disabled: boolean }) {
     const confirm = useConfirm();
 
     const toggle = async () => {
@@ -568,7 +607,7 @@ function ArchiveToggle({ url, partner }: { url: string; partner: PartnerDetail }
     };
 
     return (
-        <Button type="button" variant="outline" onClick={toggle}>
+        <Button type="button" variant="outline" disabled={disabled} onClick={toggle}>
             {partner.active ? 'Archive' : 'Restore'}
         </Button>
     );
@@ -576,11 +615,13 @@ function ArchiveToggle({ url, partner }: { url: string; partner: PartnerDetail }
 
 function HideToggle({
     url,
+    disabled,
     partner,
     settings,
     company,
 }: {
     url: string;
+    disabled: boolean;
     partner: PartnerDetail;
     settings: PartnerSettings;
     company: Company;
@@ -612,7 +653,7 @@ function HideToggle({
     };
 
     return (
-        <Button type="button" variant="outline" onClick={toggle}>
+        <Button type="button" variant="outline" disabled={disabled} onClick={toggle}>
             {settings.active ? 'Hide here' : 'Show here'}
         </Button>
     );

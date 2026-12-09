@@ -19,20 +19,24 @@ import { HistoryPanel } from '@/components/history-panel';
 import { ProductImage } from '@/components/product-image';
 import { RecordHeader } from '@/components/record/record-header';
 import { RecordPage } from '@/components/record/record-page';
+import { EnterSubmits, SaveActions, UnsavedBadge } from '@/components/record/save-actions';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Field, FieldDescription, FieldError, FieldLabel, FieldLegend, FieldSet } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
 import { Spinner } from '@/components/ui/spinner';
 import { Textarea } from '@/components/ui/textarea';
+import { useRecordSave } from '@/hooks/use-record-save';
+import { useSaveShortcut } from '@/hooks/use-save-shortcut';
 import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
 import { AppLayout } from '@/layouts/app-layout';
 import { formatMoney, sameAmount } from '@/lib/money';
 import { companySettingsText, joinNames, sharedDetailsText } from '@/lib/product-cards';
 import { formatQuantity } from '@/lib/quantity';
+import { submitPart, type SaveResult } from '@/lib/record-save';
 import type { Company, HistoryEntry, SharedProps } from '@/types';
 import type {
     CategoryOption,
@@ -101,11 +105,10 @@ function unitLabel(unit: UnitOption) {
     return unit.isReference ? unit.name : `${unit.name} (${unit.factor} × reference)`;
 }
 
-// The two record cards get more room than the default card: 24 px sides and top, a line under the
-// header, and a lighter footer bar.
+// The two record cards get more room than the default card: 24 px sides and top, and a line under
+// the header. They have no footer: the record header's Save saves both.
 const ROOMY_CARD = '[--card-spacing:--spacing(6)]';
 const ROOMY_HEADER = 'gap-1.5 border-b';
-const ROOMY_FOOTER = 'justify-end px-6 py-4';
 
 function ViewOnlyBadge() {
     return (
@@ -127,58 +130,152 @@ function sharedPriceHere(product: ProductDetail, company: Company) {
 }
 
 export default function ProductForm(props: Props) {
-    const { company, product, settings, can } = props;
+    const { company, product } = props;
     const base = `/${company.code}/products`;
     const title = product ? product.name : 'New product';
 
     return (
         <AppLayout title={title} breadcrumbs={[{ label: title }]}>
-            <RecordPage
-                header={
-                    <RecordHeader
-                        title={title}
-                        description={
-                            product && <ProductStatus product={product} settings={settings} company={company} />
-                        }
-                        actions={
-                            <>
-                                {product && can.hide && settings && (
-                                    <HideToggle
-                                        url={`${base}/${product.id}/company-archive`}
-                                        {...{ product, settings, company }}
-                                    />
-                                )}
-                                {product && can.editCatalog && (
-                                    <ArchiveToggle url={`${base}/${product.id}/archive`} product={product} />
-                                )}
-                            </>
-                        }
-                    />
-                }
-                aside={product && <HistoryPanel history={props.history} timeZone={company.timezone} />}
-            >
-                <Forms {...props} base={base} />
-            </RecordPage>
+            {/* A new form state per product: after creating, the page opens on the saved product. */}
+            <ProductRecord key={product?.id ?? 'new'} {...props} base={base} title={title} />
         </AppLayout>
     );
 }
 
-function Forms(props: Props & { base: string }) {
-    const { product, settings, can } = props;
+function ProductRecord(props: Props & { base: string; title: string }) {
+    const { company, product, settings, can, base, title } = props;
+    const confirm = useConfirm();
     const productForm = useProductForm(props);
     const settingsForm = useSettingsForm(settings);
-    useUnsavedChanges(productForm.isDirty || settingsForm.isDirty);
+    // The shared price as this page loaded it. Sent back with the form, so a price left as it was
+    // keeps what's stored even when another company changed it since.
+    const [loadedPrice, setLoadedPrice] = useState(product?.salePrice ?? '');
+    // The cost as this page loaded it, sent back with the settings: a cost left as it was keeps
+    // what's stored, even when a receipt changed it since.
+    const [loadedCost, setLoadedCost] = useState(settings?.averageCost ?? '');
+
+    const saveProduct = async (): Promise<SaveResult> => {
+        if (!product) {
+            // What was saved is the new starting point, so leaving afterwards doesn't warn.
+            return submitPart((options) => productForm.post(base, options), {
+                onSuccess: () => productForm.setDefaults(),
+            });
+        }
+        if (product.usedBy.length > 0) {
+            const confirmed = await confirm({
+                title: `Change ${product.name} for every company?`,
+                description: usedByText(product.usedBy),
+                confirmLabel: 'Save for every company',
+            });
+            if (!confirmed) return 'cancelled';
+        }
+        // What was sent becomes the starting point; anything typed while it saves stays unsaved.
+        let sent = productForm.data;
+        productForm.transform((data) => {
+            sent = data;
+            return { ...data, sale_price_loaded: loadedPrice };
+        });
+        return submitPart((options) => productForm.put(`${base}/${product.id}`, options), {
+            preserveScroll: true,
+            onSuccess: () => {
+                setLoadedPrice(sent.sale_price);
+                productForm.setDefaults(sent);
+            },
+        });
+    };
+
+    const saveSettings = (): Promise<SaveResult> => {
+        if (!product) return Promise.resolve('cancelled');
+        let sent = settingsForm.data;
+        settingsForm.transform((data) => {
+            sent = data;
+            return { ...data, average_cost_loaded: loadedCost };
+        });
+        return submitPart((options) => settingsForm.put(`${base}/${product.id}/settings`, options), {
+            preserveScroll: true,
+            // The product form has a purchase unit too, so these errors come back under their own name.
+            errorBag: 'settings',
+            onSuccess: () => {
+                setLoadedCost(sent.average_cost);
+                settingsForm.setDefaults(sent);
+            },
+        });
+    };
+
+    const productEditable = product ? can.editCatalog : can.create;
+    const settingsEditable = !!product && !!settings && can.editSettings;
+    const record = useRecordSave([
+        { form: productForm, editable: productEditable, always: !product, save: saveProduct },
+        { form: settingsForm, editable: settingsEditable, save: saveSettings },
+    ]);
+    const save = () => void record.save();
+    useUnsavedChanges(record.dirty);
+    useSaveShortcut(save, record.dirty && !record.running);
+
+    const submit = (event: React.FormEvent) => {
+        event.preventDefault();
+        save();
+    };
 
     return (
-        <>
+        <RecordPage
+            header={
+                <RecordHeader
+                    title={title}
+                    description={product && <ProductStatus product={product} settings={settings} company={company} />}
+                    actions={
+                        <>
+                            {product && can.hide && settings && (
+                                <HideToggle
+                                    url={`${base}/${product.id}/company-archive`}
+                                    {...{ product, settings, company }}
+                                    disabled={record.running}
+                                />
+                            )}
+                            {product && can.editCatalog && (
+                                <ArchiveToggle
+                                    url={`${base}/${product.id}/archive`}
+                                    product={product}
+                                    disabled={record.running}
+                                />
+                            )}
+                            {(productEditable || settingsEditable) && (
+                                <SaveActions
+                                    isNew={!product}
+                                    dirty={record.dirty}
+                                    running={record.running}
+                                    onSave={save}
+                                    onDiscard={record.discard}
+                                />
+                            )}
+                        </>
+                    }
+                />
+            }
+            aside={product && <HistoryPanel history={props.history} timeZone={company.timezone} />}
+        >
             {product && props.stock && (
-                <SummaryButtons base={`/${props.company.code}`} product={product} stock={props.stock} />
+                <SummaryButtons base={`/${company.code}`} product={product} stock={props.stock} />
             )}
-            <ProductCard {...props} form={productForm} editable={product ? can.editCatalog : can.create} />
+            <ProductCard
+                {...props}
+                form={productForm}
+                editable={productEditable}
+                loadedPrice={loadedPrice}
+                locked={record.running}
+                onSubmit={submit}
+            />
             {product && settings && (
-                <SettingsCard {...props} product={product} form={settingsForm} editable={can.editSettings} />
+                <SettingsCard
+                    {...props}
+                    product={product}
+                    form={settingsForm}
+                    editable={settingsEditable}
+                    locked={record.running}
+                    onSubmit={submit}
+                />
             )}
-        </>
+        </RecordPage>
     );
 }
 
@@ -268,46 +365,27 @@ function ProductCard({
     base,
     form,
     editable,
-}: Props & { base: string; form: ProductFormHandle; editable: boolean }) {
-    const confirm = useConfirm();
+    locked,
+    loadedPrice,
+    onSubmit,
+}: Props & {
+    base: string;
+    form: ProductFormHandle;
+    editable: boolean;
+    /** Off while the page saves, so nothing typed meanwhile is lost or marked saved. */
+    locked: boolean;
+    loadedPrice: string;
+    onSubmit: (event: React.FormEvent) => void;
+}) {
     const categoryOptions = categories.map((category) => ({ value: Number(category.value), label: category.label }));
     const unitsInCategory = units.filter((unit) => unit.unitCategoryId === form.data.unit_category_id);
     const stockUnit = units.find((unit) => unit.id === form.data.stock_unit_id);
-    // The shared price as this page loaded it. Sent back with the form, so a price left as it was
-    // keeps what's stored even when another company changed it since.
-    const [loadedPrice, setLoadedPrice] = useState(product?.salePrice ?? '');
     // The server's rule: a price equal to the loaded one keeps its currency; a changed one is
     // saved in this company's.
     const priceCurrency =
         product?.priceCurrency && sameAmount(form.data.sale_price, loadedPrice)
             ? product.priceCurrency
             : company.currency;
-
-    const submit = async (event: React.FormEvent) => {
-        event.preventDefault();
-        if (!product) {
-            // What was saved is the new starting point, so leaving afterwards doesn't warn.
-            form.post(base, { onSuccess: () => form.setDefaults() });
-            return;
-        }
-        if (product.usedBy.length > 0) {
-            const confirmed = await confirm({
-                title: `Change ${product.name} for every company?`,
-                description: usedByText(product.usedBy),
-                confirmLabel: 'Save for every company',
-            });
-            if (!confirmed) return;
-        }
-        const sentPrice = form.data.sale_price;
-        form.transform((data) => ({ ...data, sale_price_loaded: loadedPrice }));
-        form.put(`${base}/${product.id}`, {
-            preserveScroll: true,
-            onSuccess: () => {
-                setLoadedPrice(sentPrice);
-                form.setDefaults();
-            },
-        });
-    };
 
     const changeUnitCategory = (id: number) => {
         const reference = referenceUnit(units, id);
@@ -329,13 +407,14 @@ function ProductCard({
                         Shared
                     </Badge>
                     {!editable && <ViewOnlyBadge />}
+                    <UnsavedBadge show={form.isDirty} />
                 </CardTitle>
                 <CardDescription>
                     {product ? sharedDetailsText(product.usedBy) : 'Every company shares these details.'}
                 </CardDescription>
             </CardHeader>
-            <form id={PRODUCT_FORM} onSubmit={submit}>
-                <fieldset disabled={!editable} className="contents">
+            <form id={PRODUCT_FORM} onSubmit={onSubmit}>
+                <fieldset disabled={!editable || locked} className="contents">
                     <CardContent className="flex flex-col gap-6">
                         {/* Name and codes on the left, the picture top right; on narrow screens the picture comes first. */}
                         <div className="flex flex-col-reverse gap-4 sm:flex-row sm:items-start">
@@ -429,7 +508,7 @@ function ProductCard({
                                         placeholder="No category"
                                         emptyText="No category matches."
                                         invalid={!!form.errors.category_id}
-                                        disabled={!editable}
+                                        disabled={!editable || locked}
                                     />
                                     <FieldError>{form.errors.category_id}</FieldError>
                                 </Field>
@@ -529,14 +608,8 @@ function ProductCard({
                             <FieldError>{form.errors.description}</FieldError>
                         </Field>
                     </CardContent>
+                    <EnterSubmits />
                 </fieldset>
-                {editable && (
-                    <CardFooter className={ROOMY_FOOTER}>
-                        <Button type="submit" disabled={form.processing || (!!product && !form.isDirty)}>
-                            {product ? 'Save product' : 'Create product'}
-                        </Button>
-                    </CardFooter>
-                )}
             </form>
         </Card>
     );
@@ -761,10 +834,18 @@ function SettingsCard({
     settings,
     margin,
     units,
-    base,
     form,
     editable,
-}: Props & { product: ProductDetail; base: string; form: SettingsFormHandle; editable: boolean }) {
+    locked,
+    onSubmit,
+}: Props & {
+    product: ProductDetail;
+    form: SettingsFormHandle;
+    editable: boolean;
+    /** Off while the page saves, so nothing typed meanwhile is lost or marked saved. */
+    locked: boolean;
+    onSubmit: (event: React.FormEvent) => void;
+}) {
     const stockUnit = units.find((unit) => unit.id === product.stockUnitId);
     const defaultPurchaseUnit = units.find((unit) => unit.id === product.purchaseUnitId);
     const unitsInCategory = units.filter((unit) => unit.unitCategoryId === stockUnit?.unitCategoryId);
@@ -775,30 +856,12 @@ function SettingsCard({
     // Once the company has stock moves of it, only moves change the cost.
     const costLocked = settings?.averageCostLocked ?? false;
     const sharedPrice = sharedPriceHere(product, company);
-    // The cost as this page loaded it, sent back with the form: a cost left as it was keeps what's
-    // stored, even when a receipt changed it since.
-    const [loadedCost, setLoadedCost] = useState(settings?.averageCost ?? '');
     const salePriceHint =
         sharedPrice !== null
             ? `Leave empty to use the shared price (${formatMoney(sharedPrice, company.currency, 4)}).`
             : product.salePrice !== null && product.priceCurrency
               ? `The shared price is in ${product.priceCurrency}, so ${company.name} has no price unless you set one.`
               : `Leave empty while there's no shared price: ${company.name} then has no price.`;
-
-    const submit = (event: React.FormEvent) => {
-        event.preventDefault();
-        const sentCost = form.data.average_cost;
-        form.transform((data) => ({ ...data, average_cost_loaded: loadedCost }));
-        form.put(`${base}/${product.id}/settings`, {
-            preserveScroll: true,
-            // The product form has a purchase unit too, so these errors come back under their own name.
-            errorBag: 'settings',
-            onSuccess: () => {
-                setLoadedCost(sentCost);
-                form.setDefaults();
-            },
-        });
-    };
 
     return (
         <Card className={ROOMY_CARD}>
@@ -807,13 +870,14 @@ function SettingsCard({
                     {company.name} settings
                     <Badge variant="outline">{company.name} only</Badge>
                     {!editable && <ViewOnlyBadge />}
+                    <UnsavedBadge show={form.isDirty} />
                 </CardTitle>
                 <CardDescription>
                     {companySettingsText(company.name, { cost: showCost, reorderLevel: !isService })}
                 </CardDescription>
             </CardHeader>
-            <form id={SETTINGS_FORM} onSubmit={submit}>
-                <fieldset disabled={!editable} className="contents">
+            <form id={SETTINGS_FORM} onSubmit={onSubmit}>
+                <fieldset disabled={!editable || locked} className="contents">
                     <CardContent className="grid gap-4 md:grid-cols-2">
                         <Field data-invalid={!!form.errors.sale_price}>
                             <FieldLabel htmlFor="sale_price">Sale price here</FieldLabel>
@@ -906,14 +970,8 @@ function SettingsCard({
                             <FieldError>{form.errors.purchase_unit_id}</FieldError>
                         </Field>
                     </CardContent>
+                    <EnterSubmits />
                 </fieldset>
-                {editable && (
-                    <CardFooter className={ROOMY_FOOTER}>
-                        <Button type="submit" disabled={form.processing || !form.isDirty}>
-                            Save {company.name} settings
-                        </Button>
-                    </CardFooter>
-                )}
             </form>
         </Card>
     );
@@ -938,7 +996,7 @@ function ProductStatus({
     );
 }
 
-function ArchiveToggle({ url, product }: { url: string; product: ProductDetail }) {
+function ArchiveToggle({ url, product, disabled }: { url: string; product: ProductDetail; disabled: boolean }) {
     const confirm = useConfirm();
 
     const toggle = async () => {
@@ -967,7 +1025,7 @@ function ArchiveToggle({ url, product }: { url: string; product: ProductDetail }
     };
 
     return (
-        <Button type="button" variant="outline" onClick={toggle}>
+        <Button type="button" variant="outline" disabled={disabled} onClick={toggle}>
             {product.active ? 'Archive' : 'Restore'}
         </Button>
     );
@@ -975,11 +1033,13 @@ function ArchiveToggle({ url, product }: { url: string; product: ProductDetail }
 
 function HideToggle({
     url,
+    disabled,
     product,
     settings,
     company,
 }: {
     url: string;
+    disabled: boolean;
     product: ProductDetail;
     settings: CompanySettings;
     company: Company;
@@ -1011,7 +1071,7 @@ function HideToggle({
     };
 
     return (
-        <Button type="button" variant="outline" onClick={toggle}>
+        <Button type="button" variant="outline" disabled={disabled} onClick={toggle}>
             {settings.active ? 'Hide here' : 'Show here'}
         </Button>
     );
