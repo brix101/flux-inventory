@@ -238,7 +238,7 @@ function DeleteLocation({ base, location }: { base: string; location: LocationDe
         const confirmed = await confirm({
             title: `Delete ${location.fullName}?`,
             description: "It has never held stock, so nothing points at it. This can't be undone.",
-            confirmLabel: 'Delete location',
+            confirmLabel: 'Delete',
             destructive: true,
         });
         if (confirmed) {

@@ -251,7 +251,7 @@ function DeleteGroup({ url, name }: { url: string; name: string }) {
         const confirmed = await confirm({
             title: `Delete ${name}?`,
             description: "Its members lose the permissions it gave them. This can't be undone.",
-            confirmLabel: 'Delete group',
+            confirmLabel: 'Delete',
             destructive: true,
         });
         if (confirmed) {
@@ -261,7 +261,7 @@ function DeleteGroup({ url, name }: { url: string; name: string }) {
 
     return (
         <Button type="button" variant="destructive" onClick={destroy}>
-            Delete group
+            Delete
         </Button>
     );
 }

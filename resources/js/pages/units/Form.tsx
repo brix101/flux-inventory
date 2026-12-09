@@ -196,7 +196,7 @@ function DeleteUnit({ base, unit, inUse }: { base: string; unit: UnitOption; inU
         const confirmed = await confirm({
             title: `Delete ${unit.name}?`,
             description: "It's removed for every company. This can't be undone.",
-            confirmLabel: 'Delete unit',
+            confirmLabel: 'Delete',
             destructive: true,
         });
         if (confirmed) {
@@ -212,7 +212,7 @@ function DeleteUnit({ base, unit, inUse }: { base: string; unit: UnitOption; inU
             disabled={inUse}
             title={inUse ? 'Products use this unit, so it can’t be deleted.' : undefined}
         >
-            Delete unit
+            Delete
         </Button>
     );
 }

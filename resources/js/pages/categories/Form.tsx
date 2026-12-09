@@ -151,7 +151,7 @@ function DeleteCategory({ base, category }: { base: string; category: CategoryDe
         const confirmed = await confirm({
             title: `Delete ${category.path}?`,
             description: "It's removed for every company. This can't be undone.",
-            confirmLabel: 'Delete category',
+            confirmLabel: 'Delete',
             destructive: true,
         });
         if (confirmed) {
@@ -167,7 +167,7 @@ function DeleteCategory({ base, category }: { base: string; category: CategoryDe
             disabled={inUse}
             title={inUse ? 'Move its subcategories and products to another category first.' : undefined}
         >
-            Delete category
+            Delete
         </Button>
     );
 }
