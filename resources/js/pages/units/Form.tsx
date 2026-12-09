@@ -88,7 +88,7 @@ export default function UnitForm({ company, unit, inUse, unitCategories, history
                                         form={FORM_ID}
                                         disabled={form.processing || (!!unit && !form.isDirty)}
                                     >
-                                        {unit ? 'Save unit' : 'Create unit'}
+                                        {unit ? 'Save' : 'Create'}
                                     </Button>
                                 )}
                             </>

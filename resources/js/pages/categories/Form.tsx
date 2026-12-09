@@ -89,7 +89,7 @@ export default function CategoryForm({ company, category, parents, history }: Pr
                                         form={FORM_ID}
                                         disabled={form.processing || (!!category && !form.isDirty)}
                                     >
-                                        {category ? 'Save category' : 'Create category'}
+                                        {category ? 'Save' : 'Create'}
                                     </Button>
                                 )}
                             </>

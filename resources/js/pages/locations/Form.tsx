@@ -91,7 +91,7 @@ export default function LocationForm({ company, location, warehouses, warehouseI
                                         form={FORM_ID}
                                         disabled={form.processing || (!!location && !form.isDirty)}
                                     >
-                                        {location ? 'Save location' : 'Create location'}
+                                        {location ? 'Save' : 'Create'}
                                     </Button>
                                 )}
                             </>

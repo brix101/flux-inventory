@@ -95,7 +95,7 @@ export default function GroupForm(props: Props) {
                                     form={FORM_ID}
                                     disabled={form.processing || (!!group && !form.isDirty)}
                                 >
-                                    {group ? 'Save group' : 'Create group'}
+                                    {group ? 'Save' : 'Create'}
                                 </Button>
                             </>
                         }

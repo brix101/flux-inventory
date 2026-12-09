@@ -80,7 +80,7 @@ export default function WarehouseForm({ company, warehouse, locations, history }
                                         form={FORM_ID}
                                         disabled={form.processing || (!!warehouse && !form.isDirty)}
                                     >
-                                        {warehouse ? 'Save warehouse' : 'Create warehouse'}
+                                        {warehouse ? 'Save' : 'Create'}
                                     </Button>
                                 )}
                             </>
