@@ -128,6 +128,53 @@ fn serialize_price<S: serde::Serializer>(price: &Option<Decimal>, serializer: S)
     price.as_ref().map(price_text).serialize(serializer)
 }
 
+/// The new-product form's query: `from` is the product to duplicate. A value that isn't an id
+/// is dropped, which gives the blank form.
+#[laravel::query]
+pub struct NewProduct {
+    from: Option<i64>,
+}
+
+/// What Duplicate copies into the new-product form (`ProductCopy`): the shared details only. Never
+/// the SKU, barcode or image, nor any company's own settings; the shared price only where it is
+/// the one used here (in this company's currency).
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ProductCopy {
+    name: String,
+    #[serde(rename = "type")]
+    product_type: ProductType,
+    category_id: Option<i64>,
+    unit_category_id: i64,
+    stock_unit_id: i64,
+    purchase_unit_id: i64,
+    description: Option<String>,
+    sale_price: Option<String>,
+}
+
+impl ProductCopy {
+    const SUFFIX: &str = " (copy)";
+    /// The name's `max_length` in [`ProductForm`], so the copy can be created as it is.
+    const NAME_MAX_CHARS: usize = 255;
+
+    fn new(product: &Product, company: &Company) -> Self {
+        let room = Self::NAME_MAX_CHARS - Self::SUFFIX.chars().count();
+        let name: String = product.name.chars().take(room).collect();
+        let same_currency = product.price_currency.as_deref() == Some(company.currency.as_str());
+
+        ProductCopy {
+            name: format!("{}{}", name.trim_end(), Self::SUFFIX),
+            product_type: product.product_type,
+            category_id: product.category_id,
+            unit_category_id: product.unit_category_id,
+            stock_unit_id: product.stock_unit_id,
+            purchase_unit_id: product.purchase_unit_id,
+            description: product.description.clone(),
+            sale_price: product.sale_price.as_ref().filter(|_| same_currency).map(price_text),
+        }
+    }
+}
+
 /// The fields every company shares (`ProductDetail`).
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -638,15 +685,29 @@ async fn type_headers(filtered: db::Builder<Product>, page_keys: Vec<String>) ->
     }))
 }
 
-pub async fn create(user: Authenticated<User>, company: Company) -> laravel::Result<Page> {
+/// The new-product form, blank or, with `from`, prefilled from that product (Duplicate).
+pub async fn create(
+    user: Authenticated<User>,
+    company: Company,
+    Query(new): Query<NewProduct>,
+) -> laravel::Result<Page> {
     user.authorize(CompanyPolicy::allows, (&company, &Permission::ProductsCreate))
         .await?;
+    let copy = match new.from {
+        Some(id) => {
+            user.authorize(CompanyPolicy::allows, (&company, &Permission::ProductsView))
+                .await?;
+            Some(ProductCopy::new(&Product::find_or_fail(id).await?, &company))
+        }
+        None => None,
+    };
 
     Ok(inertia::render(
         "products/Form",
         props! {
             "product" => None::<ProductDetail>,
             "settings" => None::<CompanySettings>,
+            "copy" => copy,
             "units" => unit_options().await?,
             "categories" => category_options(&Category::category_paths().await?),
             "can" => abilities(&user, &company).await?,

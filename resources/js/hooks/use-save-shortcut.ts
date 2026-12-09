@@ -2,9 +2,12 @@ import { useEffect, useEffectEvent } from 'react';
 
 import { isSaveKey, isSaveShortcut } from '@/lib/record-save';
 
-/** Something modal is open (the "every company" confirm, ⌘K, the image): Ctrl/⌘+S is not for the page then. */
-function dialogOpen() {
-    return document.querySelector('[role="dialog"], [role="alertdialog"]') !== null;
+/**
+ * A dialog (the "every company" confirm, ⌘K, the image) or a menu (the record's "⋯") is open:
+ * Ctrl/⌘+S is not for the page then.
+ */
+function popupOpen() {
+    return document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]') !== null;
 }
 
 /**
@@ -16,7 +19,7 @@ export function useSaveShortcut(onSave: () => void, enabled: boolean) {
     const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
         if (!isSaveKey(event)) return;
         event.preventDefault();
-        if (isSaveShortcut(event) && enabled && !dialogOpen()) {
+        if (isSaveShortcut(event) && enabled && !popupOpen()) {
             onSave();
         }
     });

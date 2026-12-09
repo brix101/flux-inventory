@@ -1,6 +1,9 @@
+import type { InertiaFormProps } from '@inertiajs/react';
 import { useRef, useState } from 'react';
 
-import { runInOrder, saveSteps, type SaveResult } from '@/lib/record-save';
+import { useSaveShortcut } from '@/hooks/use-save-shortcut';
+import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
+import { onePartRequest, runInOrder, saveSteps, submitPart, type SaveResult } from '@/lib/record-save';
 
 /** One card of a record page, with its own form and endpoint. */
 export interface RecordPart {
@@ -49,4 +52,60 @@ export function useRecordSave(parts: RecordPart[]) {
     const discard = () => parts.forEach((part) => part.form.resetAndClearErrors());
 
     return { save, discard, dirty, running: busy };
+}
+
+interface OnePartOptions<T> {
+    /** The user may create (new record) or edit it; otherwise there's nothing to save. */
+    editable: boolean;
+    /** Where Create posts; the server redirects to the new record. */
+    createUrl: string;
+    /** Where Save puts; `null` on a new record. */
+    updateUrl: string | null;
+    /** After a Save, with what was sent (now the form's defaults). */
+    onSaved?: (sent: T) => void;
+    /** A Save refused with errors, for those with no field to sit next to. */
+    onError?: (errors: Record<string, string>) => void;
+}
+
+/**
+ * The one Save of a record page with a single form (Categories, Units, Locations, Warehouses,
+ * Groups): Save/Create with `useRecordSave`, the unsaved-changes guard and Ctrl/⌘+S. `submit` is
+ * the form's `onSubmit`, so Enter in a field saves too.
+ */
+export function useOnePartSave<T extends Record<string, any>>(form: InertiaFormProps<T>, options: OnePartOptions<T>) {
+    const { editable, createUrl, updateUrl, onSaved, onError } = options;
+
+    const savePart = (): Promise<SaveResult> => {
+        const request = onePartRequest(createUrl, updateUrl);
+        if (request.method === 'post') {
+            // What was saved is the new starting point, so leaving afterwards doesn't warn.
+            return submitPart((visit) => form.post(request.url, visit), { onSuccess: () => form.setDefaults() });
+        }
+        // What was sent becomes the starting point.
+        let sent = form.data;
+        form.transform((data) => {
+            sent = data;
+            return data;
+        });
+        return submitPart((visit) => form.put(request.url, visit), {
+            preserveScroll: request.preserveScroll,
+            onSuccess: () => {
+                form.setDefaults(sent);
+                onSaved?.(sent);
+            },
+            onError,
+        });
+    };
+
+    const record = useRecordSave([{ form, editable, always: updateUrl === null, save: savePart }]);
+    const save = () => void record.save();
+    useUnsavedChanges(record.dirty);
+    useSaveShortcut(save, record.dirty && !record.running);
+
+    const submit = (event: React.FormEvent) => {
+        event.preventDefault();
+        save();
+    };
+
+    return { record, save, submit };
 }

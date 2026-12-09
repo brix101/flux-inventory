@@ -1,16 +1,16 @@
-import { router, useForm, usePage } from '@inertiajs/react';
-import { GlobeIcon, LockIcon } from 'lucide-react';
+import { useForm, usePage } from '@inertiajs/react';
+import { ArchiveIcon, ArchiveRestoreIcon, EyeIcon, EyeOffIcon, GlobeIcon, LockIcon } from 'lucide-react';
 import { useRef } from 'react';
 import { toast } from 'sonner';
 
-import { useConfirm } from '@/components/confirm-dialog';
+import { useConfirm, type Confirm } from '@/components/confirm-dialog';
 import { HistoryPanel } from '@/components/history-panel';
 import { RecordHeader } from '@/components/record/record-header';
+import { RecordMenu, confirmThenToggle, type RecordMenuItem } from '@/components/record/record-menu';
 import { RecordPager, useBackToList } from '@/components/record/record-pager';
 import { RecordPage } from '@/components/record/record-page';
 import { EnterSubmits, SaveActions, UnsavedBadge } from '@/components/record/save-actions';
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
 import { DecimalInput } from '@/components/fields/decimal-input';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -215,20 +215,6 @@ function ContactRecord(props: Props & { base: string; title: string }) {
                     description={partner && <ContactStatus partner={partner} settings={settings} company={company} />}
                     actions={
                         <>
-                            {partner && can.hide && settings && (
-                                <HideToggle
-                                    url={`${base}/${partner.id}/company-archive`}
-                                    {...{ partner, settings, company }}
-                                    disabled={record.running}
-                                />
-                            )}
-                            {partner && can.editShared && (
-                                <ArchiveToggle
-                                    url={`${base}/${partner.id}/archive`}
-                                    partner={partner}
-                                    disabled={record.running}
-                                />
-                            )}
                             {(contactEditable || settingsEditable) && (
                                 <SaveActions
                                     isNew={!partner}
@@ -236,6 +222,22 @@ function ContactRecord(props: Props & { base: string; title: string }) {
                                     running={record.running}
                                     onSave={save}
                                     onDiscard={record.discard}
+                                />
+                            )}
+                            {partner && (
+                                <RecordMenu
+                                    disabled={record.running}
+                                    items={[
+                                        can.hide &&
+                                            settings &&
+                                            hideItem(confirm, `${base}/${partner.id}/company-archive`, {
+                                                partner,
+                                                settings,
+                                                company,
+                                            }),
+                                        can.editShared &&
+                                            archiveItem(confirm, `${base}/${partner.id}/archive`, partner),
+                                    ]}
                                 />
                             )}
                         </>
@@ -581,12 +583,17 @@ function ContactStatus({
     );
 }
 
-function ArchiveToggle({ url, partner, disabled }: { url: string; partner: PartnerDetail; disabled: boolean }) {
-    const confirm = useConfirm();
-
-    const toggle = async () => {
-        const usedBy = partner.usedBy.length > 0 ? `${usedByText(partner.usedBy)} ` : '';
-        const confirmed = await confirm(
+/** Archive or Restore for every company, in the record menu. */
+function archiveItem(confirm: Confirm, url: string, partner: PartnerDetail): RecordMenuItem {
+    const usedBy = partner.usedBy.length > 0 ? `${usedByText(partner.usedBy)} ` : '';
+    return {
+        key: 'archive',
+        label: partner.active ? 'Archive' : 'Restore',
+        icon: partner.active ? ArchiveIcon : ArchiveRestoreIcon,
+        onSelect: confirmThenToggle(
+            confirm,
+            url,
+            partner.active,
             partner.active
                 ? {
                       title: `Archive ${partner.name}?`,
@@ -599,40 +606,24 @@ function ArchiveToggle({ url, partner, disabled }: { url: string; partner: Partn
                       description: 'It comes back in the contact lists of every company that hasn’t hidden it.',
                       confirmLabel: 'Restore',
                   },
-        );
-        if (!confirmed) return;
-        const options = { preserveScroll: true, onError: showError };
-        if (partner.active) {
-            router.post(url, {}, options);
-        } else {
-            router.delete(url, options);
-        }
+        ),
     };
-
-    return (
-        <Button type="button" variant="outline" disabled={disabled} onClick={toggle}>
-            {partner.active ? 'Archive' : 'Restore'}
-        </Button>
-    );
 }
 
-function HideToggle({
-    url,
-    disabled,
-    partner,
-    settings,
-    company,
-}: {
-    url: string;
-    disabled: boolean;
-    partner: PartnerDetail;
-    settings: PartnerSettings;
-    company: Company;
-}) {
-    const confirm = useConfirm();
-
-    const toggle = async () => {
-        const confirmed = await confirm(
+/** Hide here or Show here, for this company only, in the record menu. */
+function hideItem(
+    confirm: Confirm,
+    url: string,
+    { partner, settings, company }: { partner: PartnerDetail; settings: PartnerSettings; company: Company },
+): RecordMenuItem {
+    return {
+        key: 'hide',
+        label: settings.active ? 'Hide here' : 'Show here',
+        icon: settings.active ? EyeOffIcon : EyeIcon,
+        onSelect: confirmThenToggle(
+            confirm,
+            url,
+            settings.active,
             settings.active
                 ? {
                       title: `Hide ${partner.name} in ${company.name}?`,
@@ -645,19 +636,6 @@ function HideToggle({
                       description: 'It comes back in this company’s contact lists, search and pickers.',
                       confirmLabel: 'Show here',
                   },
-        );
-        if (!confirmed) return;
-        const options = { preserveScroll: true, onError: showError };
-        if (settings.active) {
-            router.post(url, {}, options);
-        } else {
-            router.delete(url, options);
-        }
+        ),
     };
-
-    return (
-        <Button type="button" variant="outline" disabled={disabled} onClick={toggle}>
-            {settings.active ? 'Hide here' : 'Show here'}
-        </Button>
-    );
 }

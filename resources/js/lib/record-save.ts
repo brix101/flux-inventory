@@ -77,6 +77,21 @@ export function submitPart(send: (options: SubmitOptions) => void, options: Subm
     });
 }
 
+/** How a one-part record page sends its form: Create posts to the list, Save puts to the record. */
+export interface OnePartRequest {
+    method: 'post' | 'put';
+    url: string;
+    /** Save stays on the record, so it keeps the scroll; Create opens the new record at the top. */
+    preserveScroll: boolean;
+}
+
+/** The request of a one-part record page; `updateUrl` is `null` on a new record. */
+export function onePartRequest(createUrl: string, updateUrl: string | null): OnePartRequest {
+    return updateUrl === null
+        ? { method: 'post', url: createUrl, preserveScroll: false }
+        : { method: 'put', url: updateUrl, preserveScroll: true };
+}
+
 /** The fields of `data` that differ from `baseline`: a form sends only what the user changed. */
 export function changedFields<T extends object>(data: T, baseline: T): Partial<T> {
     return Object.fromEntries(

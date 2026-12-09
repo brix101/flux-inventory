@@ -1,18 +1,20 @@
-import { Link, router, useForm } from '@inertiajs/react';
+import { Link, useForm } from '@inertiajs/react';
+import { ArchiveIcon, ArchiveRestoreIcon, Trash2Icon } from 'lucide-react';
 import { toast } from 'sonner';
 
-import { useConfirm } from '@/components/confirm-dialog';
+import { useConfirm, type Confirm } from '@/components/confirm-dialog';
 import { HistoryPanel } from '@/components/history-panel';
 import { RecordHeader } from '@/components/record/record-header';
+import { RecordMenu, confirmThenDelete, confirmThenToggle, type RecordMenuItem } from '@/components/record/record-menu';
 import { RecordPage } from '@/components/record/record-page';
+import { EnterSubmits, SaveActions, UnsavedBadge } from '@/components/record/save-actions';
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
 import { useCan } from '@/hooks/use-can';
-import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
+import { useOnePartSave } from '@/hooks/use-record-save';
 import { AppLayout } from '@/layouts/app-layout';
 import type { Company, HistoryEntry } from '@/types';
 import type { LocationDetail, WarehouseOption } from '@/types/locations';
@@ -32,9 +34,7 @@ interface LocationData {
     warehouse_id: number;
 }
 
-const FORM_ID = 'location-form';
-
-/** Errors on the record itself (archive, delete) have no field to sit next to, so they show as a toast. */
+/** Errors on the record itself (delete) have no field to sit next to, so they show as a toast. */
 function showRecordError(errors: Record<string, string>) {
     const message = errors.location ?? errors.warehouse_id;
     if (message) {
@@ -42,91 +42,103 @@ function showRecordError(errors: Record<string, string>) {
     }
 }
 
-export default function LocationForm({ company, location, warehouses, warehouseId, history }: Props) {
-    const can = useCan();
-    const base = `/${company.code}/locations`;
+export default function LocationForm(props: Props) {
+    const { location } = props;
     const title = location ? location.fullName : 'New location';
+
+    return (
+        <AppLayout title={title} breadcrumbs={[{ label: title }]}>
+            {/* A new form state per location: after creating, the page opens on the saved location. */}
+            <LocationRecord key={location?.id ?? 'new'} {...props} title={title} />
+        </AppLayout>
+    );
+}
+
+function LocationRecord({ company, location, warehouses, warehouseId, history, title }: Props & { title: string }) {
+    const can = useCan();
+    const confirm = useConfirm();
+    const base = `/${company.code}/locations`;
     const editable = location ? can('locations:edit') : can('locations:create');
     const form = useForm<LocationData>({
         name: location?.name ?? '',
         warehouse_id: warehouseId ?? warehouses[0]?.id ?? 0,
     });
-    useUnsavedChanges(form.isDirty);
     // Moving to another warehouse needs a location never used; the main one stays put.
-    const warehouseFixed = !editable || (location !== null && (location.used || location.isMain));
+    const warehouseFixed = location !== null && (location.used || location.isMain);
 
-    const submit = (event: React.FormEvent) => {
-        event.preventDefault();
-        const onSuccess = () => form.setDefaults();
-        if (location) {
-            form.put(`${base}/${location.id}`, {
-                preserveScroll: true,
-                onSuccess,
-                // "This location just changed" has no field: show it as a toast.
-                onError: (errors) => errors.location && toast.error(errors.location),
-            });
-        } else {
-            form.post(base, { onSuccess });
-        }
-    };
+    const { record, save, submit } = useOnePartSave(form, {
+        editable,
+        createUrl: base,
+        updateUrl: location && `${base}/${location.id}`,
+        // "This location just changed" has no field: show it as a toast.
+        onError: (errors) => errors.location && toast.error(errors.location),
+    });
 
     return (
-        <AppLayout title={title} breadcrumbs={[{ label: title }]}>
-            <RecordPage
-                header={
-                    <RecordHeader
-                        title={title}
-                        description={location && describe(location)}
-                        actions={
+        <RecordPage
+            header={
+                <RecordHeader
+                    title={title}
+                    description={location && describe(location)}
+                    actions={
+                        <>
+                            {editable && (
+                                <SaveActions
+                                    isNew={!location}
+                                    dirty={record.dirty}
+                                    running={record.running}
+                                    onSave={save}
+                                    onDiscard={record.discard}
+                                />
+                            )}
+                            {location && (
+                                <RecordMenu
+                                    disabled={record.running}
+                                    items={[
+                                        can('locations:edit') &&
+                                            archiveItem(confirm, `${base}/${location.id}/archive`, location),
+                                        can('locations:delete') &&
+                                            !location.used &&
+                                            !location.isMain &&
+                                            deleteItem(confirm, `${base}/${location.id}`, location),
+                                    ]}
+                                />
+                            )}
+                        </>
+                    }
+                />
+            }
+            aside={location && <HistoryPanel history={history} timeZone={company.timezone} />}
+        >
+            <Card>
+                <CardHeader>
+                    <CardTitle className="flex flex-wrap items-center gap-2">
+                        Location
+                        {location?.isMain && <Badge variant="outline">Main</Badge>}
+                        {location && !location.active && <Badge variant="outline">Archived</Badge>}
+                        <UnsavedBadge show={form.isDirty} />
+                    </CardTitle>
+                    <CardDescription>
+                        {location ? (
                             <>
-                                {location && can('locations:delete') && !location.used && !location.isMain && (
-                                    <DeleteLocation base={base} location={location} />
-                                )}
-                                {location && can('locations:edit') && (
-                                    <ArchiveToggle url={`${base}/${location.id}/archive`} location={location} />
-                                )}
-                                {editable && (
-                                    <Button
-                                        type="submit"
-                                        form={FORM_ID}
-                                        disabled={form.processing || (!!location && !form.isDirty)}
-                                    >
-                                        {location ? 'Save' : 'Create'}
-                                    </Button>
-                                )}
+                                In{' '}
+                                <Link
+                                    href={`/${company.code}/warehouses/${location.warehouseId}`}
+                                    className="underline underline-offset-4"
+                                >
+                                    {location.warehouseName}
+                                </Link>
+                                {location.productCount !== undefined &&
+                                    location.productCount > 0 &&
+                                    ` · ${location.productCount} ${location.productCount === 1 ? 'product' : 'products'} in stock`}
                             </>
-                        }
-                    />
-                }
-                aside={location && <HistoryPanel history={history} timeZone={company.timezone} />}
-            >
-                <form id={FORM_ID} onSubmit={submit}>
-                    <Card>
-                        <CardHeader>
-                            <CardTitle className="flex items-center gap-2">
-                                Location
-                                {location?.isMain && <Badge variant="outline">Main</Badge>}
-                                {location && !location.active && <Badge variant="outline">Archived</Badge>}
-                            </CardTitle>
-                            <CardDescription>
-                                {location ? (
-                                    <>
-                                        In{' '}
-                                        <Link
-                                            href={`/${company.code}/warehouses/${location.warehouseId}`}
-                                            className="underline underline-offset-4"
-                                        >
-                                            {location.warehouseName}
-                                        </Link>
-                                        {location.productCount !== undefined &&
-                                            location.productCount > 0 &&
-                                            ` · ${location.productCount} ${location.productCount === 1 ? 'product' : 'products'} in stock`}
-                                    </>
-                                ) : (
-                                    'A place in a warehouse that holds stock, shown as "WH/Shelf A".'
-                                )}
-                            </CardDescription>
-                        </CardHeader>
+                        ) : (
+                            'A place in a warehouse that holds stock, shown as "WH/Shelf A".'
+                        )}
+                    </CardDescription>
+                </CardHeader>
+                <form onSubmit={submit}>
+                    <fieldset disabled={!editable || record.running} className="contents">
                         <CardContent className="grid gap-4 md:grid-cols-2">
                             <Field data-invalid={!!form.errors.warehouse_id}>
                                 <FieldLabel htmlFor="warehouse_id">Warehouse</FieldLabel>
@@ -161,20 +173,20 @@ export default function LocationForm({ company, location, warehouses, warehouseI
                                     aria-invalid={!!form.errors.name || undefined}
                                     maxLength={100}
                                     placeholder="Shelf A"
-                                    disabled={!editable}
                                     required
                                 />
                                 <FieldDescription>Unique in its warehouse.</FieldDescription>
                                 <FieldError>{form.errors.name}</FieldError>
                             </Field>
                         </CardContent>
-                    </Card>
+                        <EnterSubmits />
+                    </fieldset>
                 </form>
-                {!location && warehouses.length === 0 && (
-                    <p className="text-sm text-muted-foreground">Every warehouse is archived. Restore one first.</p>
-                )}
-            </RecordPage>
-        </AppLayout>
+            </Card>
+            {!location && warehouses.length === 0 && (
+                <p className="text-sm text-muted-foreground">Every warehouse is archived. Restore one first.</p>
+            )}
+        </RecordPage>
     );
 }
 
@@ -188,67 +200,59 @@ function describe(location: LocationDetail): string | undefined {
     return undefined;
 }
 
-function ArchiveToggle({ url, location }: { url: string; location: LocationDetail }) {
-    const confirm = useConfirm();
-    const blocked = location.active ? location.archiveBlocker : null;
-    const restoreBlocked = !location.active && !location.warehouseActive;
-
-    const toggle = async () => {
-        const confirmed = await confirm(
-            location.active
-                ? {
-                      title: `Archive ${location.fullName}?`,
-                      description:
-                          'It leaves the stock pickers and the list. It still opens and keeps its history and moves, and you can restore it.',
-                      confirmLabel: 'Archive',
-                      destructive: true,
-                  }
-                : {
-                      title: `Restore ${location.fullName}?`,
-                      description: 'It can hold stock again.',
-                      confirmLabel: 'Restore',
-                  },
-        );
-        if (!confirmed) return;
-        const options = { preserveScroll: true, onError: showRecordError };
-        if (location.active) {
-            router.post(url, {}, options);
-        } else {
-            router.delete(url, options);
-        }
-    };
-
-    return (
-        <Button
-            type="button"
-            variant="outline"
-            onClick={toggle}
-            disabled={Boolean(blocked) || restoreBlocked}
-            title={blocked ?? (restoreBlocked ? `${location.warehouseName} is archived. Restore it first.` : undefined)}
-        >
-            {location.active ? 'Archive' : 'Restore'}
-        </Button>
+/** Archive or Restore, in the record menu: off, with the reason, when it can't be done now. */
+function archiveItem(confirm: Confirm, url: string, location: LocationDetail): RecordMenuItem {
+    const blocked = location.active
+        ? location.archiveBlocker
+        : location.warehouseActive
+          ? null
+          : `${location.warehouseName} is archived. Restore it first.`;
+    const toggle = confirmThenToggle(
+        confirm,
+        url,
+        location.active,
+        location.active
+            ? {
+                  title: `Archive ${location.fullName}?`,
+                  description:
+                      'It leaves the stock pickers and the list. It still opens and keeps its history and moves, and you can restore it.',
+                  confirmLabel: 'Archive',
+                  destructive: true,
+              }
+            : {
+                  title: `Restore ${location.fullName}?`,
+                  description: 'It can hold stock again.',
+                  confirmLabel: 'Restore',
+              },
     );
+
+    return {
+        key: 'archive',
+        label: location.active ? 'Archive' : 'Restore',
+        icon: location.active ? ArchiveIcon : ArchiveRestoreIcon,
+        disabled: Boolean(blocked),
+        hint: blocked || undefined,
+        onSelect: toggle,
+    };
 }
 
-function DeleteLocation({ base, location }: { base: string; location: LocationDetail }) {
-    const confirm = useConfirm();
-
-    const destroy = async () => {
-        const confirmed = await confirm({
-            title: `Delete ${location.fullName}?`,
-            description: "It has never held stock, so nothing points at it. This can't be undone.",
-            confirmLabel: 'Delete',
-            destructive: true,
-        });
-        if (confirmed) {
-            router.delete(`${base}/${location.id}`, { onError: showRecordError });
-        }
+/** Delete, in the record menu: only for a location that never held stock. */
+function deleteItem(confirm: Confirm, url: string, location: LocationDetail): RecordMenuItem {
+    return {
+        key: 'delete',
+        label: 'Delete',
+        icon: Trash2Icon,
+        variant: 'destructive',
+        onSelect: confirmThenDelete(
+            confirm,
+            url,
+            {
+                title: `Delete ${location.fullName}?`,
+                description: "It has never held stock, so nothing points at it. This can't be undone.",
+                confirmLabel: 'Delete',
+                destructive: true,
+            },
+            showRecordError,
+        ),
     };
-
-    return (
-        <Button type="button" variant="destructive" onClick={destroy}>
-            Delete
-        </Button>
-    );
 }

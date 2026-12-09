@@ -1,13 +1,15 @@
 import { Link, router, useForm } from '@inertiajs/react';
-import { XIcon } from 'lucide-react';
+import { Trash2Icon, XIcon } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
 
-import { useConfirm } from '@/components/confirm-dialog';
+import { useConfirm, type Confirm } from '@/components/confirm-dialog';
 import { RecordPicker } from '@/components/fields/record-picker';
 import { HistoryPanel } from '@/components/history-panel';
 import { RecordHeader } from '@/components/record/record-header';
+import { RecordMenu, confirmThenDelete, type RecordMenuItem } from '@/components/record/record-menu';
 import { RecordPage } from '@/components/record/record-page';
+import { EnterSubmits, SaveActions, UnsavedBadge } from '@/components/record/save-actions';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -15,7 +17,7 @@ import { Field, FieldError, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
 import { useCan } from '@/hooks/use-can';
-import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
+import { useOnePartSave } from '@/hooks/use-record-save';
 import { AppLayout } from '@/layouts/app-layout';
 import type { AppOption, Company, GroupSummary, HistoryEntry, PermissionOption, Person } from '@/types';
 
@@ -40,73 +42,98 @@ interface GroupData {
     implies: number[];
 }
 
-const FORM_ID = 'group-form';
-
 const appLabel = (apps: AppOption[], key: string) =>
     apps.find((app) => app.key === key)?.label ?? (key === 'general' ? 'General' : key);
 
 const showError = (errors: Record<string, string>) => toast.error(Object.values(errors)[0]);
 
 export default function GroupForm(props: Props) {
-    const { company, group, groupPermissions, implies, groups, apps, permissions } = props;
-    const base = `/${company.code}/settings/groups`;
+    const { group } = props;
     const title = group ? group.fullName : 'New group';
-    const form = useForm<GroupData>({
+
+    return (
+        <AppLayout title={title} breadcrumbs={[{ label: title }]}>
+            {/* A new form state per group: after creating, the page opens on the saved group. */}
+            <GroupRecord key={group?.id ?? 'new'} {...props} title={title} />
+        </AppLayout>
+    );
+}
+
+/** Kept in one order, so ticking a box off and on again leaves nothing to save. */
+const sortedNames = (names: string[]) => [...names].sort();
+const sortedIds = (ids: number[]) => [...ids].sort((a, b) => a - b);
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+function GroupRecord(props: Props & { title: string }) {
+    const { company, group, groupPermissions, implies, groups, apps, permissions, title } = props;
+    const confirm = useConfirm();
+    const base = `/${company.code}/settings/groups`;
+    const initial: GroupData = {
         name: group?.name ?? '',
         app: group?.app ?? null,
         level: group?.level ?? 0,
-        permissions: groupPermissions,
-        implies,
-    });
-    useUnsavedChanges(form.isDirty);
-
-    const submit = (event: React.FormEvent) => {
-        event.preventDefault();
-        // What was saved is the new starting point, so leaving afterwards doesn't warn.
-        const onSuccess = () => form.setDefaults();
-        if (group) {
-            form.put(`${base}/${group.id}`, { preserveScroll: true, onSuccess });
-        } else {
-            form.post(base, { onSuccess });
-        }
+        permissions: sortedNames(groupPermissions),
+        implies: sortedIds(implies),
     };
+    const form = useForm<GroupData>(initial);
+    // What was loaded or last saved (the form's defaults), for each card's "Unsaved changes".
+    const [saved, setSaved] = useState(initial);
 
+    const { record, save, submit } = useOnePartSave(form, {
+        editable: true,
+        createUrl: base,
+        updateUrl: group && `${base}/${group.id}`,
+        onSaved: setSaved,
+    });
+
+    const locked = record.running;
+    const groupChanged =
+        form.data.name !== saved.name || form.data.app !== saved.app || form.data.level !== saved.level;
     const togglePermission = (name: string, checked: boolean) =>
         form.setData(
             'permissions',
-            checked ? [...form.data.permissions, name] : form.data.permissions.filter((item) => item !== name),
+            sortedNames(
+                checked ? [...form.data.permissions, name] : form.data.permissions.filter((item) => item !== name),
+            ),
         );
     const appKeys = [...new Set(permissions.map((permission) => permission.app))];
 
     return (
-        <AppLayout title={title} breadcrumbs={[{ label: title }]}>
-            <RecordPage
-                header={
-                    <RecordHeader
-                        title={title}
-                        description={group?.isDefault && 'A default group: you can edit it, but not delete it.'}
-                        actions={
-                            <>
-                                {group && !group.isDefault && (
-                                    <DeleteGroup url={`${base}/${group.id}`} name={group.fullName} />
-                                )}
-                                <Button
-                                    type="submit"
-                                    form={FORM_ID}
-                                    disabled={form.processing || (!!group && !form.isDirty)}
-                                >
-                                    {group ? 'Save' : 'Create'}
-                                </Button>
-                            </>
-                        }
-                    />
-                }
-                aside={group && <HistoryPanel history={props.history} timeZone={company.timezone} />}
-            >
-                <form id={FORM_ID} onSubmit={submit} className="flex flex-col gap-4">
+        <RecordPage
+            header={
+                <RecordHeader
+                    title={title}
+                    description={group?.isDefault && 'A default group: you can edit it, but not delete it.'}
+                    actions={
+                        <>
+                            <SaveActions
+                                isNew={!group}
+                                dirty={record.dirty}
+                                running={record.running}
+                                onSave={save}
+                                onDiscard={record.discard}
+                            />
+                            {group && (
+                                <RecordMenu
+                                    disabled={record.running}
+                                    items={[!group.isDefault && deleteItem(confirm, `${base}/${group.id}`, group)]}
+                                />
+                            )}
+                        </>
+                    }
+                />
+            }
+            aside={group && <HistoryPanel history={props.history} timeZone={company.timezone} />}
+        >
+            <form onSubmit={submit} className="flex flex-col gap-4">
+                <fieldset disabled={locked} className="contents">
                     <Card>
                         <CardHeader>
-                            <CardTitle>Group</CardTitle>
+                            <CardTitle className="flex flex-wrap items-center gap-2">
+                                Group
+                                <UnsavedBadge show={groupChanged} />
+                            </CardTitle>
                         </CardHeader>
                         <CardContent className="grid gap-4 md:grid-cols-3">
                             <Field data-invalid={!!form.errors.name}>
@@ -154,10 +181,16 @@ export default function GroupForm(props: Props) {
 
                     <Card>
                         <CardHeader>
-                            <CardTitle>Includes</CardTitle>
+                            <CardTitle className="flex flex-wrap items-center gap-2">
+                                Includes
+                                <UnsavedBadge show={!same(form.data.implies, saved.implies)} />
+                            </CardTitle>
                             <CardDescription>
                                 Members of this group also get everything these groups give.
                             </CardDescription>
+                            {form.errors.implies && (
+                                <CardDescription className="text-destructive">{form.errors.implies}</CardDescription>
+                            )}
                         </CardHeader>
                         <CardContent className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
                             {groups.map((other) => (
@@ -168,11 +201,14 @@ export default function GroupForm(props: Props) {
                                         onCheckedChange={(checked) =>
                                             form.setData(
                                                 'implies',
-                                                checked
-                                                    ? [...form.data.implies, other.id]
-                                                    : form.data.implies.filter((id) => id !== other.id),
+                                                sortedIds(
+                                                    checked
+                                                        ? [...form.data.implies, other.id]
+                                                        : form.data.implies.filter((id) => id !== other.id),
+                                                ),
                                             )
                                         }
+                                        disabled={locked}
                                     />
                                     <FieldLabel htmlFor={`implies-${other.id}`}>{other.fullName}</FieldLabel>
                                 </Field>
@@ -182,7 +218,10 @@ export default function GroupForm(props: Props) {
 
                     <Card>
                         <CardHeader>
-                            <CardTitle>Permissions</CardTitle>
+                            <CardTitle className="flex flex-wrap items-center gap-2">
+                                Permissions
+                                <UnsavedBadge show={!same(form.data.permissions, saved.permissions)} />
+                            </CardTitle>
                             {form.errors.permissions && (
                                 <CardDescription className="text-destructive">
                                     {form.errors.permissions}
@@ -205,8 +244,12 @@ export default function GroupForm(props: Props) {
                                                     const rest = form.data.permissions.filter(
                                                         (n) => !names.includes(n),
                                                     );
-                                                    form.setData('permissions', checked ? [...rest, ...names] : rest);
+                                                    form.setData(
+                                                        'permissions',
+                                                        sortedNames(checked ? [...rest, ...names] : rest),
+                                                    );
                                                 }}
+                                                disabled={locked}
                                             />
                                             <FieldLabel htmlFor={`app-all-${app}`} className="font-medium">
                                                 {appLabel(apps, app)}
@@ -221,6 +264,7 @@ export default function GroupForm(props: Props) {
                                                         onCheckedChange={(checked) =>
                                                             togglePermission(permission.name, checked)
                                                         }
+                                                        disabled={locked}
                                                     />
                                                     <FieldLabel
                                                         htmlFor={`perm-${permission.name}`}
@@ -236,37 +280,42 @@ export default function GroupForm(props: Props) {
                             })}
                         </CardContent>
                     </Card>
-                </form>
+                    <EnterSubmits />
+                </fieldset>
+            </form>
 
-                {group && <Members {...props} group={group} />}
-            </RecordPage>
-        </AppLayout>
+            {group && <Members {...props} group={group} locked={record.running} />}
+        </RecordPage>
     );
 }
 
-function DeleteGroup({ url, name }: { url: string; name: string }) {
-    const confirm = useConfirm();
-
-    const destroy = async () => {
-        const confirmed = await confirm({
-            title: `Delete ${name}?`,
+/** Delete, in the record menu: not offered for a default group. */
+function deleteItem(confirm: Confirm, url: string, group: GroupSummary): RecordMenuItem {
+    return {
+        key: 'delete',
+        label: 'Delete',
+        icon: Trash2Icon,
+        variant: 'destructive',
+        onSelect: confirmThenDelete(confirm, url, {
+            title: `Delete ${group.fullName}?`,
             description: "Its members lose the permissions it gave them. This can't be undone.",
             confirmLabel: 'Delete',
             destructive: true,
-        });
-        if (confirmed) {
-            router.delete(url, { onError: showError });
-        }
+        }),
     };
-
-    return (
-        <Button type="button" variant="destructive" onClick={destroy}>
-            Delete
-        </Button>
-    );
 }
 
-function Members({ company, group, members, candidates }: Props & { group: GroupSummary }) {
+function Members({
+    company,
+    group,
+    members,
+    candidates,
+    locked,
+}: Props & {
+    group: GroupSummary;
+    /** While the group saves: a member change now would cancel the save's request. */
+    locked: boolean;
+}) {
     const can = useCan();
     const confirm = useConfirm();
     const canManage = can('users:manage');
@@ -333,6 +382,7 @@ function Members({ company, group, members, candidates }: Props & { group: Group
                                 size="icon-sm"
                                 aria-label={`Remove ${member.name}`}
                                 onClick={() => remove(member)}
+                                disabled={locked}
                             >
                                 <XIcon />
                             </Button>
@@ -350,8 +400,9 @@ function Members({ company, group, members, candidates }: Props & { group: Group
                         value={userId}
                         onChange={setUserId}
                         className="flex-1"
+                        disabled={locked}
                     />
-                    <Button variant="outline" onClick={add} disabled={userId === null || processing}>
+                    <Button variant="outline" onClick={add} disabled={userId === null || processing || locked}>
                         Add member
                     </Button>
                 </CardFooter>

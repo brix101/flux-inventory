@@ -5,6 +5,7 @@ import {
     isSaveKey,
     isSaveShortcut,
     keepEdits,
+    onePartRequest,
     runInOrder,
     saveSteps,
     submitPart,
@@ -284,4 +285,45 @@ describe('changedFields', () => {
     function built(): Terms {
         return { customer_payment_days: '', supplier_payment_days: '', notes: '' };
     }
+});
+
+describe('onePartRequest', () => {
+    it('creates a new record with a post to the list, opening the new record at the top', () => {
+        expect(onePartRequest('/alpha/units', null)).toEqual({
+            method: 'post',
+            url: '/alpha/units',
+            preserveScroll: false,
+        });
+    });
+
+    it('saves an existing record with a put to it, keeping the scroll', () => {
+        expect(onePartRequest('/alpha/units', '/alpha/units/7')).toEqual({
+            method: 'put',
+            url: '/alpha/units/7',
+            preserveScroll: true,
+        });
+    });
+});
+
+describe('a one-part save', () => {
+    it('sends nothing when clean', () => {
+        expect(saveSteps([{ dirty: false, editable: true, always: false }])).toEqual([]);
+    });
+
+    it("stays marked after a refusal: the part's onSuccess (which moves the defaults) never runs", async () => {
+        let defaultsMoved = false;
+        const result = await submitPart(
+            (options) => {
+                options.onError?.({ name: 'The name has already been taken.' });
+                options.onFinish?.({} as never);
+            },
+            {
+                onSuccess: () => {
+                    defaultsMoved = true;
+                },
+            },
+        );
+        expect(result).toBe('refused');
+        expect(defaultsMoved).toBe(false);
+    });
 });

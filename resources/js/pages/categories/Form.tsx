@@ -1,17 +1,18 @@
-import { router, useForm } from '@inertiajs/react';
-import { toast } from 'sonner';
+import { useForm } from '@inertiajs/react';
+import { Trash2Icon } from 'lucide-react';
 
-import { useConfirm } from '@/components/confirm-dialog';
+import { useConfirm, type Confirm } from '@/components/confirm-dialog';
 import { RecordPicker } from '@/components/fields/record-picker';
 import { HistoryPanel } from '@/components/history-panel';
 import { RecordHeader } from '@/components/record/record-header';
+import { RecordMenu, confirmThenDelete, type RecordMenuItem } from '@/components/record/record-menu';
 import { RecordPage } from '@/components/record/record-page';
-import { Button } from '@/components/ui/button';
+import { EnterSubmits, SaveActions, UnsavedBadge } from '@/components/record/save-actions';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { useCan } from '@/hooks/use-can';
-import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
+import { useOnePartSave } from '@/hooks/use-record-save';
 import { AppLayout } from '@/layouts/app-layout';
 import type { Company, HistoryEntry } from '@/types';
 import type { CategoryOption } from '@/types/catalog';
@@ -38,74 +39,84 @@ interface CategoryData {
     parent_id: number | null;
 }
 
-const FORM_ID = 'category-form';
-
-const showError = (errors: Record<string, string>) => toast.error(Object.values(errors)[0]);
-
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
-export default function CategoryForm({ company, category, parents, history }: Props) {
-    const can = useCan();
-    const base = `/${company.code}/categories`;
+export default function CategoryForm(props: Props) {
+    const { category } = props;
     const title = category ? category.path : 'New category';
+
+    return (
+        <AppLayout title={title} breadcrumbs={[{ label: title }]}>
+            {/* A new form state per category: after creating, the page opens on the saved category. */}
+            <CategoryRecord key={category?.id ?? 'new'} {...props} title={title} />
+        </AppLayout>
+    );
+}
+
+function CategoryRecord({ company, category, parents, history, title }: Props & { title: string }) {
+    const can = useCan();
+    const confirm = useConfirm();
+    const base = `/${company.code}/categories`;
     const editable = can(category ? 'categories:edit' : 'categories:create');
     const form = useForm<CategoryData>({
         name: category?.name ?? '',
         parent_id: category?.parentId ?? null,
     });
-    useUnsavedChanges(form.isDirty);
 
-    const submit = (event: React.FormEvent) => {
-        event.preventDefault();
-        // What was saved is the new starting point, so leaving afterwards doesn't warn.
-        const onSuccess = () => form.setDefaults();
-        if (category) {
-            form.put(`${base}/${category.id}`, { preserveScroll: true, onSuccess });
-        } else {
-            form.post(base, { onSuccess });
-        }
-    };
+    const { record, save, submit } = useOnePartSave(form, {
+        editable,
+        createUrl: base,
+        updateUrl: category && `${base}/${category.id}`,
+    });
 
     const options = parents.map((parent) => ({ value: Number(parent.value), label: parent.label }));
+    const locked = !editable || record.running;
 
     return (
-        <AppLayout title={title} breadcrumbs={[{ label: title }]}>
-            <RecordPage
-                header={
-                    <RecordHeader
-                        title={title}
-                        description={
-                            category &&
-                            `${plural(category.childCount, 'subcategory', 'subcategories')} · ${plural(category.productCount, 'product', 'products')}`
-                        }
-                        actions={
-                            <>
-                                {category && can('categories:delete') && (
-                                    <DeleteCategory base={base} category={category} />
-                                )}
-                                {editable && (
-                                    <Button
-                                        type="submit"
-                                        form={FORM_ID}
-                                        disabled={form.processing || (!!category && !form.isDirty)}
-                                    >
-                                        {category ? 'Save' : 'Create'}
-                                    </Button>
-                                )}
-                            </>
-                        }
-                    />
-                }
-                aside={category && <HistoryPanel history={history} timeZone={company.timezone} />}
-            >
-                <form id={FORM_ID} onSubmit={submit}>
-                    <Card>
-                        <CardHeader>
-                            <CardTitle>Category</CardTitle>
-                            <CardDescription>
-                                Shared by every company: a change here shows in all of them.
-                            </CardDescription>
-                        </CardHeader>
+        <RecordPage
+            header={
+                <RecordHeader
+                    title={title}
+                    description={
+                        category &&
+                        `${plural(category.childCount, 'subcategory', 'subcategories')} · ${plural(category.productCount, 'product', 'products')}`
+                    }
+                    actions={
+                        <>
+                            {editable && (
+                                <SaveActions
+                                    isNew={!category}
+                                    dirty={record.dirty}
+                                    running={record.running}
+                                    onSave={save}
+                                    onDiscard={record.discard}
+                                />
+                            )}
+                            {category && (
+                                <RecordMenu
+                                    disabled={record.running}
+                                    items={[
+                                        can('categories:delete') &&
+                                            deleteItem(confirm, `${base}/${category.id}`, category),
+                                    ]}
+                                />
+                            )}
+                        </>
+                    }
+                />
+            }
+            aside={category && <HistoryPanel history={history} timeZone={company.timezone} />}
+        >
+            <Card>
+                <CardHeader>
+                    <CardTitle className="flex flex-wrap items-center gap-2">
+                        Category
+                        <UnsavedBadge show={form.isDirty} />
+                    </CardTitle>
+                    <CardDescription>Shared by every company: a change here shows in all of them.</CardDescription>
+                </CardHeader>
+                <form onSubmit={submit}>
+                    <fieldset disabled={locked} className="contents">
                         <CardContent className="grid gap-4 md:grid-cols-2">
                             <Field data-invalid={!!form.errors.name}>
                                 <FieldLabel htmlFor="name">Name</FieldLabel>
@@ -115,7 +126,6 @@ export default function CategoryForm({ company, category, parents, history }: Pr
                                     onChange={(event) => form.setData('name', event.target.value)}
                                     aria-invalid={!!form.errors.name || undefined}
                                     maxLength={100}
-                                    disabled={!editable}
                                     required
                                 />
                                 <FieldError>{form.errors.name}</FieldError>
@@ -130,44 +140,36 @@ export default function CategoryForm({ company, category, parents, history }: Pr
                                     value={form.data.parent_id}
                                     onChange={(value) => form.setData('parent_id', value)}
                                     invalid={!!form.errors.parent_id}
-                                    disabled={!editable}
+                                    disabled={locked}
                                 />
                                 <FieldDescription>Leave empty for a top-level category.</FieldDescription>
                                 <FieldError>{form.errors.parent_id}</FieldError>
                             </Field>
                         </CardContent>
-                    </Card>
+                        <EnterSubmits />
+                    </fieldset>
                 </form>
-            </RecordPage>
-        </AppLayout>
+            </Card>
+        </RecordPage>
     );
 }
 
-function DeleteCategory({ base, category }: { base: string; category: CategoryDetail }) {
-    const confirm = useConfirm();
+/** Delete, in the record menu: off, with the reason, while the category is in use. */
+function deleteItem(confirm: Confirm, url: string, category: CategoryDetail): RecordMenuItem {
     const inUse = category.childCount > 0 || category.productCount > 0;
 
-    const destroy = async () => {
-        const confirmed = await confirm({
+    return {
+        key: 'delete',
+        label: 'Delete',
+        icon: Trash2Icon,
+        variant: 'destructive',
+        disabled: inUse,
+        hint: inUse ? 'Move its subcategories and products to another category first.' : undefined,
+        onSelect: confirmThenDelete(confirm, url, {
             title: `Delete ${category.path}?`,
             description: "It's removed for every company. This can't be undone.",
             confirmLabel: 'Delete',
             destructive: true,
-        });
-        if (confirmed) {
-            router.delete(`${base}/${category.id}`, { onError: showError });
-        }
+        }),
     };
-
-    return (
-        <Button
-            type="button"
-            variant="destructive"
-            onClick={destroy}
-            disabled={inUse}
-            title={inUse ? 'Move its subcategories and products to another category first.' : undefined}
-        >
-            Delete
-        </Button>
-    );
 }

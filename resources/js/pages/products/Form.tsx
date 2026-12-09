@@ -1,7 +1,12 @@
 import { Link, router, useForm, usePage, usePoll } from '@inertiajs/react';
 import {
+    ArchiveIcon,
+    ArchiveRestoreIcon,
     ArrowRightLeftIcon,
     BoxesIcon,
+    CopyIcon,
+    EyeIcon,
+    EyeOffIcon,
     GlobeIcon,
     ImagePlusIcon,
     LockIcon,
@@ -9,15 +14,15 @@ import {
     Trash2Icon,
 } from 'lucide-react';
 import { useRef, useState } from 'react';
-import { toast } from 'sonner';
 
-import { useConfirm } from '@/components/confirm-dialog';
+import { useConfirm, type Confirm } from '@/components/confirm-dialog';
 import { MoneyInput } from '@/components/fields/money-input';
 import { QuantityInput } from '@/components/fields/quantity-input';
 import { RecordPicker } from '@/components/fields/record-picker';
 import { HistoryPanel } from '@/components/history-panel';
 import { ProductImage } from '@/components/product-image';
 import { RecordHeader } from '@/components/record/record-header';
+import { RecordMenu, confirmThenToggle, type RecordMenuItem } from '@/components/record/record-menu';
 import { RecordPager, useBackToList } from '@/components/record/record-pager';
 import { RecordPage } from '@/components/record/record-page';
 import { EnterSubmits, SaveActions, UnsavedBadge } from '@/components/record/save-actions';
@@ -44,6 +49,7 @@ import type {
     CompanySettings,
     Margin,
     ProductAbilities,
+    ProductCopy,
     ProductDetail,
     ProductType,
     StockSummary,
@@ -54,6 +60,8 @@ interface Props {
     company: Company;
     product: ProductDetail | null;
     settings: CompanySettings | null;
+    /** On the new-product page opened by Duplicate (`?from=`): what it starts from. */
+    copy?: ProductCopy | null;
     units: UnitOption[];
     categories: CategoryOption[];
     can: ProductAbilities;
@@ -87,8 +95,6 @@ interface SettingsData {
 
 const PRODUCT_FORM = 'product-form';
 const SETTINGS_FORM = 'settings-form';
-
-const showError = (errors: Record<string, string>) => toast.error(Object.values(errors)[0]);
 
 /** The unit categories in the order of the units (Count, Weight, Volume, Length). */
 function unitCategories(units: UnitOption[]) {
@@ -134,7 +140,9 @@ export default function ProductForm(props: Props) {
     const { company, product } = props;
     const base = `/${company.code}/products`;
     const title = product ? product.name : 'New product';
-    const listHref = useBackToList(base);
+    const backToList = useBackToList(base);
+    // The new-product page's query is Duplicate's `?from=`, not a list's: it goes back to the plain list.
+    const listHref = product ? backToList : base;
 
     return (
         <AppLayout title={title} breadcrumbs={[{ label: title }]} listHref={listHref}>
@@ -227,20 +235,6 @@ function ProductRecord(props: Props & { base: string; title: string }) {
                     description={product && <ProductStatus product={product} settings={settings} company={company} />}
                     actions={
                         <>
-                            {product && can.hide && settings && (
-                                <HideToggle
-                                    url={`${base}/${product.id}/company-archive`}
-                                    {...{ product, settings, company }}
-                                    disabled={record.running}
-                                />
-                            )}
-                            {product && can.editCatalog && (
-                                <ArchiveToggle
-                                    url={`${base}/${product.id}/archive`}
-                                    product={product}
-                                    disabled={record.running}
-                                />
-                            )}
                             {(productEditable || settingsEditable) && (
                                 <SaveActions
                                     isNew={!product}
@@ -248,6 +242,28 @@ function ProductRecord(props: Props & { base: string; title: string }) {
                                     running={record.running}
                                     onSave={save}
                                     onDiscard={record.discard}
+                                />
+                            )}
+                            {product && (
+                                <RecordMenu
+                                    disabled={record.running}
+                                    items={[
+                                        can.create && {
+                                            key: 'duplicate',
+                                            label: 'Duplicate',
+                                            icon: CopyIcon,
+                                            href: `${base}/create?from=${product.id}`,
+                                        },
+                                        can.hide &&
+                                            settings &&
+                                            hideItem(confirm, `${base}/${product.id}/company-archive`, {
+                                                product,
+                                                settings,
+                                                company,
+                                            }),
+                                        can.editCatalog &&
+                                            archiveItem(confirm, `${base}/${product.id}/archive`, product),
+                                    ]}
                                 />
                             )}
                         </>
@@ -327,22 +343,27 @@ function SummaryButtons({ base, product, stock }: { base: string; product: Produ
     );
 }
 
-function useProductForm({ product, units }: Props) {
-    const stockUnit = units.find((unit) => unit.id === product?.stockUnitId);
-    const unitCategoryId = stockUnit?.unitCategoryId ?? units[0]?.unitCategoryId ?? 0;
+function useProductForm({ product, copy, units }: Props) {
+    // A product's own values, else Duplicate's copy on a new product, else a blank form.
+    const from = product ?? copy ?? null;
+    const unitCategoryId =
+        copy?.unitCategoryId ??
+        units.find((unit) => unit.id === product?.stockUnitId)?.unitCategoryId ??
+        units[0]?.unitCategoryId ??
+        0;
     const reference = referenceUnit(units, unitCategoryId);
 
     return useForm<ProductData>({
-        name: product?.name ?? '',
+        name: from?.name ?? '',
         sku: product?.sku ?? '',
         barcode: product?.barcode ?? '',
-        category_id: product?.categoryId ?? null,
-        product_type: product?.type ?? 'stocked',
+        category_id: from?.categoryId ?? null,
+        product_type: from?.type ?? 'stocked',
         unit_category_id: unitCategoryId,
-        stock_unit_id: product?.stockUnitId ?? reference,
-        purchase_unit_id: product?.purchaseUnitId ?? reference,
-        description: product?.description ?? '',
-        sale_price: product?.salePrice ?? '',
+        stock_unit_id: from?.stockUnitId ?? reference,
+        purchase_unit_id: from?.purchaseUnitId ?? reference,
+        description: from?.description ?? '',
+        sale_price: from?.salePrice ?? '',
         owner_company_id: product?.ownerCompany.id ?? null,
     });
 }
@@ -999,12 +1020,17 @@ function ProductStatus({
     );
 }
 
-function ArchiveToggle({ url, product, disabled }: { url: string; product: ProductDetail; disabled: boolean }) {
-    const confirm = useConfirm();
-
-    const toggle = async () => {
-        const usedBy = product.usedBy.length > 0 ? `${usedByText(product.usedBy)} ` : '';
-        const confirmed = await confirm(
+/** Archive or Restore for every company, in the record menu. */
+function archiveItem(confirm: Confirm, url: string, product: ProductDetail): RecordMenuItem {
+    const usedBy = product.usedBy.length > 0 ? `${usedByText(product.usedBy)} ` : '';
+    return {
+        key: 'archive',
+        label: product.active ? 'Archive' : 'Restore',
+        icon: product.active ? ArchiveIcon : ArchiveRestoreIcon,
+        onSelect: confirmThenToggle(
+            confirm,
+            url,
+            product.active,
             product.active
                 ? {
                       title: `Archive ${product.name}?`,
@@ -1017,40 +1043,24 @@ function ArchiveToggle({ url, product, disabled }: { url: string; product: Produ
                       description: 'It comes back in the product lists of every company that hasn’t hidden it.',
                       confirmLabel: 'Restore',
                   },
-        );
-        if (!confirmed) return;
-        const options = { preserveScroll: true, onError: showError };
-        if (product.active) {
-            router.post(url, {}, options);
-        } else {
-            router.delete(url, options);
-        }
+        ),
     };
-
-    return (
-        <Button type="button" variant="outline" disabled={disabled} onClick={toggle}>
-            {product.active ? 'Archive' : 'Restore'}
-        </Button>
-    );
 }
 
-function HideToggle({
-    url,
-    disabled,
-    product,
-    settings,
-    company,
-}: {
-    url: string;
-    disabled: boolean;
-    product: ProductDetail;
-    settings: CompanySettings;
-    company: Company;
-}) {
-    const confirm = useConfirm();
-
-    const toggle = async () => {
-        const confirmed = await confirm(
+/** Hide here or Show here, for this company only, in the record menu. */
+function hideItem(
+    confirm: Confirm,
+    url: string,
+    { product, settings, company }: { product: ProductDetail; settings: CompanySettings; company: Company },
+): RecordMenuItem {
+    return {
+        key: 'hide',
+        label: settings.active ? 'Hide here' : 'Show here',
+        icon: settings.active ? EyeOffIcon : EyeIcon,
+        onSelect: confirmThenToggle(
+            confirm,
+            url,
+            settings.active,
             settings.active
                 ? {
                       title: `Hide ${product.name} in ${company.name}?`,
@@ -1063,19 +1073,6 @@ function HideToggle({
                       description: 'It comes back in this company’s product lists.',
                       confirmLabel: 'Show here',
                   },
-        );
-        if (!confirmed) return;
-        const options = { preserveScroll: true, onError: showError };
-        if (settings.active) {
-            router.post(url, {}, options);
-        } else {
-            router.delete(url, options);
-        }
+        ),
     };
-
-    return (
-        <Button type="button" variant="outline" disabled={disabled} onClick={toggle}>
-            {settings.active ? 'Hide here' : 'Show here'}
-        </Button>
-    );
 }

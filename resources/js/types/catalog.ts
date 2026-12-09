@@ -35,6 +35,21 @@ export interface ProductRow {
 }
 
 /**
+ * What Duplicate copies into the new-product form (`?from=`): never the SKU, barcode, image or a
+ * company's own settings; the shared price only when it is in this company's currency.
+ */
+export interface ProductCopy {
+    name: string;
+    type: ProductType;
+    categoryId: number | null;
+    unitCategoryId: number;
+    stockUnitId: number;
+    purchaseUnitId: number;
+    description: string | null;
+    salePrice: string | null;
+}
+
+/**
  * The fields every company shares. `salePrice` is the shared price per stock unit, in
  * `priceCurrency`. `usedBy` lists the other companies with settings for it (never this one).
  */
