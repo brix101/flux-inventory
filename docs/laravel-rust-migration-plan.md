@@ -240,7 +240,7 @@ Numbered pages, page size, Group by and record search on the shared list page an
 
 Attachments moved to Sprint 12, so the notification bell exists before Sprint 11's approvals. Notes are per company, even on shared products and contacts; Ask to check is a note of its own kind (decided 2026-12-09).
 
-- [ ] Decide whether notes and the contact Description get formatting (bold, lists, links) together, with one editor and one sanitizing rule; the Description stays plain text until then (the user asked, 2026-12-09)
+- [x] Formatting for notes and the contact Description: **plain text** (decided 2026-12-09): line breaks kept, @mentions highlighted, web links (`http(s)://`) shown as clickable links (opening in a new tab, `rel="noopener noreferrer"`), never rendered as HTML; no editor or toolbar. A light markup (`**bold**`, `- lists`) can come later without converting old notes
 - [ ] `notes` per company: record type and id, kind (`note` or `check_request`), body (plain text, up to 5,000 characters; a check request's message up to 500, may be empty), mentions (`[{id, name}]`), author (id and a copy of the name), created_at; index `(company_id, record_type, record_id, id)`; a trigger refuses UPDATE and DELETE, so a posted note can't be changed. Notes are not audited and never show in the Audit log
 - [ ] Record registry (`src/records.rs`): per record type how to find it, its label, its URL in a company and who may view it (`products:view`; a contact by role, as `Partner::can_view`); products and contacts now, each later document adds its line. `records::viewers(company, record)` lists the company's members (`company_user`) who can view it
 - [ ] Notes and Ask to check use generic routes in the company group, keyed by record type and id and checked through the registry (`POST /{company}/notes`, `POST /{company}/check-requests`, `GET /{company}/record-viewers` as JSON for the `@` and person pickers), so a shared record's notes need no child route group
@@ -732,4 +732,5 @@ Faster work on record pages: arrows through the list, one Save and ⌘S on produ
 - [x] Is the Ask to check message required? **No, optional**, up to 500 characters (Sprint 10)
 - [x] Do notes appear in Admin → Audit log? **No**: notes stay on the record; the Audit log is for changes (Sprint 10)
 - [x] Mark all read: every company or the current one? **Every company**, matching the bell's count (Sprint 10)
+- [x] Rich text for notes and the contact Description? **No, plain text**: line breaks, highlighted mentions and clickable web links; safe without an HTML sanitizer and the same in the timeline, bell, exports and later email (Sprint 10)
 - [x] Version at the end of Sprint 10? **0.12.0** (Sprint 10)
