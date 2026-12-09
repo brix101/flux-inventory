@@ -19,6 +19,7 @@ pub mod product_images;
 pub mod product_searches;
 pub mod product_settings;
 pub mod products;
+pub mod record_viewers;
 pub mod sessions;
 pub mod settings;
 pub mod stock_adjustments;

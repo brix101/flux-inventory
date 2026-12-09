@@ -2,8 +2,8 @@ use laravel::inertia::{self, Props, props};
 use laravel::prelude::*;
 use serde::Serialize;
 
-use crate::access;
 use crate::models::{Company, User};
+use crate::{access, notifications};
 
 pub struct HandleInertiaRequests;
 
@@ -56,6 +56,14 @@ impl inertia::Middleware for HandleInertiaRequests {
             _ => Vec::new(),
         };
 
+        let reader = user.clone();
+        // Lazy: skipped on partial reloads that don't ask for it (`only`, deferred props), and
+        // counted after the handler, so one that marks notifications read shows the new count.
+        let unread_notifications = inertia::lazy(async move || match reader {
+            Some(user) => notifications::unread_count(&user).await,
+            None => Ok(0),
+        });
+
         Ok(props! {
             name => laravel::config().app.name.clone(),
             app => SharedApp {
@@ -73,6 +81,7 @@ impl inertia::Middleware for HandleInertiaRequests {
             },
             companies => companies,
             currentCompanyId => current_company_id,
+            unreadNotifications => unread_notifications,
         })
     }
 

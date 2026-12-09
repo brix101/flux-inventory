@@ -1,6 +1,6 @@
 use app::models::{
-    AuditLog, Company, CompanyPartner, CompanyUser, Group, GroupUser, Location, Partner, Product, StockMove, User,
-    Warehouse,
+    AuditLog, Company, CompanyPartner, CompanyUser, Group, GroupUser, Location, Notification, Partner, Product,
+    StockMove, User, Warehouse,
 };
 use app::stock::{self, NewMove};
 use app::{access, audit};
@@ -298,6 +298,25 @@ pub async fn page_history(app: &Application, user: &User, url: String) -> Vec<Va
         .and_then(Value::as_array)
         .cloned()
         .expect("a history list")
+}
+
+/// A record page's notes as `user` sees them, loaded the way the page loads them (deferred).
+pub async fn page_notes(app: &Application, user: &User, url: String) -> Vec<Value> {
+    let page = app.get(url).acting_as(user).await.assert_ok().assert_inertia();
+    let page = page.load_deferred_props().await;
+    page.prop("notes")
+        .and_then(Value::as_array)
+        .cloned()
+        .expect("a notes list")
+}
+
+/// Every notification written for `user`, in any company, read or not, oldest first.
+pub async fn notifications_of(user: &User) -> laravel::Result<Vec<Notification>> {
+    Notification::query()
+        .filter(Notification::user_id.eq(user.id))
+        .order_by(Notification::id)
+        .get()
+        .await
 }
 
 /// The product form as the page fills it for `product`, with `changes` on top.

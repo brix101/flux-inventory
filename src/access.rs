@@ -398,9 +398,55 @@ pub async fn grants(company_id: i64, user_id: i64) -> laravel::Result<Arc<Grants
         .await?;
 
     let by_id: HashMap<i64, &Group> = groups.iter().map(|g| (g.id, g)).collect();
+    let overrides = PermissionOverride::query()
+        .filter(PermissionOverride::company_id.eq(company_id) & PermissionOverride::user_id.eq(user_id))
+        .get()
+        .await?;
 
+    Ok(Arc::new(grants_from(&by_id, own, &overrides)))
+}
+
+/// Every user's permissions in a company from the same rows [`grants`] reads, in a fixed number
+/// of queries: for lists of members (who may view a record). Users with no groups or overrides
+/// there are missing (they hold nothing); super admins are not special here.
+pub async fn grants_by_user(company_id: i64) -> laravel::Result<HashMap<i64, Grants>> {
+    let groups = Group::query()
+        .filter(Group::company_id.eq(company_id))
+        .with((Group::implies, Group::permissions, Group::users))
+        .get()
+        .await?;
+    let overrides = PermissionOverride::query()
+        .filter(PermissionOverride::company_id.eq(company_id))
+        .get()
+        .await?;
+    let by_id: HashMap<i64, &Group> = groups.iter().map(|g| (g.id, g)).collect();
+
+    let mut own: HashMap<i64, Vec<i64>> = HashMap::new();
+    for group in &groups {
+        for user in &group.users {
+            own.entry(user.id).or_default().push(group.id);
+        }
+    }
+    let mut overrides_of: HashMap<i64, Vec<PermissionOverride>> = HashMap::new();
+    for row in overrides {
+        overrides_of.entry(row.user_id).or_default().push(row);
+    }
+
+    let users: BTreeSet<i64> = own.keys().chain(overrides_of.keys()).copied().collect();
+    Ok(users
+        .into_iter()
+        .map(|user_id| {
+            let groups = own.remove(&user_id).unwrap_or_default();
+            let overrides = overrides_of.remove(&user_id).unwrap_or_default();
+            (user_id, grants_from(&by_id, groups, &overrides))
+        })
+        .collect())
+}
+
+/// One user's grants from their own groups (and the groups those imply) and their overrides.
+fn grants_from(by_id: &HashMap<i64, &Group>, own: Vec<i64>, overrides: &[PermissionOverride]) -> Grants {
     let mut grants = Grants::default();
-    for id in reachable(&by_id, own) {
+    for id in reachable(by_id, own) {
         let Some(group) = by_id.get(&id) else { continue };
         for row in &group.permissions {
             if let Some(permission) = Permission::from_name(&row.permission) {
@@ -412,18 +458,12 @@ pub async fn grants(company_id: i64, user_id: i64) -> laravel::Result<Arc<Grants
             }
         }
     }
-
-    let overrides = PermissionOverride::query()
-        .filter(PermissionOverride::company_id.eq(company_id) & PermissionOverride::user_id.eq(user_id))
-        .get()
-        .await?;
     for row in overrides {
         if let Some(permission) = Permission::from_name(&row.permission) {
             grants.overrides.insert(permission, row.granted);
         }
     }
-
-    Ok(Arc::new(grants))
+    grants
 }
 
 /// These groups' ids and the ids of every group they imply, directly or further down.

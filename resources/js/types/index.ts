@@ -25,6 +25,8 @@ export interface SharedProps {
     auth: { user: SharedUser | null; permissions: string[] };
     companies: SharedCompany[];
     currentCompanyId: number | null;
+    /** Unread notifications across every active company the user belongs to (0 for guests). */
+    unreadNotifications: number;
     [key: string]: unknown;
 }
 

@@ -3,6 +3,8 @@ mod category;
 mod company;
 mod group;
 mod invitation;
+mod note;
+mod notification;
 mod partner;
 mod product;
 mod stock;
@@ -14,6 +16,8 @@ pub use category::{Category, CategoryFactory};
 pub use company::{Company, CompanyFactory, CompanyName, CompanyPolicy, CompanyUser};
 pub use group::{Group, GroupPermission, GroupUser, PermissionOverride};
 pub use invitation::Invitation;
+pub use note::{Mention, Note, NoteKind};
+pub use notification::{Notification, NotificationData, NotificationKind};
 pub use partner::{
     CompanyPartner, CompanyPartnerFactory, Duplicate, Partner, PartnerFactory, PartnerRole, ViewableRoles,
 };

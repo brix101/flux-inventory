@@ -6,8 +6,8 @@ use crate::http::handlers::{
     categories, dashboard, home, invitation_logins, invitations, location_archives, locations, partner_archives,
     partner_company_archives, partner_exports, partner_searches, partner_settings, partners, passwords,
     product_archives, product_company_archives, product_exports, product_images, product_searches, product_settings,
-    products, sessions, settings, stock_adjustments, stock_level_exports, stock_levels, stock_move_exports,
-    stock_moves, stock_receipts, stock_transfers, units, warehouse_archives, warehouses,
+    products, record_viewers, sessions, settings, stock_adjustments, stock_level_exports, stock_levels,
+    stock_move_exports, stock_moves, stock_receipts, stock_transfers, units, warehouse_archives, warehouses,
 };
 use crate::http::middleware::{ensure_company_member, record_audit_actor, redirect_inertia_guests};
 
@@ -82,6 +82,30 @@ pub fn routes(route: &mut Router) {
                     route.delete("/contacts/{partner}/archive", partner_archives::destroy);
                     route.post("/contacts/{partner}/company-archive", partner_company_archives::store);
                     route.delete("/contacts/{partner}/company-archive", partner_company_archives::destroy);
+                });
+
+                // Notes and Ask to check name their record by type and id, checked through
+                // `records`, so a shared record's notes need no child route group.
+                route
+                    .post("/notes", not_built_yet)
+                    .middleware(Throttle::per_minute(30).bucket("notes"));
+                route
+                    .post("/check-requests", not_built_yet)
+                    .middleware(Throttle::per_minute(30).bucket("check-requests"));
+                route
+                    .get("/record-viewers", record_viewers::index)
+                    .middleware(Throttle::per_minute(60).bucket("record-viewers"));
+
+                route.get("/notifications", not_built_yet);
+                route.get("/notifications/count", not_built_yet);
+                route.get("/notifications/latest", not_built_yet);
+                route.post("/notifications/read-all", not_built_yet);
+                // A notification belongs to a user, not to the company in the URL (the list shows
+                // every company's), so it isn't scoped through `Company`; the handlers refuse
+                // another user's with a 404.
+                route.without_scoped_bindings().group(|route| {
+                    route.get("/notifications/{notification}", not_built_yet);
+                    route.post("/notifications/{notification}/read", not_built_yet);
                 });
 
                 route.get("/categories", categories::index);
@@ -161,6 +185,12 @@ pub fn routes(route: &mut Router) {
     route
         .fallback(async || laravel::abort(404))
         .without_middleware::<PreventRequestForgery>();
+}
+
+/// Sprint 10 routes whose handlers land in later slices: a 404 until then, so nothing leads to
+/// an unfinished page.
+async fn not_built_yet() -> laravel::Error {
+    laravel::abort(404)
 }
 
 /// The Excel exports share one count per user: each runs a query of up to 10,000 rows.

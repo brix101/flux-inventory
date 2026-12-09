@@ -552,3 +552,52 @@ async fn the_dev_seeder_adds_shared_contacts(app: Application) -> laravel::Resul
 
     Ok(())
 }
+
+/// A few notes on Alpha's products, one by Dana mentioning Ana, whose bell shows it unread.
+#[laravel::test]
+async fn the_dev_seeder_adds_notes_and_anas_notification(app: Application) -> laravel::Result<()> {
+    use app::models::{Company, Note, NoteKind, Notification, NotificationKind};
+    use app::notifications;
+
+    let _disk = storage::fake("local")?;
+    app.seed(seeders::database).await;
+
+    let alpha = Company::query()
+        .filter(Company::code.eq("alpha"))
+        .first_or_fail()
+        .await?;
+    let notes = Note::query().order_by(Note::id).get().await?;
+    assert!(notes.len() >= 3, "got {} notes", notes.len());
+    assert!(
+        notes
+            .iter()
+            .all(|note| note.company_id == alpha.id && note.kind == NoteKind::Note)
+    );
+    let ana = User::query()
+        .filter(User::email.eq("ana@flux.test"))
+        .first_or_fail()
+        .await?;
+    assert!(notes.iter().any(|note| note.mentions.0.iter().any(|m| m.id == ana.id)));
+
+    let sent = Notification::query().get().await?;
+    assert_eq!(sent.len(), 1);
+    assert_eq!((sent[0].user_id, sent[0].kind), (ana.id, NotificationKind::Mentioned));
+    assert_eq!(sent[0].actor_name, "Dana Lim");
+    assert_eq!(notifications::unread_count(&ana).await?, 1);
+
+    let bolt = Product::query()
+        .filter(Product::name.eq("Hex bolt M8"))
+        .first_or_fail()
+        .await?;
+    let page = app
+        .get(format!("/alpha/products/{}", bolt.id))
+        .acting_as(&ana)
+        .await
+        .assert_ok()
+        .assert_inertia();
+    let page = page.load_deferred_props().await;
+    let shown = page.prop("notes").and_then(Value::as_array).map_or(0, Vec::len);
+    assert_eq!(shown, 2);
+
+    Ok(())
+}

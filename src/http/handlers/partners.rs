@@ -18,6 +18,8 @@ use crate::audit;
 use crate::export::MAX_ROWS;
 use crate::list::{self, page_size, search_term};
 use crate::models::{Company, CompanyName, CompanyPartner, CompanyPolicy, Partner, PartnerRole, User, ViewableRoles};
+use crate::notes;
+use crate::records::RecordType;
 use crate::unique::explain_unique_violation;
 
 #[laravel::input]
@@ -504,6 +506,8 @@ pub async fn edit(
     let settings = CompanyPartner::for_company(company.id, partner.id).await?;
     let (company_id, partner_id) = (company.id, partner.id);
     let history = async move || audit::history(company_id, Partner::RECORD_TYPE, partner_id).await;
+    // This company's notes only, even on a shared contact.
+    let notes = async move || notes::for_record(company_id, RecordType::Partner, partner_id).await;
     // The arrows skip contacts the user may not see, as the list does.
     let viewable = ViewableRoles::load(&user, &company).await?;
     let list_company = company.clone();
@@ -519,6 +523,7 @@ pub async fn edit(
         "contacts/Form",
         props! {
             "history" => inertia::defer(history).rescue(),
+            "notes" => inertia::defer(notes).rescue(),
             "neighbours" => inertia::defer(neighbours).group("neighbours").rescue(),
             "partner" => Some(PartnerDetail::load(&partner, &company).await?),
             "settings" => Some(PartnerSettings::new(settings, &partner)),

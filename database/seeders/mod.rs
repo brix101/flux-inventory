@@ -15,8 +15,9 @@ use crate::models::{
     Location, Partner, Product, ProductType, Unit, UnitCategory, User, Warehouse,
 };
 use crate::money::round_half_up;
+use crate::records::Target;
 use crate::stock::{self, NewMove};
-use crate::{audit, images};
+use crate::{audit, images, notes};
 
 #[seeder(default, without_events)]
 pub async fn database() -> laravel::Result<()> {
@@ -90,6 +91,7 @@ pub async fn database() -> laravel::Result<()> {
     stock_alpha(&alpha, &alpha_stock, &alpha_settings).await?;
     stock_beta(&beta, &beta_stock, &alpha_settings).await?;
     contacts(&alpha, &beta).await?;
+    notes(&alpha, &ana, &carl, &dana).await?;
     // It first empties `products/` on the default disk, which holds real uploads anywhere but a
     // developer's machine or the test suite.
     if matches!(laravel::config().app.env, Environment::Local | Environment::Testing) {
@@ -1350,5 +1352,43 @@ async fn contacts(alpha: &Company, beta: &Company) -> laravel::Result<()> {
             .await?;
         }
     }
+    Ok(())
+}
+
+/// A few notes on Alpha's products, one mentioning ana (with her unread notification), so the
+/// timeline and the bell have something to show.
+async fn notes(alpha: &Company, ana: &User, carl: &User, dana: &User) -> laravel::Result<()> {
+    let named = async |name: &str| -> laravel::Result<Target> {
+        Ok(Target::Product(
+            Product::query().filter(Product::name.eq(name)).first_or_fail().await?,
+        ))
+    };
+    let bolt = named("Hex bolt M8").await?;
+    let nut = named("Hex nut M8").await?;
+
+    notes::post(
+        dana,
+        alpha,
+        &bolt,
+        "Counted the shelf this morning: two boxes are short.\nCan you check the last delivery?",
+        &[ana.id],
+    )
+    .await?;
+    notes::post(
+        carl,
+        alpha,
+        &bolt,
+        "A customer asked for these in stainless steel.",
+        &[],
+    )
+    .await?;
+    notes::post(
+        ana,
+        alpha,
+        &nut,
+        "Keep these next to the M8 bolts; they sell together.",
+        &[],
+    )
+    .await?;
     Ok(())
 }

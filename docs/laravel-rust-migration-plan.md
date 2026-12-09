@@ -370,7 +370,7 @@ Production runs on Railway, built from a Dockerfile, before any real data moves 
 - [ ] Migrations on deploy: the `web` service's pre-deploy command runs `flux migrate --force` as the owner role (`DATABASE_URL=$MIGRATE_DATABASE_URL`); a failed migration stops the deploy and the old version keeps serving. Never `migrate:fresh` or the dev seeder in production
 - [ ] A console command creates the first super admin (email and password from a prompt), since production has no seeder
 - [ ] Health check: Railway checks `/up` on `web` before switching traffic to a new deploy
-- [ ] The app runs as a database role that isn't the table owner (`flux_app`: `SELECT, INSERT, UPDATE, DELETE` on tables and `USAGE` on sequences through default privileges, no `TRUNCATE`, no `UPDATE`/`DELETE` on `audit_logs`), so it can't drop or bypass the audit trigger; the owner role only runs migrations. The one-time SQL that creates the role lives in the repo
+- [ ] The app runs as a database role that isn't the table owner (`flux_app`: `SELECT, INSERT, UPDATE, DELETE` on tables and `USAGE` on sequences through default privileges, no `TRUNCATE`, no `UPDATE`/`DELETE` on `audit_logs` or `notes`), so it can't drop or bypass the audit and notes triggers; the owner role only runs migrations. The one-time SQL that creates the role lives in the repo
 - [ ] Trusted proxies: trust Railway's edge only (`trust_proxies(["*"])`, since the services are reachable only through it), so `request.ip()` is the client's address and URLs are `https://`; the framework keeps any incoming `X-Request-Id`, so if Railway's edge passes a client's through, the audit middleware replaces it with its own id
 - [ ] `TrustHosts` set to the production domain (and Railway's generated domain until the real one is live); `APP_URL` matches it
 - [ ] Maintenance: 0.2.0 has no maintenance mode, so a global middleware answers every route except `/up` with the 503 Error page while `APP_MAINTENANCE=true` (used for the data migration runs and the final freeze, Sprint 19)
@@ -732,5 +732,6 @@ Faster work on record pages: arrows through the list, one Save and ⌘S on produ
 - [x] Is the Ask to check message required? **No, optional**, up to 500 characters (Sprint 10)
 - [x] Do notes appear in Admin → Audit log? **No**: notes stay on the record; the Audit log is for changes (Sprint 10)
 - [x] Mark all read: every company or the current one? **Every company**, matching the bell's count (Sprint 10)
+- [x] A product or contact with notes: can it still be deleted? **No**: notes can't be deleted, so notes in any company count as using the record. Products and contacts have no Delete (only Archive), so a database trigger refuses deleting one with notes; if a Delete is ever added, its menu item is greyed with "Has notes" (decided 2026-12-10, Sprint 10)
 - [x] Rich text for notes and the contact Description? **No, plain text**: line breaks, highlighted mentions and clickable web links; safe without an HTML sanitizer and the same in the timeline, bell, exports and later email (Sprint 10)
 - [x] Version at the end of Sprint 10? **0.12.0** (Sprint 10)

@@ -19,6 +19,8 @@ use crate::models::{
     StockMove, Unit, UnitCategory, User,
 };
 use crate::money::round_half_up;
+use crate::notes;
+use crate::records::RecordType;
 use crate::stock;
 use crate::unique::explain_unique_violation;
 
@@ -810,6 +812,8 @@ pub async fn edit(
             audit::without_field(entries, "product_settings", CompanyProduct::AVERAGE_COST)
         })
     };
+    // This company's notes only, even on a shared product.
+    let notes = async move || notes::for_record(company_id, RecordType::Product, product_id).await;
     let margin = show_cost.then(|| {
         let price = product.price_used(settings.as_ref(), &company.currency);
         let average_cost = settings
@@ -836,6 +840,7 @@ pub async fn edit(
         "products/Form",
         props! {
             "history" => inertia::defer(history).rescue(),
+            "notes" => inertia::defer(notes).rescue(),
             "neighbours" => inertia::defer(neighbours).group("neighbours").rescue(),
             "product" => Some(ProductDetail::load(&product, &company).await?),
             "settings" => Some(CompanySettings::new(settings.as_ref(), show_cost, average_cost_locked)),

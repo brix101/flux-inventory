@@ -1,0 +1,166 @@
+//! The records notes and notifications point at, by type and id: how to find one, its label, its
+//! page in a company and who may view it there. Products and contacts now; each later document
+//! (POs, quotations, ...) adds its variant here.
+
+use laravel::prelude::*;
+use serde::{Deserialize, Serialize};
+
+use crate::access::{self, Grants, Permission};
+use crate::models::{Company, Partner, Product, User};
+
+/// A record type notes and notifications name, stored by its key (`product`, `partner`): the same
+/// keys as the audit log's record types.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum RecordType {
+    Product,
+    Partner,
+}
+
+impl RecordType {
+    pub const ALL: [RecordType; 2] = [RecordType::Product, RecordType::Partner];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            RecordType::Product => "product",
+            RecordType::Partner => Partner::RECORD_TYPE,
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<RecordType> {
+        RecordType::ALL.into_iter().find(|kind| kind.key() == key)
+    }
+
+    /// What a line says when the reader may no longer see the record: "a product in Alpha".
+    pub fn noun(self) -> &'static str {
+        match self {
+            RecordType::Product => "product",
+            RecordType::Partner => "contact",
+        }
+    }
+}
+
+/// One record a note or notification points at, found through the registry. (Not
+/// `audit::Record`, which describes a record for its history.)
+#[derive(Clone, Debug)]
+#[allow(clippy::large_enum_variant, reason = "one or two per request, never in a collection")]
+pub enum Target {
+    Product(Product),
+    Partner(Partner),
+}
+
+impl Target {
+    pub async fn find(record_type: RecordType, id: i64) -> laravel::Result<Option<Target>> {
+        Ok(match record_type {
+            RecordType::Product => Product::find(id).await?.map(Target::Product),
+            RecordType::Partner => Partner::find(id).await?.map(Target::Partner),
+        })
+    }
+
+    /// The record a request names by type key and id: 404 for an unknown type or id.
+    pub async fn find_or_404(type_key: &str, id: i64) -> laravel::Result<Target> {
+        let record_type = RecordType::from_key(type_key).ok_or_else(|| laravel::abort(404))?;
+        Target::find(record_type, id).await?.ok_or_else(|| laravel::abort(404))
+    }
+
+    pub fn record_type(&self) -> RecordType {
+        match self {
+            Target::Product(_) => RecordType::Product,
+            Target::Partner(_) => RecordType::Partner,
+        }
+    }
+
+    pub fn id(&self) -> i64 {
+        match self {
+            Target::Product(product) => product.id,
+            Target::Partner(partner) => partner.id,
+        }
+    }
+
+    /// The name a notification shows: "Hex bolt M8", "Acme Supply".
+    pub fn label(&self) -> &str {
+        match self {
+            Target::Product(product) => &product.name,
+            Target::Partner(partner) => &partner.name,
+        }
+    }
+
+    /// The record's page in `company`, which checks permission again.
+    pub fn url(&self, company: &Company) -> String {
+        url(company, self.record_type(), self.id())
+    }
+
+    /// Whether `user` may view the record in `company`: a product with `products:view`, a contact
+    /// by role ([`Partner::can_view`]). [`viewers`] decides the same way for many users at once.
+    pub async fn can_view(&self, user: &User, company: &Company) -> laravel::Result<bool> {
+        match self {
+            Target::Product(_) => access::allows(user, company, Permission::ProductsView).await,
+            Target::Partner(partner) => partner.can_view(user, company).await,
+        }
+    }
+
+    /// Refuses (403) a user who may not view the record in `company`.
+    pub async fn ensure_can_view(&self, user: &User, company: &Company) -> laravel::Result<()> {
+        laravel::abort_unless(self.can_view(user, company).await?, 403)
+    }
+
+    /// [`Target::can_view`] for someone holding these permissions.
+    fn viewable_with(&self, allows: impl Fn(Permission) -> bool) -> bool {
+        match self {
+            Target::Product(_) => allows(Permission::ProductsView),
+            Target::Partner(partner) => partner.roles().into_iter().any(|role| allows(role.view_permission())),
+        }
+    }
+}
+
+/// A record's page in `company`, for a record that may be gone or hidden from the reader.
+pub fn url(company: &Company, record_type: RecordType, id: i64) -> String {
+    match record_type {
+        RecordType::Product => format!("/{}/products/{id}", company.code),
+        RecordType::Partner => format!("/{}/contacts/{id}", company.code),
+    }
+}
+
+/// The company's members who may view the record there, by name: who the `@` and Ask to check
+/// pickers offer. Super admins count only when they are members. A fixed number of queries,
+/// whatever the company's size.
+pub async fn viewers(company: &Company, target: &Target) -> laravel::Result<Vec<User>> {
+    let members = company
+        .users()
+        .query()
+        .order_by(User::name)
+        .order_by(User::id)
+        .get()
+        .await?;
+    let grants = access::grants_by_user(company.id).await?;
+    let none = Grants::default();
+
+    Ok(members
+        .into_iter()
+        .filter(|member| {
+            let held = grants.get(&member.id).unwrap_or(&none);
+            target.viewable_with(|permission| member.is_super_admin || held.allows(permission))
+        })
+        .collect())
+}
+
+/// Those of `ids` who are among [`viewers`], checked one by one: for a note's few mentions or the
+/// person asked to check. Unknown ids and non-members are left out.
+pub async fn viewers_among(company: &Company, target: &Target, ids: &[i64]) -> laravel::Result<Vec<User>> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let members = company
+        .users()
+        .query()
+        .filter(User::id.is_in(ids.to_vec()))
+        .get()
+        .await?;
+    let mut viewers = Vec::with_capacity(members.len());
+    for member in members {
+        if target.can_view(&member, company).await? {
+            viewers.push(member);
+        }
+    }
+    Ok(viewers)
+}
