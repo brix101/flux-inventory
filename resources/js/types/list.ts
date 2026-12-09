@@ -63,3 +63,14 @@ export interface GroupHeader {
     label: string;
     count: number;
 }
+
+/** A record's place in the list it was opened from (`list::Neighbours`), for the record page's arrows. */
+export interface Neighbours {
+    /** 1 for the first record of the list. */
+    position: number;
+    total: number;
+    previousId: number | null;
+    nextId: number | null;
+    /** The list page holding the record. */
+    page: number;
+}

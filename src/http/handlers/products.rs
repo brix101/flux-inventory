@@ -11,7 +11,8 @@ use serde::Serialize;
 
 use crate::access::Permission;
 use crate::audit;
-use crate::list::{GroupCount, GroupHeader, group_key, headers, page_size};
+use crate::export::MAX_ROWS;
+use crate::list::{self, GroupCount, GroupHeader, group_key, headers, page_size, search_term};
 use crate::models::{
     Category, Company, CompanyName, CompanyPolicy, CompanyProduct, ImageSize, PriceSource, Product, ProductType,
     StockMove, Unit, UnitCategory, User,
@@ -65,7 +66,7 @@ pub struct OwnerChange {
 #[laravel::query]
 #[derive(Serialize)]
 pub struct ProductFilters {
-    #[validate(max_length(100))]
+    /// Cut to [`crate::list::MAX_SEARCH_CHARS`] by [`search_term`], never dropped.
     search: Option<String>,
     category: Option<i64>,
     #[serde(rename = "type")]
@@ -419,7 +420,7 @@ pub(crate) async fn query(company: &Company, filters: &ProductFilters) -> larave
     let no_price = price_here.clone().is_null().into_expr();
     let filtered = Product::query()
         .filter(status)
-        .when_some(filters.search.as_deref(), |q, term| {
+        .when_some(search_term(filters.search.as_deref()), |q, term| {
             q.filter(Product::name.contains(term) | Product::sku.contains(term) | Product::barcode.contains(term))
         })
         .when_some(categories, |q, ids| q.filter(Product::category_id.is_in(ids)))
@@ -530,7 +531,7 @@ impl<'a> Rows<'a> {
 /// Hardware / Fasteners; Status Archived; sorted by SKU (Z–A)`, or `No filters`.
 pub(crate) fn describe(filters: &ProductFilters, paths: &BTreeMap<i64, String>) -> String {
     let mut parts = Vec::new();
-    if let Some(term) = &filters.search {
+    if let Some(term) = search_term(filters.search.as_deref()) {
         parts.push(format!("Search \"{term}\""));
     }
     if let Some(id) = filters.category {
@@ -688,7 +689,14 @@ pub async fn store(
     Ok(Redirect::to(format!("/{}/products/{}", company.code, product.id)))
 }
 
-pub async fn edit(user: Authenticated<User>, company: Company, product: Product) -> laravel::Result<Page> {
+/// The product page. `filters` are the query of the list it was opened from (none: the default
+/// list), for the previous/next arrows.
+pub async fn edit(
+    user: Authenticated<User>,
+    company: Company,
+    product: Product,
+    Query(filters): Query<ProductFilters>,
+) -> laravel::Result<Page> {
     user.authorize(CompanyPolicy::allows, (&company, &Permission::ProductsView))
         .await?;
 
@@ -722,11 +730,22 @@ pub async fn edit(user: Authenticated<User>, company: Company, product: Product)
     // Only those who see the cost need to know whether they can type it.
     let average_cost_locked = show_cost && has_moves_here(company.id, product.id).await?;
     let stock = StockSummary::load(&user, &company, &product, show_moves).await?;
+    let list_company = company.clone();
+    let neighbours = async move || -> laravel::Result<Option<list::Neighbours>> {
+        let ids: Vec<i64> = query(&list_company, &filters)
+            .await?
+            .ordered
+            .limit(MAX_ROWS as u64 + 1)
+            .pluck(Product::id)
+            .await?;
+        Ok(list::neighbours(&ids, product_id, page_size(filters.per_page)))
+    };
 
     Ok(inertia::render(
         "products/Form",
         props! {
             "history" => inertia::defer(history).rescue(),
+            "neighbours" => inertia::defer(neighbours).group("neighbours").rescue(),
             "product" => Some(ProductDetail::load(&product, &company).await?),
             "settings" => Some(CompanySettings::new(settings.as_ref(), show_cost, average_cost_locked)),
             if let Some(stock) = stock {

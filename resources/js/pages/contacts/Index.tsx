@@ -10,7 +10,7 @@ import { ListToolbar } from '@/components/list/list-toolbar';
 import { PageNumbers } from '@/components/list/pagination';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { nextSort, visitList } from '@/lib/list-query';
+import { nextSort, recordUrl, visitList } from '@/lib/list-query';
 import type { Company } from '@/types';
 import type { PartnerRole, PartnerRow, PartnerStatus } from '@/types/contacts';
 import type { Column, FilterDefinition, FilterOption, ListQuery, NumberedPage } from '@/types/list';
@@ -131,7 +131,7 @@ export default function ContactsIndex({ company, partners, filters, roles, canCr
             <DataTable
                 rows={partners.data}
                 columns={columns}
-                href={(partner) => `${path}/${partner.id}`}
+                href={(partner) => recordUrl(path, partner.id, { ...filters, page: partners.current_page })}
                 sort={sort}
                 onSort={(column) => change({ sort: nextSort(sort, column) })}
                 empty={

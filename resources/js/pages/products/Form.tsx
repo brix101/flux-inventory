@@ -18,6 +18,7 @@ import { RecordPicker } from '@/components/fields/record-picker';
 import { HistoryPanel } from '@/components/history-panel';
 import { ProductImage } from '@/components/product-image';
 import { RecordHeader } from '@/components/record/record-header';
+import { RecordPager, useBackToList } from '@/components/record/record-pager';
 import { RecordPage } from '@/components/record/record-page';
 import { EnterSubmits, SaveActions, UnsavedBadge } from '@/components/record/save-actions';
 import { Badge } from '@/components/ui/badge';
@@ -133,9 +134,10 @@ export default function ProductForm(props: Props) {
     const { company, product } = props;
     const base = `/${company.code}/products`;
     const title = product ? product.name : 'New product';
+    const listHref = useBackToList(base);
 
     return (
-        <AppLayout title={title} breadcrumbs={[{ label: title }]}>
+        <AppLayout title={title} breadcrumbs={[{ label: title }]} listHref={listHref}>
             {/* A new form state per product: after creating, the page opens on the saved product. */}
             <ProductRecord key={product?.id ?? 'new'} {...props} base={base} title={title} />
         </AppLayout>
@@ -250,6 +252,7 @@ function ProductRecord(props: Props & { base: string; title: string }) {
                             )}
                         </>
                     }
+                    pager={product && <RecordPager path={base} />}
                 />
             }
             aside={product && <HistoryPanel history={props.history} timeZone={company.timezone} />}

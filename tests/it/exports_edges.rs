@@ -377,7 +377,7 @@ async fn crafted_params_are_dropped_like_on_the_page(app: Application) -> larave
 
     for path in [
         "products/export?sort=bogus&group_by=evil&per_page=1000000&status=deleted&category=abc&type=x".to_owned(),
-        format!("products/export?search={long}&page=-1"),
+        "products/export?page=-1".to_owned(),
         "settings/users/export?sort=email&group=abc&per_page=99999".to_owned(),
         "settings/groups/export?group_by=name&app=bogus&per_page=0".to_owned(),
         "settings/audit/export?user=abc&from=not-a-date&to=2027-02-30&cursor=zzz".to_owned(),
@@ -392,6 +392,15 @@ async fn crafted_params_are_dropped_like_on_the_page(app: Application) -> larave
     assert_eq!(filters_text, ["No filters"; 5], "every bad parameter is dropped");
     let products = exported_entries(&s.alpha).await?;
     assert_eq!(products[0].changes.0[2].new.as_deref(), Some("2"), "all products");
+
+    // A search over 100 characters is cut to 100, as the list cuts it, never dropped.
+    app.get(format!("/alpha/products/export?search={long}"))
+        .acting_as(&s.alpha_user)
+        .header("accept", "application/json")
+        .await
+        .assert_ok();
+    let last = described(&s.alpha).await?.pop().expect("an export entry");
+    assert_eq!(last, (format!("Search \"{}\"", "x".repeat(100)), "0".to_owned()));
 
     // Text that looks like SQL is just a search.
     app.get("/alpha/products/export?search=%27%3B%20drop%20table%20products%3B%20--")

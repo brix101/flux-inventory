@@ -19,15 +19,17 @@ interface Props {
     breadcrumbs?: Crumb[];
     /** Buttons on the right of the top bar. */
     actions?: ReactNode;
+    /** On a record page, the list it came from (`useBackToList`): the menu item's crumb links there. */
+    listHref?: string;
     children: ReactNode;
 }
 
-export function AppLayout({ title, breadcrumbs, actions, children }: Props) {
+export function AppLayout({ title, breadcrumbs, actions, listHref, children }: Props) {
     const { props, url } = usePage<SharedProps>();
     const company = useCurrentCompany();
     const status = props.status;
     const current = findCurrent(apps, url);
-    const trail = breadcrumbTrail(company?.code ?? '', company ? current : null, breadcrumbs, title);
+    const trail = breadcrumbTrail(company?.code ?? '', company ? current : null, breadcrumbs, title, listHref);
 
     // A session notice such as "This page expired" (a 419 redirects back with it). Keyed on the text, so a
     // deferred-props load doesn't show it again; the id keeps one toast if the page remounts.

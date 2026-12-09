@@ -1,10 +1,13 @@
-//! Shared pieces of the list pages: the page size, the search length and the Group by headers.
+//! Shared pieces of the list pages: the page size, the search length, the Group by headers and a
+//! record page's place in its list.
 
 use std::collections::HashMap;
 use std::fmt::Display;
 
 use laravel::db;
 use serde::Serialize;
+
+use crate::export::MAX_ROWS;
 
 /// Rows per page when the URL doesn't choose 25 or 100.
 pub const DEFAULT_PAGE_SIZE: u64 = 50;
@@ -106,6 +109,39 @@ pub fn headers(
         .collect()
 }
 
+/// A record's place in the list it was opened from, for the record page's previous/next arrows.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Neighbours {
+    /// 1 for the first record of the list.
+    pub position: usize,
+    pub total: usize,
+    pub previous_id: Option<i64>,
+    pub next_id: Option<i64>,
+    /// The list page holding the record, for the breadcrumb back to the list.
+    pub page: usize,
+}
+
+/// Where `id` sits in `ids` (a list's ids in page order), with `per_page` rows per page.
+///
+/// None when the record isn't in the list (archived or hidden since it was opened), or when the
+/// list has more than [`MAX_ROWS`] rows: callers fetch one id more than that to know. No
+/// wrap-around: the first record has no previous, the last no next.
+pub fn neighbours(ids: &[i64], id: i64, per_page: u64) -> Option<Neighbours> {
+    if ids.len() > MAX_ROWS {
+        return None;
+    }
+    let index = ids.iter().position(|&candidate| candidate == id)?;
+    let per_page = usize::try_from(per_page.max(1)).unwrap_or(usize::MAX);
+    Some(Neighbours {
+        position: index + 1,
+        total: ids.len(),
+        previous_id: index.checked_sub(1).map(|before| ids[before]),
+        next_id: ids.get(index + 1).copied(),
+        page: index / per_page + 1,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -154,6 +190,65 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&header).unwrap(),
             serde_json::json!({ "key": "3", "label": "Hardware / Fasteners", "count": 12 })
+        );
+    }
+
+    #[test]
+    fn neighbours_give_the_position_the_ids_around_and_the_page() {
+        let ids = [7, 3, 9, 4];
+
+        assert_eq!(
+            neighbours(&ids, 9, 2),
+            Some(Neighbours {
+                position: 3,
+                total: 4,
+                previous_id: Some(3),
+                next_id: Some(4),
+                page: 2,
+            })
+        );
+    }
+
+    #[test]
+    fn neighbours_do_not_wrap_around_the_ends() {
+        let ids = [7, 3, 9];
+
+        let first = neighbours(&ids, 7, 50).unwrap();
+        assert_eq!((first.previous_id, first.next_id, first.page), (None, Some(3), 1));
+        let last = neighbours(&ids, 9, 50).unwrap();
+        assert_eq!((last.previous_id, last.next_id, last.position), (Some(3), None, 3));
+        let alone = neighbours(&[5], 5, 50).unwrap();
+        assert_eq!((alone.previous_id, alone.next_id, alone.total), (None, None, 1));
+    }
+
+    #[test]
+    fn neighbours_put_the_26th_record_on_page_2_of_25() {
+        let ids: Vec<i64> = (1..=60).collect();
+
+        assert_eq!(neighbours(&ids, 25, 25).unwrap().page, 1);
+        assert_eq!(neighbours(&ids, 26, 25).unwrap().page, 2);
+        assert_eq!(neighbours(&ids, 51, 25).unwrap().page, 3);
+        assert_eq!(neighbours(&ids, 51, 100).unwrap().page, 1);
+    }
+
+    #[test]
+    fn neighbours_are_none_off_the_list_or_above_the_limit() {
+        assert_eq!(neighbours(&[1, 2, 3], 4, 50), None);
+        assert_eq!(neighbours(&[], 4, 50), None);
+
+        let at_limit: Vec<i64> = (1..=MAX_ROWS as i64).collect();
+        let last = neighbours(&at_limit, MAX_ROWS as i64, 50).unwrap();
+        assert_eq!((last.position, last.total, last.page), (10_000, 10_000, 200));
+
+        let over: Vec<i64> = (1..=MAX_ROWS as i64 + 1).collect();
+        assert_eq!(neighbours(&over, 1, 50), None);
+    }
+
+    #[test]
+    fn neighbours_serialize_in_camel_case() {
+        assert_eq!(
+            serde_json::to_value(neighbours(&[7, 3], 3, 50).unwrap()).unwrap(),
+            serde_json::json!({ "position": 2, "total": 2, "previousId": 7, "nextId": null, "page": 1 })
         );
     }
 }

@@ -198,12 +198,16 @@ export function findCurrent(menu: NavApp[], url: string): CurrentPage | null {
     return best;
 }
 
-/** "Settings / Users / Ana Reyes": the app, its menu item, then the crumbs the page adds. */
+/**
+ * "Settings / Users / Ana Reyes": the app, its menu item, then the crumbs the page adds. A record page
+ * passes `listHref` to link the menu item to the list it came from, filters and page included.
+ */
 export function breadcrumbTrail(
     companyCode: string,
     current: CurrentPage | null,
     extra: Crumb[] | undefined,
     title: string,
+    listHref?: string,
 ): Crumb[] {
     const added = extra ?? [];
 
@@ -213,7 +217,7 @@ export function breadcrumbTrail(
 
     const item: Crumb =
         added.length > 0
-            ? { label: current.item.title, href: `/${companyCode}${current.item.path}` }
+            ? { label: current.item.title, href: listHref ?? `/${companyCode}${current.item.path}` }
             : { label: current.item.title };
 
     return [{ label: current.app.label }, item, ...added];

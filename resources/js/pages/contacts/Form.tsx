@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 import { useConfirm } from '@/components/confirm-dialog';
 import { HistoryPanel } from '@/components/history-panel';
 import { RecordHeader } from '@/components/record/record-header';
+import { RecordPager, useBackToList } from '@/components/record/record-pager';
 import { RecordPage } from '@/components/record/record-page';
 import { EnterSubmits, SaveActions, UnsavedBadge } from '@/components/record/save-actions';
 import { Badge } from '@/components/ui/badge';
@@ -103,9 +104,10 @@ export default function ContactForm(props: Props) {
     const { company, partner } = props;
     const base = `/${company.code}/contacts`;
     const title = partner ? partner.name : 'New contact';
+    const listHref = useBackToList(base);
 
     return (
-        <AppLayout title={title} breadcrumbs={[{ label: title }]}>
+        <AppLayout title={title} breadcrumbs={[{ label: title }]} listHref={listHref}>
             {/* A new form state per contact: after creating, the page opens on the saved contact. */}
             <ContactRecord key={partner?.id ?? 'new'} {...props} base={base} title={title} />
         </AppLayout>
@@ -238,6 +240,7 @@ function ContactRecord(props: Props & { base: string; title: string }) {
                             )}
                         </>
                     }
+                    pager={partner && <RecordPager path={base} />}
                 />
             }
             aside={partner && <HistoryPanel history={props.history} timeZone={company.timezone} />}

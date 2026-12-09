@@ -14,7 +14,8 @@ use serde::Serialize;
 
 use crate::access::Permission;
 use crate::audit;
-use crate::list::{page_size, search_term};
+use crate::export::MAX_ROWS;
+use crate::list::{self, page_size, search_term};
 use crate::models::{Company, CompanyName, CompanyPartner, CompanyPolicy, Partner, PartnerRole, User, ViewableRoles};
 use crate::unique::explain_unique_violation;
 
@@ -507,17 +508,35 @@ pub async fn store(
     Ok(Redirect::to(format!("/{}/contacts/{}", company.code, partner.id)))
 }
 
-pub async fn edit(user: Authenticated<User>, company: Company, partner: Partner) -> laravel::Result<Page> {
+/// The contact page. `filters` are the query of the list it was opened from (none: the default
+/// list), for the previous/next arrows.
+pub async fn edit(
+    user: Authenticated<User>,
+    company: Company,
+    partner: Partner,
+    Query(filters): Query<PartnerFilters>,
+) -> laravel::Result<Page> {
     partner.ensure_can_view(&user, &company).await?;
 
     let settings = CompanyPartner::for_company(company.id, partner.id).await?;
     let (company_id, partner_id) = (company.id, partner.id);
     let history = async move || audit::history(company_id, Partner::RECORD_TYPE, partner_id).await;
+    // The arrows skip contacts the user may not see, as the list does.
+    let viewable = ViewableRoles::load(&user, &company).await?;
+    let list_company = company.clone();
+    let neighbours = async move || -> laravel::Result<Option<list::Neighbours>> {
+        let ids: Vec<i64> = query(&list_company, &filters, viewable)
+            .limit(MAX_ROWS as u64 + 1)
+            .pluck(Partner::id)
+            .await?;
+        Ok(list::neighbours(&ids, partner_id, page_size(filters.per_page)))
+    };
 
     Ok(inertia::render(
         "contacts/Form",
         props! {
             "history" => inertia::defer(history).rescue(),
+            "neighbours" => inertia::defer(neighbours).group("neighbours").rescue(),
             "partner" => Some(PartnerDetail::load(&partner, &company).await?),
             "settings" => Some(PartnerSettings::new(settings, &partner)),
             "can" => abilities(&user, &company, Some(&partner)).await?,

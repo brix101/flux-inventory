@@ -33,6 +33,30 @@ export function listUrl(path: string, current: ListQuery, changes: ListQuery): s
 }
 
 /**
+ * A record's URL from its list, carrying the list's query (search, filters, sort, Group by, page and
+ * page size; page 1 is left out) so the record page's arrows and breadcrumb follow that list: `/alpha/products/7?search=bolt&page=2`.
+ */
+export function recordUrl(path: string, id: number, query: ListQuery): string {
+    return listUrl(`${path}/${id}`, { ...query, page: Number(query.page) > 1 ? query.page : null }, {});
+}
+
+/** The list query in a URL's query string (`?search=bolt&page=2`, with or without the `?`). */
+export function listQueryFromSearch(search: string): Record<string, string> {
+    return Object.fromEntries(new URLSearchParams(search));
+}
+
+/**
+ * The list a record page came from, with its query: on `page` when the server says which page
+ * holds the record, else on the URL's own page.
+ */
+export function backToListUrl(path: string, search: string, page?: number): string {
+    const query: ListQuery = listQueryFromSearch(search);
+    if (page !== undefined) query.page = page > 1 ? page : null;
+
+    return listUrl(path, query, {});
+}
+
+/**
  * Whether two search terms differ (the server trims them, so "ana " is "ana"). The search box sends a
  * term only when it differs from the last one sent, and copies the URL's term into itself only when
  * that differs from the last one sent: the answer to its own search mustn't overwrite what the user

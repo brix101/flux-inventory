@@ -1,13 +1,16 @@
 import { describe, expect, it } from 'vite-plus/test';
 
 import {
+    backToListUrl,
     formatCount,
     isDifferentSearch,
     listQuery,
+    listQueryFromSearch,
     listUrl,
     nextSort,
     pageButtons,
     pageRange,
+    recordUrl,
     visitOptions,
     withGroupHeaders,
 } from './list-query';
@@ -277,5 +280,67 @@ describe('withGroupHeaders', () => {
 
         expect(ids).toHaveLength(3);
         expect(new Set(ids).size).toBe(3);
+    });
+});
+
+describe('recordUrl', () => {
+    it('keeps the list query and the page, leaving out page 1', () => {
+        expect(recordUrl('/alpha/products', 7, { search: 'bolt', sort: '-name', group_by: null, page: 2 })).toBe(
+            '/alpha/products/7?search=bolt&sort=-name&page=2',
+        );
+        expect(recordUrl('/alpha/products', 7, { search: null, per_page: 25, page: 1 })).toBe(
+            '/alpha/products/7?per_page=25',
+        );
+        expect(recordUrl('/alpha/contacts', 3, { page: 1 })).toBe('/alpha/contacts/3');
+        expect(recordUrl('/alpha/contacts', 3, {})).toBe('/alpha/contacts/3');
+    });
+});
+
+describe('listQueryFromSearch', () => {
+    it('reads the query string with or without the question mark', () => {
+        expect(listQueryFromSearch('?search=bolt%20m8&page=2')).toEqual({ search: 'bolt m8', page: '2' });
+        expect(listQueryFromSearch('role=customer')).toEqual({ role: 'customer' });
+        expect(listQueryFromSearch('')).toEqual({});
+    });
+});
+
+describe('backToListUrl', () => {
+    it('keeps the list query and goes to the page holding the record', () => {
+        expect(backToListUrl('/alpha/products', '?search=bolt&per_page=25&page=1', 2)).toBe(
+            '/alpha/products?search=bolt&per_page=25&page=2',
+        );
+    });
+
+    it('leaves out page 1', () => {
+        expect(backToListUrl('/alpha/products', '?search=bolt&page=3', 1)).toBe('/alpha/products?search=bolt');
+    });
+
+    it("keeps the URL's page when the server names none", () => {
+        expect(backToListUrl('/alpha/contacts', '?sort=-name&page=4')).toBe('/alpha/contacts?sort=-name&page=4');
+        expect(backToListUrl('/alpha/contacts', '')).toBe('/alpha/contacts');
+    });
+});
+
+describe('record links (tester)', () => {
+    it('encodes searches the server reads back, and drops empty filters', () => {
+        expect(recordUrl('/alpha/products', 7, { search: 'bolt m8 & 50%', status: '', category: null, page: 3 })).toBe(
+            '/alpha/products/7?search=bolt+m8+%26+50%25&page=3',
+        );
+        expect(listQueryFromSearch('?search=bolt+m8+%26+50%25&page=3')).toEqual({ search: 'bolt m8 & 50%', page: '3' });
+    });
+
+    it('goes back to the page holding the record even when the URL names none', () => {
+        expect(backToListUrl('/alpha/products', '', 2)).toBe('/alpha/products?page=2');
+        expect(backToListUrl('/alpha/products', '?per_page=25&page=1', 1)).toBe('/alpha/products?per_page=25');
+    });
+
+    it('round-trips a record link back to its list on the same page', () => {
+        const query = { search: 'bolt', sort: '-name', group_by: 'category', per_page: 25, page: 2 };
+        const link = recordUrl('/alpha/products', 7, query);
+        const search = link.slice(link.indexOf('?'));
+
+        expect(backToListUrl('/alpha/products', search, 2)).toBe(
+            '/alpha/products?search=bolt&sort=-name&group_by=category&per_page=25&page=2',
+        );
     });
 });

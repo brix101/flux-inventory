@@ -11,7 +11,7 @@ import { PageNumbers } from '@/components/list/pagination';
 import { ProductImage } from '@/components/product-image';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { nextSort, visitList } from '@/lib/list-query';
+import { nextSort, recordUrl, visitList } from '@/lib/list-query';
 import { formatMoney } from '@/lib/money';
 import type { Company } from '@/types';
 import type { CategoryOption, ProductRow, ProductStatus, ProductType } from '@/types/catalog';
@@ -156,7 +156,7 @@ export default function ProductsIndex({ company, products, groups, filters, cate
             <DataTable
                 rows={products.data}
                 columns={columns}
-                href={(product) => `${path}/${product.id}`}
+                href={(product) => recordUrl(path, product.id, { ...filters, page: products.current_page })}
                 sort={sort}
                 onSort={(column) => change({ sort: nextSort(sort, column) })}
                 groups={groups}

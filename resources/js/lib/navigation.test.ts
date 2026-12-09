@@ -98,6 +98,18 @@ describe('breadcrumbTrail', () => {
     it('falls back to the page title outside the menu', () => {
         expect(breadcrumbTrail('alpha', null, undefined, 'Dashboard')).toEqual([{ label: 'Dashboard' }]);
     });
+
+    it('links the menu item to the list a record came from', () => {
+        const products = findCurrent(apps, '/alpha/products/7');
+
+        expect(
+            breadcrumbTrail('alpha', products, [{ label: 'Bolt' }], 'Bolt', '/alpha/products?search=bolt&page=2'),
+        ).toEqual([
+            { label: 'Inventory' },
+            { label: 'Products', href: '/alpha/products?search=bolt&page=2' },
+            { label: 'Bolt' },
+        ]);
+    });
 });
 
 describe('Inventory menu', () => {

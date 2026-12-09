@@ -37,6 +37,8 @@ mod product_images;
 mod product_images_edges;
 mod product_searches;
 mod products;
+mod record_navigation;
+mod record_navigation_edges;
 mod seeding;
 mod settings_exports;
 mod shell;
