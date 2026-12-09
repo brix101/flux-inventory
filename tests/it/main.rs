@@ -37,6 +37,7 @@ mod product_duplicates;
 mod product_duplicates_edges;
 mod product_images;
 mod product_images_edges;
+mod product_list_columns;
 mod product_searches;
 mod products;
 mod record_navigation;

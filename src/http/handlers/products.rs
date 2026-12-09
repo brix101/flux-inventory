@@ -12,6 +12,7 @@ use serde::Serialize;
 use crate::access::Permission;
 use crate::audit;
 use crate::export::MAX_ROWS;
+use crate::http::handlers::stock_levels;
 use crate::list::{self, GroupCount, GroupHeader, group_key, headers, page_size, search_term};
 use crate::models::{
     Category, Company, CompanyName, CompanyPolicy, CompanyProduct, ImageSize, PriceSource, Product, ProductType,
@@ -98,6 +99,14 @@ pub(crate) struct ProductRow {
     pub(crate) sale_price: Option<Decimal>,
     pub(crate) price_source: Option<PriceSource>,
     pub(crate) status: ProductStatus,
+    /// The owning company's name.
+    pub(crate) owner: String,
+    /// This company's reorder level, or `None` when it has none set here.
+    pub(crate) reorder_level: Option<Decimal>,
+    /// This company's average cost (0.0000 without settings here), only for those with
+    /// `products:edit`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) average_cost: Option<Decimal>,
     /// The 96 px image, or `None` for the placeholder.
     image_url: Option<String>,
     /// The row's group when the list is grouped (`"none"` for no category).
@@ -386,7 +395,8 @@ pub async fn index(
         .paginate(page_size(filters.per_page))
         .await?
         .on_each_side(1);
-    let rows = Rows::load(&company, &list, page.items()).await?;
+    let show_cost = stock_levels::shows_cost(&user, &company).await?;
+    let rows = Rows::load(&company, &list, page.items(), show_cost).await?;
 
     let page_keys: Vec<String> = page
         .items()
@@ -505,12 +515,16 @@ pub(crate) async fn query(company: &Company, filters: &ProductFilters) -> larave
     })
 }
 
-/// What the rows need besides the products: unit names and this company's settings rows.
+/// What the rows need besides the products: unit and owner names and this company's settings rows.
+/// The list and its export both read their rows from here.
 pub(crate) struct Rows<'a> {
     company: &'a Company,
     list: &'a ProductList,
     units: HashMap<i64, String>,
+    owners: HashMap<i64, String>,
     settings: HashMap<i64, CompanyProduct>,
+    /// Whether the rows carry this company's average cost (`products:edit`).
+    show_cost: bool,
 }
 
 impl<'a> Rows<'a> {
@@ -518,8 +532,12 @@ impl<'a> Rows<'a> {
         company: &'a Company,
         list: &'a ProductList,
         products: &[Product],
+        show_cost: bool,
     ) -> laravel::Result<Self> {
         let ids: Vec<i64> = products.iter().map(|product| product.id).collect();
+        let mut owner_ids: Vec<i64> = products.iter().map(|product| product.owner_company_id).collect();
+        owner_ids.sort_unstable();
+        owner_ids.dedup();
         let settings = CompanyProduct::query()
             .filter(CompanyProduct::company_id.eq(company.id) & CompanyProduct::product_id.is_in(ids))
             .get()
@@ -533,21 +551,25 @@ impl<'a> Rows<'a> {
             .into_iter()
             .map(|unit| (unit.id, unit.name))
             .collect();
+        let owners = Company::query()
+            .filter(Company::id.is_in(owner_ids))
+            .get()
+            .await?
+            .into_iter()
+            .map(|owner| (owner.id, owner.name))
+            .collect();
         Ok(Rows {
             company,
             list,
             units,
+            owners,
             settings,
+            show_cost,
         })
     }
 
-    /// This company's settings row for the product, if it has one.
-    pub(crate) fn settings(&self, product_id: i64) -> Option<&CompanyProduct> {
-        self.settings.get(&product_id)
-    }
-
     pub(crate) fn row(&self, product: Product) -> ProductRow {
-        let here = self.settings(product.id);
+        let here = self.settings.get(&product.id);
         let status = match (product.active, here.is_some_and(|row| !row.active)) {
             (false, _) => ProductStatus::Archived,
             (true, true) => ProductStatus::Hidden,
@@ -562,6 +584,14 @@ impl<'a> Rows<'a> {
             stock_unit: self.units.get(&product.stock_unit_id).cloned().unwrap_or_default(),
             group_key: self.list.group_of(&product),
             image_url: product.image_url(&self.company.code, ImageSize::Small),
+            owner: self.owners.get(&product.owner_company_id).cloned().unwrap_or_default(),
+            reorder_level: here.and_then(|row| row.reorder_level.as_ref().map(|level| level.with_scale(3))),
+            // Without a settings row the product page shows a cost of 0.0000 too.
+            average_cost: self.show_cost.then(|| {
+                here.map(|row| row.average_cost.clone())
+                    .unwrap_or_default()
+                    .with_scale(4)
+            }),
             sale_price,
             price_source,
             status,

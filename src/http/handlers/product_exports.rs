@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-
 use laravel::auth::Authenticated;
 use laravel::http::Download;
 use laravel::prelude::*;
@@ -8,6 +6,7 @@ use laravel::task;
 use crate::access::Permission;
 use crate::export::{self, Cell, Column, Kind, MAX_ROWS, Sheet};
 use crate::http::handlers::products::{self, ProductFilters, ProductList, Rows};
+use crate::http::handlers::stock_levels;
 use crate::models::{Company, CompanyPolicy, PriceSource, User};
 
 /// The Products list as `.xlsx`: the page's search, filters, Group by order and sort, every page.
@@ -40,21 +39,11 @@ pub async fn sheet(user: &User, company: &Company, filters: &ProductFilters) -> 
 }
 
 async fn list_sheet(user: &User, company: &Company, list: &ProductList) -> laravel::Result<Sheet> {
-    // The average cost is for those who keep it, as on the product page.
-    let show_cost = user
-        .can(CompanyPolicy::allows, (company, &Permission::ProductsEdit))
-        .await?;
+    let show_cost = stock_levels::shows_cost(user, company).await?;
     let found = list.ordered.clone().limit(MAX_ROWS as u64 + 1).get().await?;
     export::too_many(found.len())?;
 
-    let rows = Rows::load(company, list, &found).await?;
-    let owners: HashMap<i64, String> = Company::query()
-        .filter(Company::id.is_in(found.iter().map(|product| product.owner_company_id).collect::<Vec<_>>()))
-        .get()
-        .await?
-        .into_iter()
-        .map(|owner| (owner.id, owner.name))
-        .collect();
+    let rows = Rows::load(company, list, &found, show_cost).await?;
 
     let currency = &company.currency;
     let mut columns = vec![
@@ -77,11 +66,6 @@ async fn list_sheet(user: &User, company: &Company, list: &ProductList) -> larav
     let cells = found
         .into_iter()
         .map(|product| {
-            let owner = owners.get(&product.owner_company_id).cloned();
-            let settings = rows.settings(product.id);
-            let reorder_level = settings.and_then(|row| row.reorder_level.clone());
-            // Without a settings row the product page shows a cost of 0.0000 too.
-            let average_cost = settings.map(|row| row.average_cost.clone()).unwrap_or_default();
             let row = rows.row(product);
 
             let mut cells = vec![
@@ -93,13 +77,13 @@ async fn list_sheet(user: &User, company: &Company, list: &ProductList) -> larav
                 Cell::Text(row.stock_unit),
                 row.sale_price.map_or(Cell::Empty, Cell::Price),
                 Cell::text(row.price_source.map(price_from)),
-                reorder_level.map_or(Cell::Empty, Cell::Quantity),
+                row.reorder_level.map_or(Cell::Empty, Cell::Quantity),
             ];
-            if show_cost {
+            if let Some(average_cost) = row.average_cost {
                 cells.push(Cell::Price(average_cost));
             }
             cells.push(Cell::Text(row.status.label().to_owned()));
-            cells.push(Cell::text(owner));
+            cells.push(Cell::Text(row.owner));
             cells
         })
         .collect();

@@ -28,6 +28,15 @@ export interface ProductRow {
     salePrice: string | null;
     priceSource: PriceSource | null;
     status: ProductStatus;
+    /** The owning company's name. */
+    owner: string;
+    /** This company's reorder level (3 decimals), or `null` when none is set here. */
+    reorderLevel: string | null;
+    /**
+     * This company's average cost (4 decimals; `"0.0000"` without settings here). Left out for
+     * people without `products:edit` in the company.
+     */
+    averageCost?: string;
     /** The 96 px picture, or `null` when the product has none (React shows a placeholder). */
     imageUrl: string | null;
     /** The row's group when the list is grouped: a category id, `"none"`, or the type. */

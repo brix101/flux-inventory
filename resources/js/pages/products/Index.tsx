@@ -11,8 +11,10 @@ import { PageNumbers } from '@/components/list/pagination';
 import { ProductImage } from '@/components/product-image';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { useCan } from '@/hooks/use-can';
 import { nextSort, recordUrl, visitList } from '@/lib/list-query';
 import { formatMoney } from '@/lib/money';
+import { formatQuantity } from '@/lib/quantity';
 import type { Company } from '@/types';
 import type { CategoryOption, ProductRow, ProductStatus, ProductType } from '@/types/catalog';
 import type { Column, FilterDefinition, FilterOption, GroupHeader, ListQuery, NumberedPage } from '@/types/list';
@@ -50,6 +52,7 @@ const STATUS_BADGES: Record<Exclude<ProductStatus, 'active'>, string> = {
 };
 
 export default function ProductsIndex({ company, products, groups, filters, categories, canCreate }: Props) {
+    const can = useCan();
     const path = `/${company.code}/products`;
     const sort = filters.sort ?? 'name';
     const change = useCallback(
@@ -103,7 +106,34 @@ export default function ProductsIndex({ company, products, groups, filters, cate
                     </span>
                 ),
         },
+        {
+            key: 'barcode',
+            label: 'Barcode',
+            className: 'font-mono text-xs',
+            hiddenByDefault: true,
+            cell: (product) => product.barcode ?? '',
+        },
+        { key: 'owner', label: 'Owner', hiddenByDefault: true, cell: (product) => product.owner },
+        {
+            key: 'reorderLevel',
+            label: 'Reorder level',
+            className: 'text-right tabular-nums',
+            hiddenByDefault: true,
+            cell: (product) => (product.reorderLevel === null ? '' : formatQuantity(product.reorderLevel)),
+        },
     ];
+    // Offered by permission, so it's there on an empty page too; the server sends the value only
+    // with `products:edit`.
+    if (can('products:edit')) {
+        columns.push({
+            key: 'averageCost',
+            label: 'Average cost',
+            className: 'text-right tabular-nums',
+            hiddenByDefault: true,
+            cell: (product) =>
+                product.averageCost === undefined ? '' : formatMoney(product.averageCost, company.currency, 4),
+        });
+    }
 
     const filterDefinitions: FilterDefinition[] = [
         { type: 'select', key: 'category', label: 'Category', options: categories },
