@@ -70,6 +70,7 @@ export default function StockMoves({
         {
             key: 'product',
             label: 'Product',
+            link: true,
             cell: (row) => (
                 <span className="grid leading-tight">
                     <span className="font-medium">{row.product}</span>
@@ -145,6 +146,7 @@ export default function StockMoves({
             />
 
             <DataTable
+                name="stock-moves"
                 rows={moves.data}
                 columns={columns}
                 href={(row) => `/${company.code}/products/${row.productId}`}

@@ -129,6 +129,7 @@ export default function ContactsIndex({ company, partners, filters, roles, canCr
             />
 
             <DataTable
+                name="contacts"
                 rows={partners.data}
                 columns={columns}
                 href={(partner) => recordUrl(path, partner.id, { ...filters, page: partners.current_page })}

@@ -68,6 +68,7 @@ export default function ProductsIndex({ company, products, groups, filters, cate
             key: 'name',
             label: 'Name',
             sort: 'name',
+            link: true,
             cell: (product) => (
                 <span className="flex items-center gap-2">
                     <span className="font-medium">{product.name}</span>
@@ -154,6 +155,7 @@ export default function ProductsIndex({ company, products, groups, filters, cate
             />
 
             <DataTable
+                name="products"
                 rows={products.data}
                 columns={columns}
                 href={(product) => recordUrl(path, product.id, { ...filters, page: products.current_page })}

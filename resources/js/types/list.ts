@@ -33,11 +33,19 @@ export type FilterDefinition =
     | { type: 'date-range'; key: string; label: string; fromKey: string; toKey: string };
 
 export interface Column<T> {
+    /** Also names the column in the user's stored column choice: keep it stable. */
     key: string;
+    /** An empty label (row actions) keeps the column out of the column chooser. */
     label: string;
     /** The `sort` value for this column (`name` sorts `name`, then `-name`). */
     sort?: string;
     className?: string;
+    /** Holds the record link instead of the first column; it can't be hidden. */
+    link?: boolean;
+    /** Always shown: never offered in the column chooser. */
+    fixed?: boolean;
+    /** Starts hidden; the user can show it from the column chooser. */
+    hiddenByDefault?: boolean;
     cell: (row: T) => ReactNode;
 }
 

@@ -136,6 +136,7 @@ export default function LocationsIndex({ company, locations, groups, warehouses,
             )}
 
             <DataTable
+                name="locations"
                 rows={locations.data}
                 columns={columns}
                 href={(location) => `${path}/${location.id}`}

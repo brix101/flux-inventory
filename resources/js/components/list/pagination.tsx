@@ -24,6 +24,7 @@ export function Pagination({ prev, next, label }: Props) {
                 variant="outline"
                 size="sm"
                 disabled={!prev}
+                nativeButton={!prev}
                 render={prev ? <Link href={prev} preserveState /> : undefined}
             >
                 <ChevronLeftIcon />
@@ -34,6 +35,7 @@ export function Pagination({ prev, next, label }: Props) {
                 variant="outline"
                 size="sm"
                 disabled={!next}
+                nativeButton={!next}
                 render={next ? <Link href={next} preserveState /> : undefined}
             >
                 Next
@@ -74,6 +76,7 @@ export function PageNumbers({ page, onPerPage }: PageNumbersProps) {
                         variant="outline"
                         size="sm"
                         disabled={!page.prev_page_url}
+                        nativeButton={!page.prev_page_url}
                         render={page.prev_page_url ? <Link href={page.prev_page_url} preserveState /> : undefined}
                     >
                         <ChevronLeftIcon />
@@ -92,6 +95,7 @@ export function PageNumbers({ page, onPerPage }: PageNumbersProps) {
                                 className="min-w-8"
                                 aria-label={`Page ${button.page}`}
                                 aria-current={button.active ? 'page' : undefined}
+                                nativeButton={false}
                                 render={<Link href={button.url} preserveState />}
                             >
                                 {button.page}
@@ -102,6 +106,7 @@ export function PageNumbers({ page, onPerPage }: PageNumbersProps) {
                         variant="outline"
                         size="sm"
                         disabled={!page.next_page_url}
+                        nativeButton={!page.next_page_url}
                         render={page.next_page_url ? <Link href={page.next_page_url} preserveState /> : undefined}
                     >
                         Next

@@ -95,6 +95,7 @@ export default function UnitsIndex({ company, units, groups, filters, unitCatego
             />
 
             <DataTable
+                name="units"
                 rows={units.data}
                 columns={columns}
                 href={(unit) => `${path}/${unit.id}`}

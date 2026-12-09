@@ -73,6 +73,7 @@ export default function CategoriesIndex({ company, categories, filters }: Props)
             <ListToolbar query={filters} onChange={change} filters={[]} searchPlaceholder="Search categories" />
 
             <DataTable
+                name="categories"
                 rows={categories.data}
                 columns={columns}
                 href={(category) => `${path}/${category.id}`}

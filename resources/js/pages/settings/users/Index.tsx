@@ -134,6 +134,7 @@ export default function UsersIndex({ company, users, filters, groups, invitation
             )}
 
             <DataTable
+                name="users"
                 rows={users.data}
                 columns={columns}
                 href={(user) => `${path}/${user.id}`}

@@ -93,6 +93,7 @@ export default function GroupsIndex({ company, groups, groupHeaders, filters, ap
             />
 
             <DataTable
+                name="groups"
                 rows={groups.data}
                 columns={columns}
                 href={(group) => `${path}/${group.id}`}
