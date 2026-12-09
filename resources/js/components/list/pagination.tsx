@@ -2,9 +2,10 @@ import { Link } from '@inertiajs/react';
 import { ChevronLeftIcon, ChevronRightIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
 
-import { Button } from '@/components/ui/button';
+import { buttonVariants } from '@/components/ui/button';
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
 import { pageButtons, pageRange } from '@/lib/list-query';
+import { cn } from '@/lib/utils';
 import type { NumberedPage } from '@/types/list';
 
 interface Props {
@@ -14,33 +15,48 @@ interface Props {
     label?: ReactNode;
 }
 
-/** Previous/Next buttons wrapping Inertia links, so paging stays client-side and keeps the filters. */
+interface PageLinkProps {
+    /** No URL: there is no such page, so it shows disabled and isn't a link. */
+    href: string | null;
+    variant?: 'outline' | 'secondary' | 'ghost';
+    className?: string;
+    'aria-label'?: string;
+    'aria-current'?: 'page';
+    children: ReactNode;
+}
+
+/** An Inertia link to another page of the list, styled as a button (paging is navigation, so it stays a link). */
+function PageLink({ href, variant = 'outline', className, children, ...aria }: PageLinkProps) {
+    const classes = cn(buttonVariants({ variant, size: 'sm' }), className);
+    if (href === null) {
+        return (
+            <span aria-disabled="true" className={cn(classes, 'pointer-events-none opacity-50')} {...aria}>
+                {children}
+            </span>
+        );
+    }
+    return (
+        <Link href={href} preserveState className={classes} {...aria}>
+            {children}
+        </Link>
+    );
+}
+
+/** Previous/Next as Inertia links styled like buttons, so paging stays client-side and keeps the filters. */
 export function Pagination({ prev, next, label }: Props) {
     if (!prev && !next) return null;
 
     return (
         <nav aria-label="Pagination" className="flex items-center justify-between gap-2 text-sm text-muted-foreground">
-            <Button
-                variant="outline"
-                size="sm"
-                disabled={!prev}
-                nativeButton={!prev}
-                render={prev ? <Link href={prev} preserveState /> : undefined}
-            >
+            <PageLink href={prev}>
                 <ChevronLeftIcon />
                 Previous
-            </Button>
+            </PageLink>
             {label && <span>{label}</span>}
-            <Button
-                variant="outline"
-                size="sm"
-                disabled={!next}
-                nativeButton={!next}
-                render={next ? <Link href={next} preserveState /> : undefined}
-            >
+            <PageLink href={next}>
                 Next
                 <ChevronRightIcon />
-            </Button>
+            </PageLink>
         </nav>
     );
 }
@@ -72,46 +88,32 @@ export function PageNumbers({ page, onPerPage }: PageNumbersProps) {
             <span aria-live="polite">{range}</span>
             {page.last_page > 1 && (
                 <div className="flex flex-wrap items-center gap-1">
-                    <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={!page.prev_page_url}
-                        nativeButton={!page.prev_page_url}
-                        render={page.prev_page_url ? <Link href={page.prev_page_url} preserveState /> : undefined}
-                    >
+                    <PageLink href={page.prev_page_url}>
                         <ChevronLeftIcon />
                         Previous
-                    </Button>
+                    </PageLink>
                     {pageButtons(page.links).map((button) =>
                         button.type === 'gap' ? (
                             <span key={button.key} className="px-1.5" aria-hidden="true">
                                 …
                             </span>
                         ) : (
-                            <Button
+                            <PageLink
                                 key={button.page}
+                                href={button.url}
                                 variant={button.active ? 'secondary' : 'ghost'}
-                                size="sm"
                                 className="min-w-8"
                                 aria-label={`Page ${button.page}`}
                                 aria-current={button.active ? 'page' : undefined}
-                                nativeButton={false}
-                                render={<Link href={button.url} preserveState />}
                             >
                                 {button.page}
-                            </Button>
+                            </PageLink>
                         ),
                     )}
-                    <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={!page.next_page_url}
-                        nativeButton={!page.next_page_url}
-                        render={page.next_page_url ? <Link href={page.next_page_url} preserveState /> : undefined}
-                    >
+                    <PageLink href={page.next_page_url}>
                         Next
                         <ChevronRightIcon />
-                    </Button>
+                    </PageLink>
                 </div>
             )}
             <label className="flex items-center gap-2">
