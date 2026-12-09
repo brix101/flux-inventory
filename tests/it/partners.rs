@@ -44,7 +44,6 @@ async fn a_contact_created_in_alpha_opens_in_beta_and_is_owned_by_alpha(app: App
         .json(with_changes(
             contact_form("Acme Trading"),
             json!({
-                "tax_id": "123-456-789 000",
                 "email": "  Sales@Acme.PH ",
                 "phone": "  ",
                 "address": "1 Rizal St\nManila",
@@ -54,7 +53,6 @@ async fn a_contact_created_in_alpha_opens_in_beta_and_is_owned_by_alpha(app: App
     let acme = find("Acme Trading").await?;
     response.assert_redirect_to(format!("/alpha/contacts/{}", acme.id));
     assert_eq!(acme.owner_company_id, s.alpha.id);
-    assert_eq!(acme.tax_id.as_deref(), Some("123-456-789 000"));
     assert_eq!(acme.email.as_deref(), Some("sales@acme.ph"));
     assert_eq!(acme.phone, None);
     assert_eq!(acme.address.as_deref(), Some("1 Rizal St\nManila"));
@@ -65,7 +63,6 @@ async fn a_contact_created_in_alpha_opens_in_beta_and_is_owned_by_alpha(app: App
     page.component("contacts/Form")
         .equals("partner.name", "Acme Trading")
         .equals("partner.ownerCompany.name", "Alpha")
-        .equals("partner.taxId", "123-456-789 000")
         .equals("partner.isCustomer", true)
         .equals("partner.usedBy", json!([]))
         .equals("settings.active", true)
@@ -164,10 +161,10 @@ async fn the_contact_form_is_validated(app: Application) -> laravel::Result<()> 
         .acting_as(&s.alpha_user)
         .json(with_changes(
             contact_form("Acme Trading"),
-            json!({ "is_customer": false, "email": "not-an-email", "tax_id": " -./ " }),
+            json!({ "is_customer": false, "email": "not-an-email" }),
         ))
         .await
-        .assert_invalid(&["email", "tax_id"]);
+        .assert_invalid(&["email"]);
     app.post("/alpha/contacts")
         .acting_as(&s.alpha_user)
         .json(with_changes(
@@ -178,21 +175,16 @@ async fn the_contact_form_is_validated(app: Application) -> laravel::Result<()> 
         .assert_invalid_messages(&[("is_customer", "Pick Customer, Supplier or both.")]);
     app.post("/alpha/contacts")
         .acting_as(&s.alpha_user)
-        .json(with_changes(contact_form("Acme Trading"), json!({ "tax_id": "12#45" })))
-        .await
-        .assert_invalid(&["tax_id"]);
-    app.post("/alpha/contacts")
-        .acting_as(&s.alpha_user)
         .json(with_changes(
             contact_form(&"n".repeat(256)),
             json!({
-                "tax_id": "1".repeat(33),
                 "phone": "1".repeat(51),
                 "address": "a".repeat(1001),
+                "description": "d".repeat(2001),
             }),
         ))
         .await
-        .assert_invalid(&["name", "tax_id", "phone", "address"]);
+        .assert_invalid(&["name", "phone", "address", "description"]);
     app.post("/alpha/contacts")
         .acting_as(&s.alpha_user)
         .json(contact_form(""))
@@ -204,50 +196,43 @@ async fn the_contact_form_is_validated(app: Application) -> laravel::Result<()> 
 }
 
 #[laravel::test]
-async fn a_duplicate_tax_id_or_email_is_refused_naming_the_contact(app: Application) -> laravel::Result<()> {
+async fn a_duplicate_email_is_refused_naming_the_contact(app: Application) -> laravel::Result<()> {
     let s = sales_managers().await?;
     app.post("/alpha/contacts")
         .acting_as(&s.alpha_user)
         .json(with_changes(
             contact_form("Acme Trading"),
-            json!({ "tax_id": "ab-123-456", "email": "sales@acme.ph" }),
+            json!({ "email": "sales@acme.ph" }),
         ))
         .await
         .assert_redirect();
     let acme = find("Acme Trading").await?;
 
-    // Other punctuation, spaces or letter case are the same tax id; another case the same email.
-    for tax_id in ["AB123456", "ab 123.456", "Ab/123/456"] {
-        app.post("/beta/contacts")
-            .acting_as(&s.beta_user)
-            .json(with_changes(contact_form("Copy"), json!({ "tax_id": tax_id })))
-            .await
-            .assert_invalid_messages(&[("tax_id", "Already used by Acme Trading.")]);
-    }
+    // Another letter case is the same email.
     app.post("/beta/contacts")
         .acting_as(&s.beta_user)
         .json(with_changes(contact_form("Copy"), json!({ "email": "SALES@Acme.ph" })))
         .await
         .assert_invalid_messages(&[("email", "Already used by Acme Trading.")]);
 
-    // Its own tax id, typed another way, is fine on its own page; so is the same name.
+    // Its own email, typed another way, is fine on its own page; so is the same name.
     let url = format!("/alpha/contacts/{}", acme.id);
     app.put(&url)
         .acting_as(&s.alpha_user)
         .json(contact_edit_form(
             &acme,
-            json!({ "tax_id": "AB 123 456", "email": "Sales@acme.ph" }),
+            json!({ "email": "Sales@acme.ph", "phone": "0917" }),
         ))
         .await
         .assert_redirect();
-    assert_eq!(find("Acme Trading").await?.tax_id.as_deref(), Some("AB 123 456"));
+    assert_eq!(find("Acme Trading").await?.phone.as_deref(), Some("0917"));
     app.post("/beta/contacts")
         .acting_as(&s.beta_user)
         .json(contact_form("Acme Trading"))
         .await
         .assert_redirect();
 
-    // An archived contact still holds both, and another contact can't take them in an edit.
+    // An archived contact still holds its email, and another contact can't take it in an edit.
     app.post(format!("{url}/archive"))
         .acting_as(&s.alpha_user)
         .json(json!({}))
@@ -261,15 +246,133 @@ async fn a_duplicate_tax_id_or_email_is_refused_naming_the_contact(app: Applicat
     let other = customer(&s.beta, "Other Trading").await?;
     app.put(format!("/beta/contacts/{}", other.id))
         .acting_as(&s.beta_user)
-        .json(contact_edit_form(&other, json!({ "tax_id": "ab123456" })))
+        .json(contact_edit_form(&other, json!({ "email": "SALES@acme.ph" })))
         .await
-        .assert_invalid_messages(&[("tax_id", "Already used by Acme Trading (archived).")]);
-    assert_eq!(Partner::find_or_fail(other.id).await?.tax_id, None);
+        .assert_invalid_messages(&[("email", "Already used by Acme Trading (archived).")]);
+    assert_eq!(Partner::find_or_fail(other.id).await?.email, None);
 
     Ok(())
 }
 
 // --- Shared details -----------------------------------------------------------------------
+
+#[laravel::test]
+async fn a_tax_id_from_a_page_left_open_is_ignored(app: Application) -> laravel::Result<()> {
+    let s = sales_managers().await?;
+
+    // A page loaded before the field was removed still sends it, even with a value the old rules
+    // refused; the save goes through without it.
+    for (name, tax_id) in [("Acme Trading", "123-456"), ("Bolt Works", "12#34")] {
+        app.post("/alpha/contacts")
+            .acting_as(&s.alpha_user)
+            .json(with_changes(contact_form(name), json!({ "tax_id": tax_id })))
+            .await
+            .assert_redirect();
+        let saved = find(name).await?;
+        app.put(format!("/alpha/contacts/{}", saved.id))
+            .acting_as(&s.alpha_user)
+            .json(contact_edit_form(&saved, json!({ "tax_id": tax_id, "phone": "0917" })))
+            .await
+            .assert_redirect();
+        assert_eq!(find(name).await?.phone.as_deref(), Some("0917"));
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_shared_description_is_trimmed_seen_in_every_company_and_logged(app: Application) -> laravel::Result<()> {
+    let s = sales_managers().await?;
+    app.post("/alpha/contacts")
+        .acting_as(&s.alpha_user)
+        .json(with_changes(
+            contact_form("Acme Trading"),
+            json!({ "description": "  Pays by cheque.\nCall first.  " }),
+        ))
+        .await
+        .assert_redirect();
+    let acme = find("Acme Trading").await?;
+    assert_eq!(acme.description.as_deref(), Some("Pays by cheque.\nCall first."));
+
+    // The same text from a second company, which edits it there.
+    let url = format!("/beta/contacts/{}", acme.id);
+    app.get(&url)
+        .acting_as(&s.beta_user)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("partner.description", "Pays by cheque.\nCall first.");
+    app.put(&url)
+        .acting_as(&s.beta_user)
+        .json(contact_edit_form(&acme, json!({ "description": "Pays by transfer." })))
+        .await
+        .assert_redirect();
+    let acme = find("Acme Trading").await?;
+    assert_eq!(acme.description.as_deref(), Some("Pays by transfer."));
+    app.get(format!("/alpha/contacts/{}", acme.id))
+        .acting_as(&s.alpha_user)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("partner.description", "Pays by transfer.");
+
+    // One History entry, made in Beta and listed for Alpha, the owner.
+    let change = entries("partner", acme.id).await?.pop().expect("an entry");
+    assert_eq!(change.event, "updated");
+    assert_eq!(
+        (change.company_id, change.owner_company_id),
+        (Some(s.beta.id), Some(s.alpha.id))
+    );
+    assert_eq!(change.changes.0.len(), 1);
+    assert_eq!(change.changes.0[0].field, "Description");
+    assert_eq!(change.changes.0[0].old.as_deref(), Some("Pays by cheque.\nCall first."));
+    assert_eq!(change.changes.0[0].new.as_deref(), Some("Pays by transfer."));
+
+    // Emptied: stored as nothing.
+    app.put(&url)
+        .acting_as(&s.beta_user)
+        .json(contact_edit_form(&acme, json!({ "description": "   " })))
+        .await
+        .assert_redirect();
+    assert_eq!(find("Acme Trading").await?.description, None);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_description_needs_partners_edit_and_at_most_2000_characters(app: Application) -> laravel::Result<()> {
+    let s = sales_managers().await?;
+    let acme = create!(Partner::factory().customer() {
+        name: "Acme Trading",
+        owner_company: &s.alpha,
+        description: Some("Keep me"),
+    })
+    .await?;
+    let url = format!("/beta/contacts/{}", acme.id);
+    // Sees the contact, but may not change the shared details.
+    let sales = member_in(&s.beta, "Sal Sales", "sal@sales.test", &["sales_own"]).await?;
+
+    app.put(&url)
+        .acting_as(&sales)
+        .json(contact_edit_form(&acme, json!({ "description": "Changed" })))
+        .await
+        .assert_forbidden();
+    app.put(&url)
+        .acting_as(&s.beta_user)
+        .json(contact_edit_form(&acme, json!({ "description": "d".repeat(2001) })))
+        .await
+        .assert_invalid(&["description"]);
+    assert_eq!(find("Acme Trading").await?.description.as_deref(), Some("Keep me"));
+
+    app.put(&url)
+        .acting_as(&s.beta_user)
+        .json(contact_edit_form(&acme, json!({ "description": "d".repeat(2000) })))
+        .await
+        .assert_redirect();
+    assert_eq!(find("Acme Trading").await?.description.map(|d| d.len()), Some(2000));
+
+    Ok(())
+}
 
 #[laravel::test]
 async fn renaming_needs_partners_edit_in_the_current_company(app: Application) -> laravel::Result<()> {

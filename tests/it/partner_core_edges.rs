@@ -49,39 +49,6 @@ async fn names(condition: db::Condition) -> laravel::Result<Vec<String>> {
 // --- Database guards ------------------------------------------------------------------------
 
 #[laravel::test]
-async fn a_tax_id_refuses_newlines_other_scripts_and_more_than_32_characters(_app: Application) -> laravel::Result<()> {
-    let s = two_companies().await?;
-
-    for tax_id in ["123\n456", "123\t456", "１２３４", "ñ123", &"1".repeat(33)] {
-        let created = create!(Partner::factory() { owner_company: &s.alpha, tax_id: Some(tax_id) }).await;
-        assert!(created.is_err(), "tax id {tax_id:?} was accepted");
-    }
-    create!(Partner::factory() { owner_company: &s.alpha, tax_id: Some("9".repeat(32)) }).await?;
-    // A single letter or digit is enough.
-    create!(Partner::factory() { owner_company: &s.alpha, tax_id: Some("/x/") }).await?;
-
-    Ok(())
-}
-
-#[laravel::test]
-async fn lowercase_letters_in_a_tax_id_clash_with_uppercase(_app: Application) -> laravel::Result<()> {
-    let s = two_companies().await?;
-    let acme =
-        create!(Partner::factory() { name: "Acme Trading", owner_company: &s.alpha, tax_id: Some("ab-12/c") }).await?;
-
-    let created = create!(Partner::factory() { owner_company: &s.beta, tax_id: Some("AB 12 C") }).await;
-    assert!(created.is_err_and(|error| db::is_unique_violation(&error)));
-
-    let duplicate = Partner::find_duplicate(Some("a.b.1.2.c"), None, None)
-        .await?
-        .expect("a clash");
-    assert_eq!(duplicate.partner.id, acme.id);
-    assert_eq!(duplicate.message(), "Already used by Acme Trading.");
-
-    Ok(())
-}
-
-#[laravel::test]
 async fn deleting_a_company_drops_its_settings_and_keeps_the_contact(_app: Application) -> laravel::Result<()> {
     let s = two_companies().await?;
     // A bare company: no groups or warehouse holding on to it.
@@ -132,7 +99,7 @@ async fn the_duplicate_check_skips_only_the_contact_itself(_app: Application) ->
     let acme = create!(Partner::factory() {
         name: "Acme Trading",
         owner_company: &s.alpha,
-        tax_id: Some("111-222-333"),
+        email: Some("sales@acme.ph"),
     })
     .await?;
     let bay = create!(Partner::factory() {
@@ -142,17 +109,18 @@ async fn the_duplicate_check_skips_only_the_contact_itself(_app: Application) ->
     })
     .await?;
 
-    // Saving Acme with Bayview's email: its own tax id is fine, the email isn't.
-    let clash = Partner::find_duplicate(Some("111222333"), Some("INFO@bayview.ph"), Some(acme.id))
+    // Saving Acme with Bayview's email clashes.
+    let clash = Partner::find_duplicate(Some("INFO@bayview.ph"), Some(acme.id))
         .await?
         .expect("Bayview's email");
     assert_eq!((clash.field, clash.partner.id), ("email", bay.id));
 
-    // Saving Bayview with Acme's tax id.
-    let clash = Partner::find_duplicate(Some("111 222 333"), Some("info@bayview.ph"), Some(bay.id))
-        .await?
-        .expect("Acme's tax id");
-    assert_eq!((clash.field, clash.partner.id), ("tax_id", acme.id));
+    // Bayview keeping its own email doesn't.
+    assert!(
+        Partner::find_duplicate(Some("info@bayview.ph"), Some(bay.id))
+            .await?
+            .is_none()
+    );
 
     Ok(())
 }
@@ -162,30 +130,18 @@ async fn the_duplicate_check_matches_whole_values_only(_app: Application) -> lar
     let s = two_companies().await?;
     create!(Partner::factory() {
         owner_company: &s.alpha,
-        tax_id: Some("123456"),
         email: Some("o'brien@acme.ph"),
     })
     .await?;
 
     // No prefix, wildcard or injection matching.
-    for (tax_id, email) in [
-        (Some("12345"), None),
-        (Some("1234567"), None),
-        (Some("1%"), None),
-        (None, Some("%@acme.ph")),
-        (None, Some("o_brien@acme.ph")),
-        (None, Some("' or '1'='1")),
-    ] {
+    for email in ["o'brien@acme", "%@acme.ph", "o_brien@acme.ph", "' or '1'='1"] {
         assert!(
-            Partner::find_duplicate(tax_id, email, None).await?.is_none(),
-            "{tax_id:?} {email:?} clashed"
+            Partner::find_duplicate(Some(email), None).await?.is_none(),
+            "{email:?} clashed"
         );
     }
-    assert!(
-        Partner::find_duplicate(None, Some("O'Brien@ACME.ph"), None)
-            .await?
-            .is_some()
-    );
+    assert!(Partner::find_duplicate(Some("O'Brien@ACME.ph"), None).await?.is_some());
 
     Ok(())
 }

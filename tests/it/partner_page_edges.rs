@@ -156,9 +156,9 @@ async fn a_save_without_changes_writes_no_entry(app: Application) -> laravel::Re
     let acme = create!(Partner::factory().customer() {
         name: "Acme Trading",
         owner_company: &s.alpha,
-        tax_id: Some("AB-123"),
         email: Some("sales@acme.ph"),
         address: Some("1 Rizal St\nManila"),
+        description: Some("Pays on time.\nCall first."),
     })
     .await?;
     let before = count_entries(&acme).await?;
@@ -541,7 +541,7 @@ async fn a_supplier_create_is_refused_before_the_duplicate_check(app: Applicatio
     create!(Partner::factory().supplier() {
         name: "Secret Supplier",
         owner_company: &s.alpha,
-        tax_id: Some("999-111"),
+        email: Some("orders@secret.test"),
     })
     .await?;
     let sales = member_in(&s.alpha, "Sal Sales", "sal@page.test", &["sales_own"]).await?;
@@ -551,7 +551,7 @@ async fn a_supplier_create_is_refused_before_the_duplicate_check(app: Applicatio
         .acting_as(&sales)
         .json(with_changes(
             contact_form("Probe"),
-            json!({ "is_customer": false, "is_supplier": true, "tax_id": "999111" }),
+            json!({ "is_customer": false, "is_supplier": true, "email": "ORDERS@secret.test" }),
         ))
         .await
         .assert_forbidden();
@@ -648,9 +648,9 @@ async fn an_edit_trims_and_lowercases_the_email_and_clears_blanks(app: Applicati
     let acme = create!(Partner::factory().customer() {
         name: "Acme Trading",
         owner_company: &s.alpha,
-        tax_id: Some("AB-1"),
         phone: Some("123"),
         address: Some("Somewhere"),
+        description: Some("Old note"),
     })
     .await?;
 
@@ -658,15 +658,15 @@ async fn an_edit_trims_and_lowercases_the_email_and_clears_blanks(app: Applicati
         .acting_as(&s.alpha_user)
         .json(contact_edit_form(
             &acme,
-            json!({ "email": "  Info@Acme.PH  ", "tax_id": "  ", "phone": "", "address": "  " }),
+            json!({ "email": "  Info@Acme.PH  ", "phone": "", "address": "  ", "description": " \n " }),
         ))
         .await
         .assert_redirect();
     let acme = reload(&acme).await?;
     assert_eq!(acme.email.as_deref(), Some("info@acme.ph"));
-    assert_eq!(acme.tax_id, None);
     assert_eq!(acme.phone, None);
     assert_eq!(acme.address, None);
+    assert_eq!(acme.description, None);
 
     Ok(())
 }
@@ -680,9 +680,9 @@ async fn the_longest_values_fit_even_in_other_scripts(app: Application) -> larav
         .json(with_changes(
             contact_form(&"ñ".repeat(255)),
             json!({
-                "tax_id": "A".repeat(32),
                 "phone": "9".repeat(50),
                 "address": "é".repeat(1000),
+                "description": "é".repeat(2000),
                 "email": format!("{}@acme.ph", "a".repeat(60)),
             }),
         ))
@@ -691,6 +691,7 @@ async fn the_longest_values_fit_even_in_other_scripts(app: Application) -> larav
     let saved = Partner::query().first_or_fail().await?;
     assert_eq!(saved.name.chars().count(), 255);
     assert_eq!(saved.address.as_deref().map(|a| a.chars().count()), Some(1000));
+    assert_eq!(saved.description.as_deref().map(|d| d.chars().count()), Some(2000));
 
     Ok(())
 }
@@ -702,7 +703,7 @@ async fn wrong_types_are_refused(app: Application) -> laravel::Result<()> {
     for (field, value) in [
         ("name", json!(["Acme"])),
         ("is_customer", json!(["yes"])),
-        ("tax_id", json!({ "a": 1 })),
+        ("description", json!({ "a": 1 })),
     ] {
         let response = app
             .post("/alpha/contacts")
@@ -737,12 +738,11 @@ async fn wrong_types_are_refused(app: Application) -> laravel::Result<()> {
 }
 
 #[laravel::test]
-async fn a_tax_id_clash_on_edit_names_the_active_contact(app: Application) -> laravel::Result<()> {
+async fn an_email_clash_on_edit_names_the_active_contact(app: Application) -> laravel::Result<()> {
     let s = sales_managers().await?;
     create!(Partner::factory().customer() {
         name: "Acme Trading",
         owner_company: &s.alpha,
-        tax_id: Some("123-456-789-000"),
         email: Some("sales@acme.ph"),
     })
     .await?;
@@ -751,16 +751,10 @@ async fn a_tax_id_clash_on_edit_names_the_active_contact(app: Application) -> la
 
     app.put(&url)
         .acting_as(&s.beta_user)
-        .json(contact_edit_form(&other, json!({ "tax_id": "123 456.789/000" })))
-        .await
-        .assert_invalid_messages(&[("tax_id", "Already used by Acme Trading.")]);
-    app.put(&url)
-        .acting_as(&s.beta_user)
         .json(contact_edit_form(&other, json!({ "email": " SALES@acme.PH " })))
         .await
         .assert_invalid_messages(&[("email", "Already used by Acme Trading.")]);
     let other = reload(&other).await?;
-    assert_eq!(other.tax_id, None);
     assert_eq!(other.email, None);
 
     Ok(())
@@ -905,7 +899,7 @@ async fn a_role_change_is_refused_before_the_duplicate_check(app: Application) -
     create!(Partner::factory().supplier() {
         name: "Secret Supplier",
         owner_company: &s.alpha,
-        tax_id: Some("999-111"),
+        email: Some("orders@secret.test"),
     })
     .await?;
     let acme = customer(&s.alpha, "Acme Trading").await?;
@@ -917,7 +911,7 @@ async fn a_role_change_is_refused_before_the_duplicate_check(app: Application) -
         .acting_as(&sales)
         .json(contact_edit_form(
             &acme,
-            json!({ "is_supplier": true, "tax_id": "999111" }),
+            json!({ "is_supplier": true, "email": "ORDERS@secret.test" }),
         ))
         .await
         .assert_forbidden();
@@ -1139,7 +1133,6 @@ async fn a_duplicate_the_user_may_not_see_is_not_named(app: Application) -> lara
         name: "Secret Supplier",
         owner_company: &s.alpha,
         email: Some("orders@secret.test"),
-        tax_id: Some("999-111"),
     })
     .await?;
     // customers:create and customers:view, no suppliers:view.
@@ -1152,14 +1145,6 @@ async fn a_duplicate_the_user_may_not_see_is_not_named(app: Application) -> lara
     )
     .await?;
 
-    app.post("/alpha/contacts")
-        .acting_as(&sales)
-        .json(with_changes(
-            contact_form("New Customer"),
-            json!({ "email": "ORDERS@secret.test", "tax_id": "999111" }),
-        ))
-        .await
-        .assert_invalid_messages(&[("tax_id", "Already used by another contact.")]);
     app.post("/alpha/contacts")
         .acting_as(&sales)
         .json(with_changes(

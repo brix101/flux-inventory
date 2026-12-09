@@ -17,12 +17,13 @@ use crate::models::{Company, User};
 pub struct Partner {
     pub id: i64,
     pub name: String,
-    /// As typed; [`Partner::find_duplicate`] compares letters and digits only.
-    pub tax_id: Option<String>,
     /// In lowercase ([`Partner::normalize_email`]).
     pub email: Option<String>,
     pub phone: Option<String>,
     pub address: Option<String>,
+    /// A note about the contact as a whole, the same for every company (each company's own
+    /// notes are [`CompanyPartner::notes`]).
+    pub description: Option<String>,
     #[default]
     pub is_customer: bool,
     #[default]
@@ -143,10 +144,10 @@ impl ViewableRoles {
     }
 }
 
-/// Another contact already holding a tax id or email ([`Partner::find_duplicate`]).
+/// Another contact already holding an email ([`Partner::find_duplicate`]).
 #[derive(Debug)]
 pub struct Duplicate {
-    /// `tax_id` or `email`: the form field the clash is shown on.
+    /// `email`: the form field the clash is shown on.
     pub field: &'static str,
     pub partner: Partner,
 }
@@ -184,43 +185,15 @@ impl Partner {
         roles
     }
 
-    /// A tax id the way clashes are found: letters and digits only, in uppercase
-    /// ("123-456.789 000" and "123456789000" are the same), as the `partners_tax_id_unique` index
-    /// keys it.
-    pub fn tax_id_key(tax_id: &str) -> String {
-        tax_id
-            .chars()
-            .filter(char::is_ascii_alphanumeric)
-            .map(|c| c.to_ascii_uppercase())
-            .collect()
-    }
-
     /// An email the way it's stored: trimmed, in lowercase.
     pub fn normalize_email(email: &str) -> String {
         email.trim().to_lowercase()
     }
 
-    /// The contact, other than `except`, that already holds this tax id or email, archived
-    /// contacts included; the tax id is checked first. Use the same check in
-    /// `unique::explain_unique_violation` for a save that races another.
-    pub async fn find_duplicate(
-        tax_id: Option<&str>,
-        email: Option<&str>,
-        except: Option<i64>,
-    ) -> laravel::Result<Option<Duplicate>> {
-        if let Some(tax_id) = tax_id.filter(|tax_id| !Partner::tax_id_key(tax_id).is_empty()) {
-            // The same expression as the `partners_tax_id_unique` index, so the index answers it.
-            let clash = db::raw!(
-                "upper(regexp_replace(tax_id, '[^A-Za-z0-9]', '', 'g')) \
-                 = upper(regexp_replace({tax_id}, '[^A-Za-z0-9]', '', 'g'))"
-            );
-            if let Some(partner) = Partner::other_than(except).filter(clash).first().await? {
-                return Ok(Some(Duplicate {
-                    field: "tax_id",
-                    partner,
-                }));
-            }
-        }
+    /// The contact, other than `except`, that already holds this email, archived contacts
+    /// included. Use the same check in `unique::explain_unique_violation` for a save that races
+    /// another.
+    pub async fn find_duplicate(email: Option<&str>, except: Option<i64>) -> laravel::Result<Option<Duplicate>> {
         if let Some(email) = email.map(Partner::normalize_email).filter(|email| !email.is_empty()) {
             let clash = db::raw!("lower(email) = {email}");
             if let Some(partner) = Partner::other_than(except).filter(clash).first().await? {
@@ -264,10 +237,10 @@ impl Partner {
 impl Audited for Partner {
     const TRACKED: &'static [(&'static str, &'static str)] = &[
         ("name", "Name"),
-        ("tax_id", "Tax ID"),
         ("email", "Email"),
         ("phone", "Phone"),
         ("address", "Address"),
+        ("description", "Description"),
         ("is_customer", "Customer"),
         ("is_supplier", "Supplier"),
         ("active", "Active"),
@@ -301,7 +274,7 @@ impl Audited for Partner {
 pub struct PartnerFactory;
 
 impl PartnerFactory {
-    /// A customer with a numbered company name, no tax id and no email (so contacts never clash
+    /// A customer with a numbered company name, no email (so contacts never clash
     /// by chance).
     fn definition(fake: &mut Faker) -> impl IntoCreate<Partner> {
         let number = fake.unique().number(1..=999_999);
@@ -449,13 +422,6 @@ impl CompanyPartnerFactory {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_tax_id_key_keeps_letters_and_digits_in_uppercase() {
-        assert_eq!(Partner::tax_id_key("123-456.789 000"), "123456789000");
-        assert_eq!(Partner::tax_id_key("ab/12 c"), "AB12C");
-        assert_eq!(Partner::tax_id_key(" - . / "), "");
-    }
 
     #[test]
     fn an_email_is_stored_trimmed_in_lowercase() {

@@ -22,17 +22,11 @@ async fn contact_managers() -> laravel::Result<TwoCompanies> {
     Ok(s)
 }
 
-/// Sets the shared tax id, email and phone, as a save through the model.
-async fn with_details(
-    partner: Partner,
-    tax_id: Option<&str>,
-    email: Option<&str>,
-    phone: Option<&str>,
-) -> laravel::Result<Partner> {
+/// Sets the shared email and phone, as a save through the model.
+async fn with_details(partner: Partner, email: Option<&str>, phone: Option<&str>) -> laravel::Result<Partner> {
     let mut partner = partner;
     app::audit::transaction(async || {
         update!(partner {
-            tax_id: tax_id,
             email: email,
             phone: phone
         })
@@ -154,24 +148,12 @@ fn cell(rows: &[Vec<Data>], name: &str, header: &str) -> Data {
 // --- The list ------------------------------------------------------------------------------
 
 #[laravel::test]
-async fn the_list_searches_name_tax_id_email_and_phone(app: Application) -> laravel::Result<()> {
+async fn the_list_searches_name_email_and_phone(app: Application) -> laravel::Result<()> {
     let s = contact_managers().await?;
     let acme = customer(&s.alpha, "Acme Trading").await?;
-    with_details(
-        acme,
-        Some("123-456-789 000"),
-        Some("sales@acme.ph"),
-        Some("+63 2 8123 4567"),
-    )
-    .await?;
+    with_details(acme, Some("sales@acme.ph"), Some("+63 2 8123 4567")).await?;
     let bolts = supplier(&s.beta, "Bolt Works").await?;
-    with_details(
-        bolts,
-        Some("987.654.321"),
-        Some("orders@boltworks.com"),
-        Some("0917 555 0101"),
-    )
-    .await?;
+    with_details(bolts, Some("orders@boltworks.com"), Some("0917 555 0101")).await?;
 
     let user = &s.alpha_user;
     assert_eq!(
@@ -181,15 +163,6 @@ async fn the_list_searches_name_tax_id_email_and_phone(app: Application) -> lara
     assert_eq!(
         listed(&app, user, "/alpha/contacts?search=acme").await,
         ["Acme Trading"]
-    );
-    // The tax id ignores punctuation either way.
-    assert_eq!(
-        listed(&app, user, "/alpha/contacts?search=123456789000").await,
-        ["Acme Trading"]
-    );
-    assert_eq!(
-        listed(&app, user, "/alpha/contacts?search=987-654").await,
-        ["Bolt Works"]
     );
     assert_eq!(
         listed(&app, user, "/alpha/contacts?search=ORDERS@").await,
@@ -215,10 +188,10 @@ async fn the_list_searches_name_tax_id_email_and_phone(app: Application) -> lara
 }
 
 #[laravel::test]
-async fn rows_carry_roles_tax_id_email_phone_owner_and_status(app: Application) -> laravel::Result<()> {
+async fn rows_carry_roles_email_phone_owner_and_status(app: Application) -> laravel::Result<()> {
     let s = contact_managers().await?;
     let acme = customer_and_supplier(&s.beta, "Acme Trading").await?;
-    let acme = with_details(acme, Some("123-456"), Some("sales@acme.ph"), Some("0917")).await?;
+    let acme = with_details(acme, Some("sales@acme.ph"), Some("0917")).await?;
 
     let props = page(&app, &s.alpha_user, "/alpha/contacts").await;
     assert_eq!(
@@ -227,7 +200,6 @@ async fn rows_carry_roles_tax_id_email_phone_owner_and_status(app: Application) 
             "id": acme.id,
             "name": "Acme Trading",
             "roles": ["customer", "supplier"],
-            "taxId": "123-456",
             "email": "sales@acme.ph",
             "phone": "0917",
             "owner": "Beta",
@@ -273,7 +245,7 @@ async fn a_sales_user_never_sees_a_supplier_only_contact(app: Application) -> la
     let sales = member_in(&s.alpha, "Sal Sales", "sal@sales.test", &["sales_manager"]).await?;
     customer(&s.alpha, "Acme Trading").await?;
     let bolts = supplier(&s.alpha, "Bolt Works").await?;
-    with_details(bolts, Some("BW-1"), Some("orders@boltworks.com"), None).await?;
+    with_details(bolts, Some("orders@boltworks.com"), None).await?;
     customer_and_supplier(&s.alpha, "Cebu Hardware").await?;
 
     assert_eq!(
@@ -295,7 +267,6 @@ async fn a_sales_user_never_sees_a_supplier_only_contact(app: Application) -> la
     );
 
     assert!(found(&app, &sales, "alpha", "bolt").await.is_empty());
-    assert!(found(&app, &sales, "alpha", "BW-1").await.is_empty());
     assert!(found(&app, &sales, "alpha", "orders@boltworks.com").await.is_empty());
     assert_eq!(
         found(&app, &sales, "alpha", "").await,
@@ -398,7 +369,7 @@ async fn the_list_sorts_by_name_and_pages_by_25_50_or_100(app: Application) -> l
     }
     // An unknown sort falls back to name.
     assert_eq!(
-        listed(&app, user, "/alpha/contacts?sort=tax_id")
+        listed(&app, user, "/alpha/contacts?sort=email")
             .await
             .first()
             .map(String::as_str),
@@ -475,7 +446,15 @@ async fn the_export_has_the_pages_rows_in_the_pages_order(app: Application) -> l
 async fn the_export_carries_this_companys_terms_and_notes_only(_app: Application) -> laravel::Result<()> {
     let s = contact_managers().await?;
     let acme = customer_and_supplier(&s.beta, "Acme Trading").await?;
-    let acme = with_details(acme, Some("123-456"), Some("sales@acme.ph"), Some("0917")).await?;
+    let mut acme = with_details(acme, Some("sales@acme.ph"), Some("0917")).await?;
+    app::audit::transaction(async || {
+        update!(acme {
+            description: "Pays by cheque.\nCall first."
+        })
+        .await?;
+        Ok(())
+    })
+    .await?;
     set_terms(&s.alpha, &acme, Some(30), Some(15)).await?;
     set_notes(&s.alpha, &acme, "Alpha's note").await?;
     set_terms(&s.beta, &acme, Some(60), None).await?;
@@ -490,10 +469,10 @@ async fn the_export_carries_this_companys_terms_and_notes_only(_app: Application
             "Name",
             "Customer",
             "Supplier",
-            "Tax ID",
             "Email",
             "Phone",
             "Address",
+            "Description",
             "Owner",
             "Customer terms (days)",
             "Supplier terms (days)",
@@ -504,7 +483,6 @@ async fn the_export_carries_this_companys_terms_and_notes_only(_app: Application
     assert_eq!(first_column(&rows), ["Acme Trading", "Bolt Works"]);
     assert_eq!(cell(&rows, "Acme Trading", "Customer"), Data::String("Yes".into()));
     assert_eq!(cell(&rows, "Acme Trading", "Supplier"), Data::String("Yes".into()));
-    assert_eq!(cell(&rows, "Acme Trading", "Tax ID"), Data::String("123-456".into()));
     assert_eq!(cell(&rows, "Acme Trading", "Owner"), Data::String("Beta".into()));
     assert_eq!(cell(&rows, "Acme Trading", "Customer terms (days)"), Data::Float(30.0));
     assert_eq!(cell(&rows, "Acme Trading", "Supplier terms (days)"), Data::Float(15.0));
@@ -516,6 +494,12 @@ async fn the_export_carries_this_companys_terms_and_notes_only(_app: Application
     assert_eq!(cell(&rows, "Bolt Works", "Status"), Data::String("Active".into()));
     assert_eq!(cell(&rows, "Bolt Works", "Supplier"), Data::String("No".into()));
     assert_eq!(cell(&rows, "Bolt Works", "Notes"), Data::Empty);
+    // The shared description, the same in every company's file.
+    assert_eq!(
+        cell(&rows, "Acme Trading", "Description"),
+        Data::String("Pays by cheque.\nCall first.".into())
+    );
+    assert_eq!(cell(&rows, "Bolt Works", "Description"), Data::Empty);
     let text = format!("{rows:?}");
     assert!(!text.contains("Beta's secret"), "Beta's notes never reach Alpha's file");
     assert!(!text.contains("60"), "Beta's terms never reach Alpha's file");
@@ -611,21 +595,19 @@ async fn the_export_is_refused_without_data_export_or_a_view_permission(app: App
 // --- The search ----------------------------------------------------------------------------
 
 #[laravel::test]
-async fn search_finds_name_tax_id_and_email_with_an_exact_match_first(app: Application) -> laravel::Result<()> {
+async fn search_finds_name_and_email_with_an_exact_match_first(app: Application) -> laravel::Result<()> {
     let s = contact_managers().await?;
     let acme = customer(&s.alpha, "Acme Trading").await?;
-    let acme = with_details(acme, Some("123-456-789 000"), Some("sales@acme.ph"), None).await?;
+    let acme = with_details(acme, Some("sales@acme.ph"), None).await?;
     let early = customer(&s.alpha, "Aardvark 123456789000 Imports").await?;
-    with_details(early, None, Some("aardvark@sales.ph"), None).await?;
-    let mail = customer(&s.alpha, "Abaca sales@acme.ph Mills").await?;
-    with_details(mail, Some("555"), None, None).await?;
+    with_details(early, Some("aardvark@sales.ph"), None).await?;
+    customer(&s.alpha, "Abaca sales@acme.ph Mills").await?;
 
     let user = &s.alpha_user;
     assert_eq!(
         found(&app, user, "alpha", "123456789000").await,
-        ["Acme Trading", "Aardvark 123456789000 Imports"]
+        ["Aardvark 123456789000 Imports"]
     );
-    assert_eq!(found(&app, user, "alpha", "123.456").await, ["Acme Trading"]);
     assert_eq!(
         found(&app, user, "alpha", "SALES@ACME.PH").await,
         ["Acme Trading", "Abaca sales@acme.ph Mills"]
@@ -643,10 +625,10 @@ async fn search_finds_name_tax_id_and_email_with_an_exact_match_first(app: Appli
         ]
     );
 
-    // The option the picker reads: id, name, and the tax id (else the email) as the second line.
+    // The option the picker reads: id, name, and the email as the second line.
     assert_eq!(
         search(&app, user, "/alpha/contacts/search?q=acme%20trading").await,
-        [json!({ "value": acme.id, "label": "Acme Trading", "description": "123-456-789 000" })]
+        [json!({ "value": acme.id, "label": "Acme Trading", "description": "sales@acme.ph" })]
     );
 
     Ok(())

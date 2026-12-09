@@ -91,7 +91,7 @@ pub async fn product(owner: &Company, name: &str, sku: &str) -> laravel::Result<
 }
 
 /// A contact owned by `owner` that is only a customer, with a fixed name so tests can assert on
-/// it, and no tax id or email.
+/// it, and no email.
 pub async fn customer(owner: &Company, name: &str) -> laravel::Result<Partner> {
     create!(Partner::factory().customer() { name: name, owner_company: owner }).await
 }
@@ -168,10 +168,10 @@ pub async fn sales_managers() -> laravel::Result<TwoCompanies> {
 pub fn contact_form(name: &str) -> Value {
     json!({
         "name": name,
-        "tax_id": null,
         "email": null,
         "phone": null,
         "address": null,
+        "description": null,
         "is_customer": true,
         "is_supplier": false,
     })
@@ -190,10 +190,10 @@ pub fn contact_edit_form(partner: &Partner, changes: Value) -> Value {
     with_changes(
         json!({
             "name": partner.name,
-            "tax_id": partner.tax_id,
             "email": partner.email,
             "phone": partner.phone,
             "address": partner.address,
+            "description": partner.description,
             "is_customer": partner.is_customer,
             "is_supplier": partner.is_supplier,
             "owner_company_id": partner.owner_company_id,

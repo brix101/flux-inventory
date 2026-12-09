@@ -1,4 +1,5 @@
-//! Contacts: the shared details every company sees (name, tax id, email, phone, address, roles).
+//! Contacts: the shared details every company sees (name, email, phone, address, description,
+//! roles).
 //! This company's terms and notes are `partner_settings`; archiving is `partner_archives`.
 
 use std::collections::HashMap;
@@ -23,14 +24,6 @@ use crate::unique::explain_unique_violation;
 pub struct PartnerForm {
     #[validate(required, max_length(255))]
     name: String,
-    #[validate(
-        max_length(32),
-        regex(r"\A[A-Za-z0-9 ./-]*[A-Za-z0-9][A-Za-z0-9 ./-]*\z").message(
-            "The tax ID may only contain letters, digits, spaces, - . and /, with at least one letter or digit."
-        ),
-        label = "tax ID"
-    )]
-    tax_id: Option<String>,
     #[transform(lowercase)]
     #[validate(max_length(255), email)]
     email: Option<String>,
@@ -38,6 +31,8 @@ pub struct PartnerForm {
     phone: Option<String>,
     #[validate(max_length(1000))]
     address: Option<String>,
+    #[validate(max_length(2000))]
+    description: Option<String>,
     #[serde(default)]
     is_customer: bool,
     #[serde(default)]
@@ -87,10 +82,10 @@ pub struct NewPartner {
 struct PartnerDetail {
     id: i64,
     name: String,
-    tax_id: Option<String>,
     email: Option<String>,
     phone: Option<String>,
     address: Option<String>,
+    description: Option<String>,
     is_customer: bool,
     is_supplier: bool,
     active: bool,
@@ -115,10 +110,10 @@ impl PartnerDetail {
         Ok(PartnerDetail {
             id: partner.id,
             name: partner.name.clone(),
-            tax_id: partner.tax_id.clone(),
             email: partner.email.clone(),
             phone: partner.phone.clone(),
             address: partner.address.clone(),
+            description: partner.description.clone(),
             is_customer: partner.is_customer,
             is_supplier: partner.is_supplier,
             active: partner.active,
@@ -242,7 +237,6 @@ pub(crate) struct PartnerRow {
     id: i64,
     name: String,
     roles: Vec<PartnerRole>,
-    tax_id: Option<String>,
     email: Option<String>,
     phone: Option<String>,
     /// The owning company's name.
@@ -346,19 +340,9 @@ pub(crate) fn query(company: &Company, filters: &PartnerFilters, viewable: Viewa
     ordered.order_by(Partner::name).order_by(Partner::id)
 }
 
-/// A condition on `partners`: the name or email contains `term`, or the tax id does ignoring
-/// case, spaces and punctuation ("123456789000" finds "123-456-789 000").
+/// A condition on `partners`: the name or email contains `term`.
 pub(crate) fn matching(term: &str) -> Condition {
-    let by_text = Partner::name.contains(term) | Partner::email.contains(term);
-    let key = Partner::tax_id_key(term);
-    if key.is_empty() {
-        return by_text;
-    }
-    // Only letters and digits, so no LIKE wildcards.
-    let pattern = format!("%{key}%");
-    let by_tax_id: Condition =
-        db::raw!("upper(regexp_replace(partners.tax_id, '[^A-Za-z0-9]', '', 'g')) like {pattern}").into();
-    by_text | by_tax_id
+    Partner::name.contains(term) | Partner::email.contains(term)
 }
 
 /// What the rows need besides the contacts: this company's settings rows and the owners' names.
@@ -412,7 +396,6 @@ impl Rows {
             status: self.status(&partner),
             id: partner.id,
             name: partner.name,
-            tax_id: partner.tax_id,
             email: partner.email,
             phone: partner.phone,
         }
@@ -490,10 +473,10 @@ pub async fn store(
     let saved = audit::transaction(async || {
         create!(Partner {
             name: &form.name,
-            tax_id: form.tax_id.as_deref(),
             email: form.email.as_deref(),
             phone: form.phone.as_deref(),
             address: form.address.as_deref(),
+            description: form.description.as_deref(),
             is_customer: form.is_customer,
             is_supplier: form.is_supplier,
             owner_company_id: company.id,
@@ -575,15 +558,15 @@ pub async fn update(
         for (role, flipped) in flips {
             laravel::abort_if(flipped && !can_create.allows(role), 403)?;
         }
-        // After the role check: refused there, nobody learns which contact holds a tax id.
+        // After the role check: refused there, nobody learns which contact holds an email.
         check(&form, Some(partner_id), &user, &company).await?;
         let owner_company_id = requested_owner.unwrap_or(partner.owner_company_id);
         update!(partner {
             name: &form.name,
-            tax_id: form.tax_id.as_deref(),
             email: form.email.as_deref(),
             phone: form.phone.as_deref(),
             address: form.address.as_deref(),
+            description: form.description.as_deref(),
             is_customer: form.is_customer,
             is_supplier: form.is_supplier,
             owner_company_id: owner_company_id,
@@ -619,7 +602,7 @@ async fn check(form: &PartnerForm, except: Option<i64>, user: &User, company: &C
     if !form.is_customer && !form.is_supplier {
         errors.add("is_customer", "Pick Customer, Supplier or both.");
     }
-    if let Some(duplicate) = Partner::find_duplicate(form.tax_id.as_deref(), form.email.as_deref(), except).await? {
+    if let Some(duplicate) = Partner::find_duplicate(form.email.as_deref(), except).await? {
         errors.add(duplicate.field, duplicate.message_for(user, company).await?);
     }
     if !errors.is_empty() {

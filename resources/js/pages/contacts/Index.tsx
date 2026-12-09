@@ -78,12 +78,6 @@ export default function ContactsIndex({ company, partners, filters, roles, canCr
                 </span>
             ),
         },
-        {
-            key: 'taxId',
-            label: 'Tax ID',
-            className: 'font-mono text-xs',
-            cell: (partner) => partner.taxId ?? <Muted>None</Muted>,
-        },
         { key: 'email', label: 'Email', cell: (partner) => partner.email ?? <Muted>None</Muted> },
         { key: 'phone', label: 'Phone', cell: (partner) => partner.phone ?? <Muted>None</Muted> },
         { key: 'owner', label: 'Owner', cell: (partner) => partner.owner },
@@ -125,7 +119,7 @@ export default function ContactsIndex({ company, partners, filters, roles, canCr
                 query={filters}
                 onChange={change}
                 filters={filterDefinitions}
-                searchPlaceholder="Search name, tax ID, email or phone"
+                searchPlaceholder="Search name, email or phone"
             />
 
             <DataTable

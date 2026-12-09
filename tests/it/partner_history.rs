@@ -98,39 +98,6 @@ async fn a_contact_is_a_customer_a_supplier_or_both(_app: Application) -> larave
 }
 
 #[laravel::test]
-async fn a_tax_id_is_letters_digits_and_a_little_punctuation(_app: Application) -> laravel::Result<()> {
-    let s = two_companies().await?;
-
-    for tax_id in ["---", " ", "12#34", "123_456"] {
-        let created = create!(Partner::factory() { owner_company: &s.alpha, tax_id: Some(tax_id) }).await;
-        assert!(
-            created.is_err_and(|error| db::is_check_violation(&error)),
-            "tax id {tax_id:?} was accepted"
-        );
-    }
-    create!(Partner::factory() { owner_company: &s.alpha, tax_id: Some("123-456.789/000 A") }).await?;
-
-    Ok(())
-}
-
-#[laravel::test]
-async fn tax_ids_clash_ignoring_case_spaces_and_punctuation(_app: Application) -> laravel::Result<()> {
-    let s = two_companies().await?;
-    create!(Partner::factory() { owner_company: &s.alpha, tax_id: Some("123-456-789-000a") }).await?;
-
-    for tax_id in ["123456789000A", "123 456 789 000 a", "123.456/789-000A"] {
-        let created = create!(Partner::factory() { owner_company: &s.beta, tax_id: Some(tax_id) }).await;
-        assert!(
-            created.is_err_and(|error| db::is_unique_violation(&error)),
-            "tax id {tax_id:?} was accepted"
-        );
-    }
-    create!(Partner::factory() { owner_company: &s.beta, tax_id: Some("123-456-789-001A") }).await?;
-
-    Ok(())
-}
-
-#[laravel::test]
 async fn emails_clash_ignoring_case(_app: Application) -> laravel::Result<()> {
     let s = two_companies().await?;
     create!(Partner::factory() { owner_company: &s.alpha, email: Some("sales@acme.ph") }).await?;
@@ -142,14 +109,13 @@ async fn emails_clash_ignoring_case(_app: Application) -> laravel::Result<()> {
 }
 
 #[laravel::test]
-async fn empty_tax_ids_and_emails_never_clash_and_names_may_repeat(_app: Application) -> laravel::Result<()> {
+async fn empty_emails_never_clash_and_names_may_repeat(_app: Application) -> laravel::Result<()> {
     let s = two_companies().await?;
 
     for _ in 0..2 {
         create!(Partner::factory() {
             name: "Acme Trading",
             owner_company: &s.alpha,
-            tax_id: None::<String>,
             email: None::<String>,
         })
         .await?;
@@ -166,49 +132,35 @@ async fn empty_tax_ids_and_emails_never_clash_and_names_may_repeat(_app: Applica
 }
 
 #[laravel::test]
-async fn an_archived_contact_still_holds_its_tax_id_and_email(_app: Application) -> laravel::Result<()> {
+async fn an_archived_contact_still_holds_its_email(_app: Application) -> laravel::Result<()> {
     let s = two_companies().await?;
     let acme = create!(Partner::factory() {
         name: "Acme Trading",
         owner_company: &s.alpha,
-        tax_id: Some("123-456-789-000"),
         email: Some("sales@acme.ph"),
         active: false,
     })
     .await?;
 
-    let by_tax_id = create!(Partner::factory() { owner_company: &s.beta, tax_id: Some("123456789000") }).await;
-    assert!(by_tax_id.is_err_and(|error| db::is_unique_violation(&error)));
     let by_email = create!(Partner::factory() { owner_company: &s.beta, email: Some("SALES@acme.ph") }).await;
     assert!(by_email.is_err_and(|error| db::is_unique_violation(&error)));
 
-    // The check the forms run finds the same clashes first, and names the contact.
-    let duplicate = Partner::find_duplicate(Some("123 456 789 000"), None, None)
-        .await?
-        .expect("a tax id clash");
-    assert_eq!(duplicate.field, "tax_id");
-    assert_eq!(duplicate.partner.id, acme.id);
-    assert_eq!(duplicate.message(), "Already used by Acme Trading (archived).");
-
-    let duplicate = Partner::find_duplicate(None, Some(" Sales@Acme.PH "), None)
+    // The check the forms run finds the same clash first, and names the contact.
+    let duplicate = Partner::find_duplicate(Some(" Sales@Acme.PH "), None)
         .await?
         .expect("an email clash");
     assert_eq!(duplicate.field, "email");
+    assert_eq!(duplicate.partner.id, acme.id);
+    assert_eq!(duplicate.message(), "Already used by Acme Trading (archived).");
 
-    // The tax id is checked first; the contact itself never clashes with its own values.
-    let both = Partner::find_duplicate(Some("123456789000"), Some("sales@acme.ph"), None).await?;
-    assert_eq!(both.map(|duplicate| duplicate.field), Some("tax_id"));
+    // The contact itself never clashes with its own email.
     assert!(
-        Partner::find_duplicate(Some("123456789000"), Some("sales@acme.ph"), Some(acme.id))
+        Partner::find_duplicate(Some("sales@acme.ph"), Some(acme.id))
             .await?
             .is_none()
     );
-    assert!(
-        Partner::find_duplicate(Some("999"), Some("other@acme.ph"), None)
-            .await?
-            .is_none()
-    );
-    assert!(Partner::find_duplicate(Some("--"), Some("  "), None).await?.is_none());
+    assert!(Partner::find_duplicate(Some("other@acme.ph"), None).await?.is_none());
+    assert!(Partner::find_duplicate(Some("  "), None).await?.is_none());
 
     Ok(())
 }
@@ -617,6 +569,39 @@ async fn the_static_contact_routes_win_over_a_contact_id(app: Application) -> la
         .acting_as(&s.alpha_user)
         .await;
     assert!(contact.headers().get("x-ratelimit-limit").is_none());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_old_entry_naming_the_removed_tax_id_still_shows(app: Application) -> laravel::Result<()> {
+    let s = two_companies().await?;
+    let ana = contact_manager_of(&s.alpha, "Ana Reyes", "ana@contacts.test").await?;
+    let acme = customer(&s.alpha, "Acme Trading").await?;
+    // An entry written before the column was dropped: History keeps its label and values as text.
+    audit::change(
+        audit::Record::new(Partner::RECORD_TYPE, acme.id, "Acme Trading", Some(s.alpha.id)).owned_by(s.alpha.id),
+        "updated",
+        "Tax ID",
+        Some("123-456".into()),
+        Some("123-456-789".into()),
+    )
+    .await?;
+
+    let page = crate::support::page_history(&app, &ana, format!("/alpha/contacts/{}", acme.id)).await;
+    let shown = page
+        .iter()
+        .find(|entry| entry["changes"][0]["field"] == "Tax ID")
+        .expect("the old entry on the contact's History");
+    assert_eq!(shown["changes"][0]["old"], "123-456");
+    assert_eq!(shown["changes"][0]["new"], "123-456-789");
+
+    let rows = audit_rows(&app, &ana, "alpha").await;
+    assert!(
+        rows.iter()
+            .any(|row| row["recordType"] == "partner" && row.to_string().contains("Tax ID")),
+        "the old entry in the Audit log: {rows:?}"
+    );
 
     Ok(())
 }

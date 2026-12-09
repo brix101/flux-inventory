@@ -1004,11 +1004,10 @@ enum Role {
     Both,
 }
 
-/// A seeded contact: name, role, tax id, email, phone and address.
+/// A seeded contact: name, role, email, phone and address.
 type Contact = (
     &'static str,
     Role,
-    Option<&'static str>,
     Option<&'static str>,
     Option<&'static str>,
     Option<&'static str>,
@@ -1019,7 +1018,6 @@ const CONTACTS: &[Contact] = &[
     (
         "Apex Steel Corporation",
         Role::Supplier,
-        Some("201-334-567-000"),
         Some("sales@apexsteel.test"),
         Some("+63 2 8812 3400"),
         Some("12 Industrial Ave\nValenzuela City, Metro Manila"),
@@ -1027,7 +1025,6 @@ const CONTACTS: &[Contact] = &[
     (
         "Bolt & Nut Trading",
         Role::Supplier,
-        Some("201-445-678-000"),
         Some("orders@boltandnut.test"),
         Some("+63 2 8721 5566"),
         Some("88 Rizal Ave\nSta. Cruz, Manila"),
@@ -1035,7 +1032,6 @@ const CONTACTS: &[Contact] = &[
     (
         "Cebu Cement Supply",
         Role::Supplier,
-        Some("202-556-789-000"),
         Some("info@cebucement.test"),
         Some("+63 32 255 7788"),
         Some("4 Pier Road\nMandaue City, Cebu"),
@@ -1043,7 +1039,6 @@ const CONTACTS: &[Contact] = &[
     (
         "Delta Wire & Cable",
         Role::Supplier,
-        Some("203-667-890-000"),
         Some("sales@deltawire.test"),
         Some("+63 2 8634 1122"),
         None,
@@ -1051,7 +1046,6 @@ const CONTACTS: &[Contact] = &[
     (
         "Everbright Lighting",
         Role::Supplier,
-        Some("204-778-901-000"),
         Some("hello@everbright.test"),
         None,
         Some("221 Shaw Blvd\nMandaluyong City"),
@@ -1059,7 +1053,6 @@ const CONTACTS: &[Contact] = &[
     (
         "Fortress Locks Inc.",
         Role::Supplier,
-        Some("205-889-012-000"),
         Some("orders@fortresslocks.test"),
         Some("+63 2 8456 7890"),
         None,
@@ -1067,7 +1060,6 @@ const CONTACTS: &[Contact] = &[
     (
         "Golden Paints Manufacturing",
         Role::Supplier,
-        Some("206-990-123-000"),
         Some("trade@goldenpaints.test"),
         Some("+63 2 8990 1234"),
         Some("KM 21 East Service Road\nMuntinlupa City"),
@@ -1075,7 +1067,6 @@ const CONTACTS: &[Contact] = &[
     (
         "Harbor Aggregates",
         Role::Supplier,
-        None,
         Some("dispatch@harboragg.test"),
         Some("+63 917 555 0101"),
         None,
@@ -1083,7 +1074,6 @@ const CONTACTS: &[Contact] = &[
     (
         "Island Timber Co.",
         Role::Supplier,
-        Some("207-101-234-000"),
         None,
         Some("+63 82 234 5678"),
         Some("Lanang Industrial Park\nDavao City"),
@@ -1091,7 +1081,6 @@ const CONTACTS: &[Contact] = &[
     (
         "Jade Plumbing Wholesale",
         Role::Supplier,
-        Some("208-212-345-000"),
         Some("sales@jadeplumbing.test"),
         Some("+63 2 8345 6789"),
         None,
@@ -1099,7 +1088,6 @@ const CONTACTS: &[Contact] = &[
     (
         "Kingsway Tools",
         Role::Supplier,
-        Some("209-323-456-000"),
         Some("orders@kingswaytools.test"),
         None,
         None,
@@ -1107,7 +1095,6 @@ const CONTACTS: &[Contact] = &[
     (
         "Luzon Hardware Distributors",
         Role::Supplier,
-        Some("210-434-567-000"),
         Some("ap@luzonhardware.test"),
         Some("+63 45 963 2211"),
         Some("MacArthur Highway\nSan Fernando, Pampanga"),
@@ -1115,7 +1102,6 @@ const CONTACTS: &[Contact] = &[
     (
         "Metro Fasteners",
         Role::Supplier,
-        Some("211-545-678-000"),
         Some("hello@metrofasteners.test"),
         Some("+63 2 8567 8901"),
         None,
@@ -1123,7 +1109,6 @@ const CONTACTS: &[Contact] = &[
     (
         "Northern Electrical Supply",
         Role::Supplier,
-        Some("212-656-789-000"),
         Some("sales@northernelectrical.test"),
         None,
         Some("Session Road\nBaguio City"),
@@ -1131,23 +1116,14 @@ const CONTACTS: &[Contact] = &[
     (
         "Orient Pipes & Fittings",
         Role::Supplier,
-        Some("213-767-890-000"),
         Some("orders@orientpipes.test"),
         Some("+63 2 8678 9012"),
         None,
     ),
-    (
-        "Pacific Sealants",
-        Role::Supplier,
-        None,
-        None,
-        Some("+63 2 8789 0123"),
-        None,
-    ),
+    ("Pacific Sealants", Role::Supplier, None, Some("+63 2 8789 0123"), None),
     (
         "Acme Builders",
         Role::Customer,
-        Some("301-111-222-000"),
         Some("purchasing@acmebuilders.test"),
         Some("+63 2 8111 2222"),
         Some("5th Ave, Bonifacio Global City\nTaguig City"),
@@ -1155,7 +1131,6 @@ const CONTACTS: &[Contact] = &[
     (
         "Bayview Condominium Corp.",
         Role::Customer,
-        Some("302-222-333-000"),
         Some("admin@bayviewcondo.test"),
         Some("+63 2 8222 3333"),
         Some("2200 Roxas Blvd\nPasay City"),
@@ -1163,7 +1138,6 @@ const CONTACTS: &[Contact] = &[
     (
         "Casa Verde Homes",
         Role::Customer,
-        Some("303-333-444-000"),
         Some("projects@casaverde.test"),
         None,
         None,
@@ -1171,7 +1145,6 @@ const CONTACTS: &[Contact] = &[
     (
         "Dela Cruz Construction",
         Role::Customer,
-        Some("304-444-555-000"),
         Some("dcc@delacruzconstruction.test"),
         Some("+63 918 222 3344"),
         Some("Brgy. San Isidro\nAntipolo City, Rizal"),
@@ -1179,7 +1152,6 @@ const CONTACTS: &[Contact] = &[
     (
         "Eastwood Property Management",
         Role::Customer,
-        Some("305-555-666-000"),
         Some("maintenance@eastwoodpm.test"),
         Some("+63 2 8555 6666"),
         None,
@@ -1187,7 +1159,6 @@ const CONTACTS: &[Contact] = &[
     (
         "Filipinas Hotel Group",
         Role::Customer,
-        Some("306-666-777-000"),
         Some("engineering@filipinashotels.test"),
         None,
         Some("Ayala Ave\nMakati City"),
@@ -1195,7 +1166,6 @@ const CONTACTS: &[Contact] = &[
     (
         "Greenfield Schools",
         Role::Customer,
-        Some("307-777-888-000"),
         Some("facilities@greenfield.test"),
         Some("+63 2 8777 8888"),
         None,
@@ -1203,7 +1173,6 @@ const CONTACTS: &[Contact] = &[
     (
         "Highland Resorts",
         Role::Customer,
-        None,
         Some("ops@highlandresorts.test"),
         Some("+63 917 777 0202"),
         Some("Km 5 Tagaytay-Nasugbu Road\nTagaytay City"),
@@ -1211,7 +1180,6 @@ const CONTACTS: &[Contact] = &[
     (
         "Iloilo Builders Depot",
         Role::Customer,
-        Some("308-888-999-000"),
         Some("orders@iloilobuilders.test"),
         Some("+63 33 320 4455"),
         None,
@@ -1219,7 +1187,6 @@ const CONTACTS: &[Contact] = &[
     (
         "Juan Santos",
         Role::Customer,
-        None,
         Some("juan.santos@mail.test"),
         Some("+63 919 123 4567"),
         Some("Blk 4 Lot 12, Villa Rosa\nCainta, Rizal"),
@@ -1227,7 +1194,6 @@ const CONTACTS: &[Contact] = &[
     (
         "Kalayaan Hospital",
         Role::Customer,
-        Some("309-999-000-000"),
         Some("procurement@kalayaanhospital.test"),
         Some("+63 2 8999 0000"),
         None,
@@ -1235,7 +1201,6 @@ const CONTACTS: &[Contact] = &[
     (
         "Laguna Agri Farms",
         Role::Customer,
-        Some("310-121-232-000"),
         None,
         Some("+63 49 545 6677"),
         Some("Brgy. Mayondon\nLos Baños, Laguna"),
@@ -1243,7 +1208,6 @@ const CONTACTS: &[Contact] = &[
     (
         "Mabuhay Restaurants Inc.",
         Role::Customer,
-        Some("311-232-343-000"),
         Some("facilities@mabuhayresto.test"),
         None,
         None,
@@ -1251,7 +1215,6 @@ const CONTACTS: &[Contact] = &[
     (
         "Northpoint Mall",
         Role::Customer,
-        Some("312-343-454-000"),
         Some("tenant.services@northpoint.test"),
         Some("+63 2 8343 4545"),
         Some("North Ave\nQuezon City"),
@@ -1260,14 +1223,12 @@ const CONTACTS: &[Contact] = &[
         "Oasis Water Refilling",
         Role::Customer,
         None,
-        None,
         Some("+63 916 888 9900"),
         None,
     ),
     (
         "Pinnacle Realty",
         Role::Customer,
-        Some("313-454-565-000"),
         Some("admin@pinnaclerealty.test"),
         Some("+63 2 8454 5656"),
         None,
@@ -1275,7 +1236,6 @@ const CONTACTS: &[Contact] = &[
     (
         "Quezon City Hall",
         Role::Customer,
-        Some("314-565-676-000"),
         Some("gso@quezoncity.test"),
         Some("+63 2 8988 4242"),
         Some("Elliptical Road\nDiliman, Quezon City"),
@@ -1283,7 +1243,6 @@ const CONTACTS: &[Contact] = &[
     (
         "Riverside Clinic",
         Role::Customer,
-        Some("315-676-787-000"),
         Some("clinic@riverside.test"),
         None,
         None,
@@ -1291,7 +1250,6 @@ const CONTACTS: &[Contact] = &[
     (
         "Sunrise Bakery",
         Role::Customer,
-        None,
         Some("orders@sunrisebakery.test"),
         Some("+63 915 333 4455"),
         None,
@@ -1299,7 +1257,6 @@ const CONTACTS: &[Contact] = &[
     (
         "Tanza Fishing Supply",
         Role::Customer,
-        Some("316-787-898-000"),
         Some("tanzafishing@mail.test"),
         Some("+63 46 437 8899"),
         Some("Poblacion\nTanza, Cavite"),
@@ -1307,7 +1264,6 @@ const CONTACTS: &[Contact] = &[
     (
         "Unified Hardware Co-op",
         Role::Both,
-        Some("401-131-242-000"),
         Some("coop@unifiedhardware.test"),
         Some("+63 2 8131 2424"),
         Some("Libertad St\nMandaluyong City"),
@@ -1315,7 +1271,6 @@ const CONTACTS: &[Contact] = &[
     (
         "Visayas Builders Mart",
         Role::Both,
-        Some("402-242-353-000"),
         Some("trade@visayasbuilders.test"),
         Some("+63 32 412 3535"),
         None,
@@ -1323,7 +1278,6 @@ const CONTACTS: &[Contact] = &[
     (
         "Westside Electric",
         Role::Both,
-        Some("403-353-464-000"),
         Some("sales@westsideelectric.test"),
         None,
         Some("MacArthur Highway\nMalolos, Bulacan"),
@@ -1331,10 +1285,22 @@ const CONTACTS: &[Contact] = &[
     (
         "Yellowstone Trading",
         Role::Both,
-        None,
         Some("yellowstone.trading@mail.test"),
         Some("+63 917 464 5757"),
         None,
+    ),
+];
+
+/// The shared descriptions a few seeded contacts have, by name.
+const CONTACT_DESCRIPTIONS: &[(&str, &str)] = &[
+    (
+        "Apex Steel Corporation",
+        "Main steel supplier. Mill certificates come with every delivery.",
+    ),
+    ("Bolt & Nut Trading", "Family-run; best prices on bulk fasteners."),
+    (
+        "Cebu Cement Supply",
+        "Supplies the Visayas sites. Prices change every quarter.",
     ),
 ];
 
@@ -1342,13 +1308,17 @@ const CONTACTS: &[Contact] = &[
 /// thirds and Beta the rest; two are archived. Alpha gives most of them payment terms and a few
 /// notes; Beta gives terms to about a third and hides one.
 async fn contacts(alpha: &Company, beta: &Company) -> laravel::Result<()> {
-    for (index, (name, role, tax_id, email, phone, address)) in CONTACTS.iter().enumerate() {
+    for (index, (name, role, email, phone, address)) in CONTACTS.iter().enumerate() {
+        let description = CONTACT_DESCRIPTIONS
+            .iter()
+            .find(|(named, _)| named == name)
+            .map(|(_, description)| *description);
         let partner = create!(Partner {
             name: *name,
-            tax_id: *tax_id,
             email: email.map(Partner::normalize_email),
             phone: *phone,
             address: *address,
+            description: description,
             is_customer: *role != Role::Supplier,
             is_supplier: *role != Role::Customer,
             active: !matches!(index, 13 | 30),

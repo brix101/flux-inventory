@@ -25,14 +25,10 @@ async fn contact_managers() -> laravel::Result<TwoCompanies> {
     Ok(s)
 }
 
-async fn with_details(partner: Partner, tax_id: Option<&str>, email: Option<&str>) -> laravel::Result<Partner> {
+async fn with_email(partner: Partner, email: &str) -> laravel::Result<Partner> {
     let mut partner = partner;
     app::audit::transaction(async || {
-        update!(partner {
-            tax_id: tax_id,
-            email: email
-        })
-        .await?;
+        update!(partner { email: email }).await?;
         Ok(())
     })
     .await?;
@@ -207,7 +203,7 @@ async fn like_wildcards_in_a_search_match_only_themselves(app: Application) -> l
             "contact search {term}"
         );
     }
-    // A term made only of punctuation never turns into an empty tax id pattern that matches all.
+    // A term made only of punctuation matches only itself, never everything.
     assert!(listed(&app, user, "/alpha/contacts?search=-.-").await.is_empty());
     assert!(found(&app, user, "/alpha/contacts/search?q=-.-").await.is_empty());
 
@@ -262,48 +258,27 @@ async fn a_very_long_search_is_cut_to_100_characters_and_never_fails(app: Applic
 }
 
 #[laravel::test]
-async fn a_tax_id_is_found_whatever_its_punctuation(app: Application) -> laravel::Result<()> {
+async fn an_exact_email_comes_first_even_among_equal_names(app: Application) -> laravel::Result<()> {
     let s = contact_managers().await?;
-    let acme = customer(&s.alpha, "Acme Trading").await?;
-    with_details(acme, Some("ab-12.34/5"), None).await?;
-    customer(&s.alpha, "Bolt Works").await?;
+    let first = with_email(customer(&s.alpha, "Same Name").await?, "x@same.ph.old").await?;
+    let second = with_email(customer(&s.alpha, "Same Name").await?, "x@same.ph").await?;
+    let third = with_email(customer(&s.alpha, "Same Name").await?, "max@same.ph").await?;
     let user = &s.alpha_user;
 
-    for term in ["AB12345", "ab%2012%2034%205", "12/34", "B-1", "2.3.4", "ab-12.34%2F5"] {
-        assert_eq!(
-            listed(&app, user, &format!("/alpha/contacts?search={term}")).await,
-            ["Acme Trading"],
-            "list search {term}"
-        );
-        assert_eq!(
-            found(&app, user, &format!("/alpha/contacts/search?q={term}")).await,
-            ["Acme Trading"],
-            "contact search {term}"
-        );
-    }
-    assert!(listed(&app, user, "/alpha/contacts?search=AB123456").await.is_empty());
-
-    Ok(())
-}
-
-#[laravel::test]
-async fn an_exact_tax_id_or_email_comes_first_even_among_equal_names(app: Application) -> laravel::Result<()> {
-    let s = contact_managers().await?;
-    let first = with_details(customer(&s.alpha, "Same Name").await?, Some("1234"), None).await?;
-    let second = with_details(customer(&s.alpha, "Same Name").await?, Some("12-3"), None).await?;
-    let third = with_details(customer(&s.alpha, "Same Name").await?, Some("91239"), Some("x@same.ph")).await?;
-    let user = &s.alpha_user;
-
-    // "123" is exactly the second one's tax id; the others contain it.
+    // "x@same.ph" is exactly the second one's email; the others contain it.
     assert_eq!(
-        found_ids(&app, user, "/alpha/contacts/search?q=123").await,
+        found_ids(&app, user, "/alpha/contacts/search?q=x@same.ph").await,
         [second.id, first.id, third.id]
     );
-    // The exact email, in another case and with spaces around it (the picker trims, the server
-    // compares the stored lowercase email).
+    // The exact email in another case (the server compares the stored lowercase email).
     assert_eq!(
         found_ids(&app, user, "/alpha/contacts/search?q=X@SAME.PH").await,
-        [third.id]
+        [second.id, first.id, third.id]
+    );
+    // Spaces around it are trimmed before the exact match (`%20` is a space).
+    assert_eq!(
+        found_ids(&app, user, "/alpha/contacts/search?q=%20X@SAME.PH%20").await,
+        [second.id, first.id, third.id]
     );
     // No exact match: equal names keep id order.
     assert_eq!(

@@ -50,10 +50,10 @@ async fn list_sheet(company: &Company, ordered: db::Builder<Partner>) -> laravel
         Column::new("Name", Kind::Text),
         Column::new("Customer", Kind::Text),
         Column::new("Supplier", Kind::Text),
-        Column::new("Tax ID", Kind::Text),
         Column::new("Email", Kind::Text),
         Column::new("Phone", Kind::Text),
         Column::new("Address", Kind::Text),
+        Column::new("Description", Kind::Text),
         Column::new("Owner", Kind::Text),
         Column::new("Customer terms (days)", Kind::Count),
         Column::new("Supplier terms (days)", Kind::Count),
@@ -71,10 +71,10 @@ async fn list_sheet(company: &Company, ordered: db::Builder<Partner>) -> laravel
                 Cell::Text(partner.name.clone()),
                 Cell::Text(yes_no(partner.is_customer)),
                 Cell::Text(yes_no(partner.is_supplier)),
-                Cell::text(partner.tax_id.clone()),
                 Cell::text(partner.email.clone()),
                 Cell::text(partner.phone.clone()),
                 Cell::text(partner.address.clone()),
+                Cell::text(partner.description.clone()),
                 Cell::Text(rows.owner(&partner)),
                 // A role the contact lost keeps its stored terms, but they don't show.
                 days(

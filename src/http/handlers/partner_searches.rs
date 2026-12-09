@@ -26,14 +26,14 @@ pub struct PartnerSearch {
 pub struct PartnerOption {
     value: i64,
     label: String,
-    /// The tax id, else the email.
+    /// The email.
     #[serde(skip_serializing_if = "Option::is_none")]
     description: Option<String>,
 }
 
-/// Contacts of the roles the user may view, active here and not archived, matching the name, tax
-/// id (ignoring punctuation) or email; an exact tax id or email first, then by name. Never
-/// cached: what a user may see changes with their access.
+/// Contacts of the roles the user may view, active here and not archived, matching the name or
+/// email; an exact email first, then by name. Never cached: what a user may see changes with
+/// their access.
 pub async fn index(
     user: Authenticated<User>,
     company: Company,
@@ -57,12 +57,9 @@ pub async fn index(
         .filter(viewable.condition() & Partner::active.eq(true) & !Partner::hidden_in(company.id))
         .filter(role)
         .when_some(term, |q, term| {
-            let key = Partner::tax_id_key(term);
             let email = Partner::normalize_email(term);
-            q.filter(partners::matching(term)).order_by(db::raw!(
-                "case when upper(regexp_replace(partners.tax_id, '[^A-Za-z0-9]', '', 'g')) = {key} \
-                 or partners.email = {email} then 0 else 1 end"
-            ))
+            q.filter(partners::matching(term))
+                .order_by(db::raw!("case when partners.email = {email} then 0 else 1 end"))
         })
         .order_by(Partner::name)
         .order_by(Partner::id)
@@ -75,7 +72,7 @@ pub async fn index(
             .into_iter()
             .map(|partner| PartnerOption {
                 value: partner.id,
-                description: partner.tax_id.or(partner.email),
+                description: partner.email,
                 label: partner.name,
             })
             .collect(),

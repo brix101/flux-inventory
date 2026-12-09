@@ -11,10 +11,11 @@ export type PartnerRole = 'customer' | 'supplier';
 export interface PartnerDetail {
     id: number;
     name: string;
-    taxId: string | null;
     email: string | null;
     phone: string | null;
     address: string | null;
+    /** One note about the contact, the same for every company. */
+    description: string | null;
     isCustomer: boolean;
     isSupplier: boolean;
     active: boolean;
@@ -54,7 +55,6 @@ export interface PartnerRow {
     id: number;
     name: string;
     roles: PartnerRole[];
-    taxId: string | null;
     email: string | null;
     phone: string | null;
     owner: string;

@@ -39,10 +39,10 @@ interface Props {
 
 interface PartnerData {
     name: string;
-    tax_id: string;
     email: string;
     phone: string;
     address: string;
+    description: string;
     is_customer: boolean;
     is_supplier: boolean;
     owner_company_id: number | null;
@@ -74,10 +74,10 @@ function usedByText(usedBy: PartnerDetail['usedBy']) {
 function formData(partner: PartnerDetail | null, role: PartnerRole | null): PartnerData {
     return {
         name: partner?.name ?? '',
-        tax_id: partner?.taxId ?? '',
         email: partner?.email ?? '',
         phone: partner?.phone ?? '',
         address: partner?.address ?? '',
+        description: partner?.description ?? '',
         is_customer: partner ? partner.isCustomer : role === 'customer',
         is_supplier: partner ? partner.isSupplier : role === 'supplier',
         owner_company_id: partner?.ownerCompany.id ?? null,
@@ -351,19 +351,6 @@ function ContactCard({
                             <FieldError>{form.errors.is_customer}</FieldError>
                         </FieldSet>
                         <div className="grid gap-4 md:grid-cols-2">
-                            <Field data-invalid={!!form.errors.tax_id}>
-                                <FieldLabel htmlFor="tax_id">Tax ID</FieldLabel>
-                                <Input
-                                    id="tax_id"
-                                    value={form.data.tax_id}
-                                    onChange={(event) => form.setData('tax_id', event.target.value)}
-                                    aria-invalid={!!form.errors.tax_id || undefined}
-                                    maxLength={32}
-                                    className="font-mono"
-                                />
-                                <FieldDescription>Optional; no two contacts share one.</FieldDescription>
-                                <FieldError>{form.errors.tax_id}</FieldError>
-                            </Field>
                             <Field data-invalid={!!form.errors.email}>
                                 <FieldLabel htmlFor="email">Email</FieldLabel>
                                 <Input
@@ -401,6 +388,19 @@ function ContactCard({
                                 rows={3}
                             />
                             <FieldError>{form.errors.address}</FieldError>
+                        </Field>
+                        <Field data-invalid={!!form.errors.description}>
+                            <FieldLabel htmlFor="description">Description</FieldLabel>
+                            <Textarea
+                                id="description"
+                                value={form.data.description}
+                                onChange={(event) => form.setData('description', event.target.value)}
+                                aria-invalid={!!form.errors.description || undefined}
+                                maxLength={2000}
+                                rows={3}
+                            />
+                            <FieldDescription>Every company sees this.</FieldDescription>
+                            <FieldError>{form.errors.description}</FieldError>
                         </Field>
                     </CardContent>
                     <EnterSubmits />

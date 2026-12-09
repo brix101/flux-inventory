@@ -440,7 +440,7 @@ async fn the_dev_seeder_stocks_most_products_through_the_engine(app: Application
 }
 
 /// About 40 shared contacts with fixed names: suppliers, customers and a few both, owned by Alpha
-/// and Beta, most with a tax id and email, two archived; terms on most in Alpha and some in Beta,
+/// and Beta, most with an email, a few with a description, two archived; terms on most in Alpha and some in Beta,
 /// one hidden in Beta, notes on a few. Seeding them writes no history.
 #[laravel::test]
 async fn the_dev_seeder_adds_shared_contacts(app: Application) -> laravel::Result<()> {
@@ -469,7 +469,7 @@ async fn the_dev_seeder_adds_shared_contacts(app: Application) -> laravel::Resul
     let owned_by_beta = count(&|p| p.owner_company_id == beta.id);
     assert_eq!(owned_by_alpha + owned_by_beta, 40);
     assert!(owned_by_alpha > owned_by_beta && owned_by_beta >= 10);
-    assert!(count(&|p| p.tax_id.is_some()) >= 30, "tax ids on most");
+    assert_eq!(count(&|p| p.description.is_some()), 3, "descriptions on a few");
     assert!(count(&|p| p.email.is_some()) >= 30, "emails on most");
     assert!(
         contacts
@@ -482,7 +482,7 @@ async fn the_dev_seeder_adds_shared_contacts(app: Application) -> laravel::Resul
         .iter()
         .find(|p| p.name == "Acme Builders")
         .expect("a fixed name");
-    assert_eq!(acme.tax_id.as_deref(), Some("301-111-222-000"));
+    assert!(acme.email.is_some());
 
     let settings = CompanyPartner::query().get().await?;
     let of = |company: &Company| {
@@ -538,11 +538,11 @@ async fn the_dev_seeder_adds_shared_contacts(app: Application) -> laravel::Resul
     assert_eq!(hidden_in(&beta).await?, ["Harbor Aggregates"]);
     assert!(hidden_in(&alpha).await?.is_empty());
 
-    // Every seeded tax id and email is unique by the same keys the indexes use, and each one
-    // passes the duplicate check against everyone else.
+    // Every seeded email is unique by the same key the index uses, and each one passes the
+    // duplicate check against everyone else.
     for contact in &contacts {
         assert!(
-            Partner::find_duplicate(contact.tax_id.as_deref(), contact.email.as_deref(), Some(contact.id))
+            Partner::find_duplicate(contact.email.as_deref(), Some(contact.id))
                 .await?
                 .is_none(),
             "{} clashes",
