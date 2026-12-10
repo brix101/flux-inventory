@@ -54,6 +54,8 @@ mod record_pages;
 mod seeding;
 mod settings_exports;
 mod shell;
+mod sku_numbering;
+mod sku_numbering_edges;
 mod stock_engine;
 mod stock_engine_edges;
 mod stock_lists;

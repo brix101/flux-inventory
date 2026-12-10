@@ -7,6 +7,7 @@ use serde::Serialize;
 use crate::access::{self, Permission};
 use crate::audit::{Audited, Format, Record};
 use crate::models::{Group, Location, User, Warehouse};
+use crate::numbering;
 
 #[model(route_key = "code")]
 pub struct Company {
@@ -17,6 +18,13 @@ pub struct Company {
     pub timezone: String,
     #[default]
     pub is_active: bool,
+    /// The prefix pattern new products' SKUs start with, such as `P{yy}` (see
+    /// `numbering::next_sku`); a new company gets `numbering::DEFAULT_SKU_PREFIX`.
+    #[default]
+    pub sku_prefix: String,
+    /// How many digits the SKU's number is padded to (1 to 10).
+    #[default]
+    pub sku_padding: i16,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 
@@ -69,10 +77,22 @@ impl Audited for Company {
         ("currency", "Currency"),
         ("timezone", "Timezone"),
         ("is_active", "Active"),
+        ("sku_prefix", "SKU prefix"),
+        ("sku_padding", "SKU digits"),
     ];
 
     async fn audit_record(&self) -> laravel::Result<Record> {
         Ok(Record::new("company", self.id, &self.name, Some(self.id)))
+    }
+
+    /// A new company's created entry leaves out the SKU prefix and digits while they are the
+    /// defaults every company starts with; other values are listed.
+    fn logged_on_create(column: &'static str, value: &Value<'static>) -> bool {
+        match (column, value) {
+            ("sku_prefix", Value::Text(Some(prefix))) => prefix.as_ref() != numbering::DEFAULT_SKU_PREFIX,
+            ("sku_padding", Value::SmallInteger(Some(padding))) => *padding != numbering::DEFAULT_SKU_PADDING,
+            _ => true,
+        }
     }
 }
 
