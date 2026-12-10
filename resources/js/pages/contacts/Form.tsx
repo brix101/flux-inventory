@@ -1,10 +1,11 @@
 import { useForm, usePage } from '@inertiajs/react';
-import { ArchiveIcon, ArchiveRestoreIcon, EyeIcon, EyeOffIcon, GlobeIcon, LockIcon } from 'lucide-react';
-import { useRef } from 'react';
+import { ArchiveIcon, ArchiveRestoreIcon, EyeIcon, EyeOffIcon, GlobeIcon, LockIcon, UserCheckIcon } from 'lucide-react';
+import { useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import { useConfirm, type Confirm } from '@/components/confirm-dialog';
 import { HistoryPanel } from '@/components/history-panel';
+import { AskToCheckDialog } from '@/components/record/ask-to-check-dialog';
 import { RecordHeader } from '@/components/record/record-header';
 import { RecordMenu, confirmThenToggle, type RecordMenuItem } from '@/components/record/record-menu';
 import { RecordPager, useBackToList } from '@/components/record/record-pager';
@@ -26,6 +27,7 @@ import { joinNames, sharedDetailsText } from '@/lib/product-cards';
 import { changedFields, keepEdits, submitPart, type SaveResult } from '@/lib/record-save';
 import type { Company, HistoryEntry, SharedProps } from '@/types';
 import type { PartnerAbilities, PartnerDetail, PartnerRole, PartnerSettings } from '@/types/contacts';
+import type { Note } from '@/types/notes';
 
 interface Props {
     company: Company;
@@ -35,6 +37,8 @@ interface Props {
     /** New-contact page only: the role `?role=` preselects, when the user may create it. */
     role?: PartnerRole | null;
     history?: HistoryEntry[];
+    /** This company's notes on the contact (deferred with the history). */
+    notes?: Note[];
 }
 
 interface PartnerData {
@@ -117,6 +121,7 @@ export default function ContactForm(props: Props) {
 function ContactRecord(props: Props & { base: string; title: string }) {
     const { company, partner, settings, can, base, title } = props;
     const confirm = useConfirm();
+    const [asking, setAsking] = useState(false);
     const form = useForm<PartnerData>(formData(partner, startingRole(props)));
     const settingsForm = useForm<SettingsData>(settingsData(settings));
     // What the settings form was built from or last given by the server (its defaults): the
@@ -228,6 +233,12 @@ function ContactRecord(props: Props & { base: string; title: string }) {
                                 <RecordMenu
                                     disabled={record.running}
                                     items={[
+                                        {
+                                            key: 'ask-to-check',
+                                            label: 'Ask to check',
+                                            icon: UserCheckIcon,
+                                            onSelect: () => setAsking(true),
+                                        },
                                         can.hide &&
                                             settings &&
                                             hideItem(confirm, `${base}/${partner.id}/company-archive`, {
@@ -240,12 +251,32 @@ function ContactRecord(props: Props & { base: string; title: string }) {
                                     ]}
                                 />
                             )}
+                            {partner && (
+                                <AskToCheckDialog
+                                    type="partner"
+                                    id={partner.id}
+                                    label={partner.name}
+                                    noun="contact"
+                                    open={asking}
+                                    onOpenChange={setAsking}
+                                />
+                            )}
                         </>
                     }
                     pager={partner && <RecordPager path={base} />}
                 />
             }
-            aside={partner && <HistoryPanel history={props.history} timeZone={company.timezone} />}
+            aside={
+                partner && (
+                    <HistoryPanel
+                        history={props.history}
+                        notes={props.notes}
+                        notesOn={{ type: 'partner', id: partner.id }}
+                        timeZone={company.timezone}
+                        saving={record.running}
+                    />
+                )
+            }
         >
             <ContactCard {...props} form={form} editable={contactEditable} locked={record.running} onSubmit={submit} />
             {partner && settings && (

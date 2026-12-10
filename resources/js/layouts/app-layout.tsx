@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import { AppBreadcrumbs } from '@/components/app-breadcrumbs';
 import { AppSidebar } from '@/components/app-sidebar';
 import { CommandPalette } from '@/components/command-palette';
+import { NotificationBell } from '@/components/notification-bell';
 import { Providers } from '@/components/providers';
 import { useCurrentCompany } from '@/hooks/use-company';
 import { Separator } from '@/components/ui/separator';
@@ -53,6 +54,7 @@ export function AppLayout({ title, breadcrumbs, actions, listHref, children }: P
                         <div className="ml-auto flex shrink-0 items-center gap-2">
                             {actions}
                             <CommandPalette />
+                            <NotificationBell />
                         </div>
                     </header>
                     <main className="flex flex-1 flex-col gap-4 p-4 md:p-6">{children}</main>

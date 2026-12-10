@@ -6,12 +6,12 @@
 use std::collections::HashMap;
 
 use laravel::db::{self, Builder, Json};
-use laravel::model::create;
+use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::Serialize;
 
-use crate::models::{Company, Notification, NotificationData, NotificationKind, User};
+use crate::models::{Company, Notification, NotificationData, NotificationKind, Partner, Product, User};
 use crate::records::{RecordType, Target};
 
 /// How long a notification is kept, read or not.
@@ -60,6 +60,37 @@ pub fn visible_to(user: &User) -> Builder<Notification> {
 /// The bell's count: unread notifications across every company the user can still open.
 pub async fn unread_count(user: &User) -> laravel::Result<u64> {
     visible_to(user).filter(Notification::read_at.is_null()).count().await
+}
+
+/// One of the user's [`visible_to`] notifications by id, or a 404: another user's, one in a
+/// company they left or that was deactivated, or none at all. Never bind a `Notification` from
+/// the route instead.
+pub async fn find_visible(user: &User, id: i64) -> laravel::Result<Notification> {
+    visible_to(user)
+        .filter(Notification::id.eq(id))
+        .first()
+        .await?
+        .ok_or_else(|| laravel::abort(404))
+}
+
+/// Marks it read, keeping the time it was first read.
+pub async fn mark_read(notification: &mut Notification) -> laravel::Result<()> {
+    if notification.read_at.is_none() {
+        update!(notification {
+            read_at: Some(laravel::now().timestamp())
+        })
+        .await?;
+    }
+    Ok(())
+}
+
+/// Marks every unread [`visible_to`] notification read, in every company (Mark all read). Those
+/// hidden by a left or deactivated company stay as they are. Returns how many changed.
+pub async fn mark_all_read(user: &User) -> laravel::Result<u64> {
+    update!(visible_to(user).filter(Notification::read_at.is_null()) {
+        read_at: Some(laravel::now().timestamp())
+    })
+    .await
 }
 
 /// Deletes notifications older than [`KEEP_DAYS`], read or not; the daily `prune-notifications`
@@ -113,6 +144,7 @@ pub async fn lines(user: &User, notifications: Vec<Notification>) -> laravel::Re
         .map(|company| (company.id, company))
         .collect();
 
+    let targets = targets_of(&notifications).await?;
     let mut labels: HashMap<(i64, RecordType, i64), Option<String>> = HashMap::new();
     let mut lines = Vec::with_capacity(notifications.len());
     for notification in notifications {
@@ -123,7 +155,10 @@ pub async fn lines(user: &User, notifications: Vec<Notification>) -> laravel::Re
         let label = match labels.get(&key) {
             Some(label) => label.clone(),
             None => {
-                let label = visible_label(user, company, notification.record_type, notification.record_id).await?;
+                let label = match targets.get(&(notification.record_type, notification.record_id)) {
+                    Some(target) => target.can_view(user, company).await?.then(|| target.label().to_owned()),
+                    None => None,
+                };
                 labels.insert(key, label.clone());
                 label
             }
@@ -152,15 +187,31 @@ pub async fn lines(user: &User, notifications: Vec<Notification>) -> laravel::Re
     Ok(lines)
 }
 
-/// The record's name when `user` may view it in `company`.
-async fn visible_label(
-    user: &User,
-    company: &Company,
-    record_type: RecordType,
-    id: i64,
-) -> laravel::Result<Option<String>> {
-    let Some(target) = Target::find(record_type, id).await? else {
-        return Ok(None);
+/// The records the notifications point at, by type and id, loaded with one query per type.
+/// Records that are gone are missing from the map.
+async fn targets_of(notifications: &[Notification]) -> laravel::Result<HashMap<(RecordType, i64), Target>> {
+    let ids_of = |record_type: RecordType| -> Vec<i64> {
+        let mut ids: Vec<i64> = notifications
+            .iter()
+            .filter(|n| n.record_type == record_type)
+            .map(|n| n.record_id)
+            .collect();
+        ids.sort_unstable();
+        ids.dedup();
+        ids
     };
-    Ok(target.can_view(user, company).await?.then(|| target.label().to_owned()))
+    let mut targets = HashMap::new();
+    let product_ids = ids_of(RecordType::Product);
+    if !product_ids.is_empty() {
+        for product in Product::query().filter(Product::id.is_in(product_ids)).get().await? {
+            targets.insert((RecordType::Product, product.id), Target::Product(product));
+        }
+    }
+    let partner_ids = ids_of(RecordType::Partner);
+    if !partner_ids.is_empty() {
+        for partner in Partner::query().filter(Partner::id.is_in(partner_ids)).get().await? {
+            targets.insert((RecordType::Partner, partner.id), Target::Partner(partner));
+        }
+    }
+    Ok(targets)
 }

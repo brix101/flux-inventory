@@ -12,6 +12,7 @@ import {
     LockIcon,
     PencilIcon,
     Trash2Icon,
+    UserCheckIcon,
 } from 'lucide-react';
 import { useRef, useState } from 'react';
 
@@ -21,6 +22,7 @@ import { QuantityInput } from '@/components/fields/quantity-input';
 import { RecordPicker } from '@/components/fields/record-picker';
 import { HistoryPanel } from '@/components/history-panel';
 import { ProductImage } from '@/components/product-image';
+import { AskToCheckDialog } from '@/components/record/ask-to-check-dialog';
 import { RecordHeader } from '@/components/record/record-header';
 import { RecordMenu, confirmThenToggle, type RecordMenuItem } from '@/components/record/record-menu';
 import { RecordPager, useBackToList } from '@/components/record/record-pager';
@@ -55,6 +57,7 @@ import type {
     StockSummary,
     UnitOption,
 } from '@/types/catalog';
+import type { Note } from '@/types/notes';
 
 interface Props {
     company: Company;
@@ -66,6 +69,8 @@ interface Props {
     categories: CategoryOption[];
     can: ProductAbilities;
     history?: HistoryEntry[];
+    /** This company's notes on the product (deferred with the history). */
+    notes?: Note[];
     /** Left out on a Service and without the stock lists' permissions. */
     stock?: StockSummary;
     /** Left out without `products:edit`; `null` when there's no price here or no cost. */
@@ -155,6 +160,7 @@ export default function ProductForm(props: Props) {
 function ProductRecord(props: Props & { base: string; title: string }) {
     const { company, product, settings, can, base, title } = props;
     const confirm = useConfirm();
+    const [asking, setAsking] = useState(false);
     const productForm = useProductForm(props);
     const settingsForm = useSettingsForm(settings);
     // The shared price as this page loaded it. Sent back with the form, so a price left as it was
@@ -248,6 +254,12 @@ function ProductRecord(props: Props & { base: string; title: string }) {
                                 <RecordMenu
                                     disabled={record.running}
                                     items={[
+                                        {
+                                            key: 'ask-to-check',
+                                            label: 'Ask to check',
+                                            icon: UserCheckIcon,
+                                            onSelect: () => setAsking(true),
+                                        },
                                         can.create && {
                                             key: 'duplicate',
                                             label: 'Duplicate',
@@ -266,12 +278,32 @@ function ProductRecord(props: Props & { base: string; title: string }) {
                                     ]}
                                 />
                             )}
+                            {product && (
+                                <AskToCheckDialog
+                                    type="product"
+                                    id={product.id}
+                                    label={product.name}
+                                    noun="product"
+                                    open={asking}
+                                    onOpenChange={setAsking}
+                                />
+                            )}
                         </>
                     }
                     pager={product && <RecordPager path={base} />}
                 />
             }
-            aside={product && <HistoryPanel history={props.history} timeZone={company.timezone} />}
+            aside={
+                product && (
+                    <HistoryPanel
+                        history={props.history}
+                        notes={props.notes}
+                        notesOn={{ type: 'product', id: product.id }}
+                        timeZone={company.timezone}
+                        saving={record.running}
+                    />
+                )
+            }
         >
             {product && props.stock && (
                 <SummaryButtons base={`/${company.code}`} product={product} stock={props.stock} />

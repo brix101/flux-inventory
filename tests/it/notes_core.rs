@@ -510,8 +510,9 @@ async fn ask_to_check_writes_one_note_and_one_notification(_app: Application) ->
     assert_eq!(sent[0].data.0.message.as_deref(), Some("Please count the shelf."));
     assert_eq!(sent[0].data.0.excerpt, None);
 
-    // The message is optional.
-    notes::request_check(&p.dana, &p.alpha, &bolt, p.ana.id, "").await?;
+    // The message is optional (on another record: the same one waits 10 minutes).
+    let nut = Target::Product(product(&p.alpha, "Hex nut M8", "HN-M8").await?);
+    notes::request_check(&p.dana, &p.alpha, &nut, p.ana.id, "").await?;
     assert_eq!(notifications_of(&p.ana).await?[1].data.0, NotificationData::default());
 
     Ok(())
@@ -776,36 +777,6 @@ async fn the_cleanup_deletes_notifications_older_than_90_days(_app: Application)
     let left: Vec<i64> = notifications_of(&p.ana).await?.into_iter().map(|n| n.id).collect();
     assert_eq!(left, [recent.id]);
     assert!(!left.contains(&old_read.id) && !left.contains(&old_unread.id));
-
-    Ok(())
-}
-
-// --- Routes still to come -----------------------------------------------------------------------
-
-/// The sprint's later slices replace these 404s; each removes its routes from this list.
-#[laravel::test]
-async fn the_routes_of_later_slices_are_404_until_they_land(app: Application) -> laravel::Result<()> {
-    let p = people().await?;
-    let bolt = Target::Product(product(&p.alpha, "Hex bolt M8", "HB-M8").await?);
-    notes::post(&p.dana, &p.alpha, &bolt, "Look.", &[p.ana.id]).await?;
-    let id = notifications_of(&p.ana).await?[0].id;
-
-    for url in [
-        "/alpha/notifications".to_owned(),
-        "/alpha/notifications/count".to_owned(),
-        "/alpha/notifications/latest".to_owned(),
-        format!("/alpha/notifications/{id}"),
-    ] {
-        app.get(&url).acting_as(&p.ana).await.assert_not_found();
-    }
-    for url in [
-        "/alpha/notes".to_owned(),
-        "/alpha/check-requests".to_owned(),
-        "/alpha/notifications/read-all".to_owned(),
-        format!("/alpha/notifications/{id}/read"),
-    ] {
-        app.post(&url).acting_as(&p.ana).await.assert_not_found();
-    }
 
     Ok(())
 }

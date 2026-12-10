@@ -707,7 +707,7 @@ async fn a_nul_character_is_a_body_error_not_a_database_error(_app: Application)
 }
 
 #[laravel::test]
-async fn a_check_requests_message_counts_characters_and_may_be_blank(_app: Application) -> laravel::Result<()> {
+async fn a_check_requests_message_counts_characters_and_may_be_blank(app: Application) -> laravel::Result<()> {
     let p = people().await?;
     let bolt = Target::Product(product(&p.alpha, "Hex bolt M8", "HB-M8").await?);
 
@@ -717,6 +717,8 @@ async fn a_check_requests_message_counts_characters_and_may_be_blank(_app: Appli
         field_of(notes::request_check(&p.dana, &p.alpha, &bolt, p.ana.id, &"ñ".repeat(501)).await),
         "message"
     );
+    // Past the wait before asking Ana about the same record again.
+    app.travel(11.minutes());
     let blank = notes::request_check(&p.dana, &p.alpha, &bolt, p.ana.id, " \n\t ").await?;
     assert_eq!(blank.body, "");
 

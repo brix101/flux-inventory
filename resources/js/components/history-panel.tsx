@@ -1,21 +1,43 @@
 import { Deferred } from '@inertiajs/react';
 import { ArrowRightIcon } from 'lucide-react';
+import { useMemo } from 'react';
 
+import { NoteBox } from '@/components/notes/note-box';
+import { NoteRow } from '@/components/notes/note-row';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { describe, formatDate, formatDateTime, HISTORY_LIMIT, initials, timeAgo } from '@/lib/history';
+import { itemTime, mergeTimeline, NOTES_LIMIT, type TimelineItem } from '@/lib/notes';
 import type { FieldChange, HistoryEntry } from '@/types';
+import type { Note, NoteRecordType } from '@/types/notes';
 
 interface Props {
     /** The deferred `history` prop of the page, newest first. */
     history?: HistoryEntry[];
     /** The company's timezone, so entries group by its days. */
     timeZone: string;
+    /**
+     * The record notes are logged on, on pages that have notes (products and contacts): the panel
+     * then shows the note box and the page's deferred `notes` prop with the changes.
+     */
+    notesOn?: { type: NoteRecordType; id: number };
+    /** The deferred `notes` prop of the page, this company's only, newest first. */
+    notes?: Note[];
+    /** The record's Save is running: the note box waits (read-only) until it ends. */
+    saving?: boolean;
 }
 
-/** Odoo-style history of a record: who created it, who changed what, and when. */
-export function HistoryPanel({ history, timeZone }: Props) {
+const NO_CHANGES: HistoryEntry[] = [];
+const NO_NOTES: Note[] = [];
+
+/**
+ * Odoo-style history of a record: who created it, who changed what, and when; on pages with notes,
+ * the notes too, in one timeline, with the Log note box on top.
+ */
+export function HistoryPanel({ history, timeZone, notesOn, notes, saving = false }: Props) {
+    const deferred = notesOn ? ['history', 'notes'] : 'history';
+
     return (
         <Card>
             <CardHeader>
@@ -24,9 +46,15 @@ export function HistoryPanel({ history, timeZone }: Props) {
                     <Summary history={history ?? []} timeZone={timeZone} />
                 </Deferred>
             </CardHeader>
-            <CardContent>
-                <Deferred data="history" fallback={<Loading />} rescue={<Failed />}>
-                    <Timeline history={history ?? []} timeZone={timeZone} />
+            <CardContent className="flex flex-col gap-6">
+                {notesOn && <NoteBox type={notesOn.type} id={notesOn.id} notes={notes} saving={saving} />}
+                <Deferred data={deferred} fallback={<Loading />} rescue={<Failed />}>
+                    <Timeline
+                        history={history ?? NO_CHANGES}
+                        notes={notes ?? NO_NOTES}
+                        withNotes={notesOn !== undefined}
+                        timeZone={timeZone}
+                    />
                 </Deferred>
             </CardContent>
         </Card>
@@ -57,35 +85,61 @@ function Summary({ history, timeZone }: { history: HistoryEntry[]; timeZone: str
     );
 }
 
-function Timeline({ history, timeZone }: { history: HistoryEntry[]; timeZone: string }) {
-    if (history.length === 0) {
-        return <p className="text-sm text-muted-foreground">No changes recorded yet.</p>;
-    }
+function Timeline({
+    history,
+    notes,
+    withNotes,
+    timeZone,
+}: {
+    history: HistoryEntry[];
+    notes: Note[];
+    withNotes: boolean;
+    timeZone: string;
+}) {
+    const days = useMemo(() => {
+        const byDay = new Map<string, TimelineItem[]>();
+        for (const item of mergeTimeline(history, notes)) {
+            const day = formatDate(itemTime(item), timeZone);
+            const items = byDay.get(day);
+            if (items) items.push(item);
+            else byDay.set(day, [item]);
+        }
+        return [...byDay];
+    }, [history, notes, timeZone]);
 
-    const days = new Map<string, HistoryEntry[]>();
-    for (const entry of history) {
-        const day = formatDate(entry.createdAt, timeZone);
-        days.set(day, [...(days.get(day) ?? []), entry]);
+    if (history.length === 0 && notes.length === 0) {
+        return (
+            <p className="text-sm text-muted-foreground">
+                {withNotes ? 'No notes or changes yet.' : 'No changes recorded yet.'}
+            </p>
+        );
     }
 
     return (
         <div className="flex flex-col gap-6">
-            {[...days].map(([day, entries]) => (
+            {days.map(([day, items]) => (
                 <section key={day} className="flex flex-col gap-4">
                     <div className="flex items-center gap-3 text-xs text-muted-foreground">
                         <div className="h-px flex-1 bg-border" />
                         {day}
                         <div className="h-px flex-1 bg-border" />
                     </div>
-                    {entries.map((entry) => (
-                        <EntryRow key={entry.id} entry={entry} timeZone={timeZone} />
-                    ))}
+                    {items.map((item) =>
+                        item.kind === 'note' ? (
+                            <NoteRow key={`note-${item.note.id}`} note={item.note} timeZone={timeZone} />
+                        ) : (
+                            <EntryRow key={`change-${item.entry.id}`} entry={item.entry} timeZone={timeZone} />
+                        ),
+                    )}
                 </section>
             ))}
             {history.length >= HISTORY_LIMIT && (
                 <p className="text-center text-xs text-muted-foreground">
                     Showing the latest {HISTORY_LIMIT} changes. Older ones are in Admin → Audit log.
                 </p>
+            )}
+            {notes.length >= NOTES_LIMIT && (
+                <p className="text-center text-xs text-muted-foreground">Showing the latest {NOTES_LIMIT} notes.</p>
             )}
         </div>
     );

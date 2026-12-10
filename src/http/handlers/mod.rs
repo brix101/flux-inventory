@@ -1,10 +1,17 @@
 pub mod categories;
+pub mod check_requests;
 pub mod dashboard;
 pub mod home;
 pub mod invitation_logins;
 pub mod invitations;
 pub mod location_archives;
 pub mod locations;
+pub mod notes;
+pub mod notification_bulk_reads;
+pub mod notification_counts;
+pub mod notification_previews;
+pub mod notification_reads;
+pub mod notifications;
 pub mod partner_archives;
 pub mod partner_company_archives;
 pub mod partner_exports;

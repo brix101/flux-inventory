@@ -5,6 +5,7 @@
 
 use laravel::db::Json;
 use laravel::model::create;
+use laravel::prelude::*;
 use laravel::time::Timestamp;
 use laravel::validation::invalid;
 use serde::Serialize;
@@ -40,8 +41,8 @@ pub async fn post(
     if is_blank(body) {
         invalid!(body => "Write a note.");
     }
-    if body.contains('\0') {
-        invalid!(body => UNSAVABLE_CHARACTER);
+    if let Some(refusal) = refused_character(body) {
+        invalid!(body => refusal);
     }
     if body.chars().count() > MAX_BODY_CHARS {
         invalid!(body => "A note may have at most 5,000 characters.");
@@ -107,8 +108,8 @@ pub async fn request_check(
     target.ensure_can_view(author, company).await?;
 
     let message = if is_blank(message) { "" } else { message.trim() };
-    if message.contains('\0') {
-        invalid!(message => UNSAVABLE_CHARACTER);
+    if let Some(refusal) = refused_character(message) {
+        invalid!(message => refusal);
     }
     if message.chars().count() > MAX_MESSAGE_CHARS {
         invalid!(message => "The message may have at most 500 characters.");
@@ -124,6 +125,12 @@ pub async fn request_check(
             company.name
         ));
     };
+    if asked_recently(author, company, target, person.id).await? {
+        invalid!(user_id => format!(
+            "You already asked {} to check this a few minutes ago.",
+            person.name
+        ));
+    }
     let mentions = [Mention {
         id: person.id,
         name: person.name.clone(),
@@ -149,8 +156,45 @@ pub async fn request_check(
     .await
 }
 
-/// Postgres text can't hold a NUL; refused as a field error instead of a database error.
-const UNSAVABLE_CHARACTER: &str = "The text has a character that can't be saved (NUL).";
+/// Why `text` can't be saved, if it can't: Postgres text can't hold a NUL (a field error instead
+/// of a database error), and bidi overrides and isolates (U+202A–U+202E, U+2066–U+2069) could make
+/// a note or a notification read differently from what was written ("Trojan Source"). The plain
+/// direction marks U+200E and U+200F stay allowed.
+fn refused_character(text: &str) -> Option<&'static str> {
+    if text.contains('\0') {
+        return Some("The text has a character that can't be saved (NUL).");
+    }
+    if text
+        .chars()
+        .any(|c| matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'))
+    {
+        return Some("The text has a hidden text direction character that can't be saved.");
+    }
+    None
+}
+
+/// How long the same person may not be asked again about the same record by the same author.
+pub const REPEAT_ASK_MINUTES: i64 = 10;
+
+/// Whether `author` asked `person_id` to check `target` in `company` in the last
+/// [`REPEAT_ASK_MINUTES`].
+async fn asked_recently(author: &User, company: &Company, target: &Target, person_id: i64) -> laravel::Result<bool> {
+    let since = laravel::now().minus(REPEAT_ASK_MINUTES.minutes()).timestamp();
+    let recent = Note::query()
+        .filter(
+            Note::company_id.eq(company.id)
+                & Note::record_type.eq(target.record_type())
+                & Note::record_id.eq(target.id())
+                & Note::kind.eq(NoteKind::CheckRequest)
+                & Note::user_id.eq(author.id)
+                & Note::created_at.gt(since),
+        )
+        .get()
+        .await?;
+    Ok(recent
+        .iter()
+        .any(|note| note.mentions.0.iter().any(|mention| mention.id == person_id)))
+}
 
 /// Spaces, line breaks and zero-width characters only: nothing anyone would see.
 fn is_blank(text: &str) -> bool {
