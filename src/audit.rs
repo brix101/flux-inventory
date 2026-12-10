@@ -821,6 +821,18 @@ pub async fn history_except(
     subject_id: i64,
     hidden: &[&str],
 ) -> laravel::Result<Vec<HistoryEntry>> {
+    history_without(company_id, subject_type, subject_id, hidden, &[]).await
+}
+
+/// Like [`history_except`], also without the entries of the `skipped_events` (a company's
+/// settings page leaves out its `data.exported` entries). Left out in the query too.
+pub async fn history_without(
+    company_id: i64,
+    subject_type: &str,
+    subject_id: i64,
+    hidden: &[&str],
+    skipped_events: &[&str],
+) -> laravel::Result<Vec<HistoryEntry>> {
     let logs = AuditLog::query()
         .filter(
             AuditLog::subject_type.eq(subject_type)
@@ -829,6 +841,9 @@ pub async fn history_except(
         )
         .when(!hidden.is_empty(), |q| {
             q.filter(AuditLog::record_type.is_not_in(hidden.to_vec()))
+        })
+        .when(!skipped_events.is_empty(), |q| {
+            q.filter(AuditLog::event.is_not_in(skipped_events.to_vec()))
         })
         .order_by(AuditLog::id.desc())
         .limit(HISTORY_LIMIT)

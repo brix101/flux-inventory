@@ -349,10 +349,7 @@ async fn the_refusal_never_suggests_a_number_above_the_cap(app: Application) -> 
 
     let (field, message) = refusal(set_next(&alpha, 999_999_999).await);
     assert_eq!(field, "next_sku_number");
-    assert_eq!(
-        message,
-        "P26999999999 is past the maximum; rename that product's SKU first."
-    );
+    assert_eq!(message, "P26999999999 is past the maximum; use another prefix.");
     assert!(!message.contains("1000000000"), "{message}");
 
     Ok(())

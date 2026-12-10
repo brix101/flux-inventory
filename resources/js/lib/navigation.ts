@@ -111,6 +111,7 @@ export const apps: NavApp[] = [
         label: 'Settings',
         icon: SettingsIcon,
         items: [
+            { title: 'Company', path: '/settings/company', permission: 'settings:view' },
             {
                 title: 'Users',
                 path: '/settings/users',

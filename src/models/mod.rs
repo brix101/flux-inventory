@@ -1,6 +1,7 @@
 mod audit_log;
 mod category;
 mod company;
+mod document_number;
 mod group;
 mod invitation;
 mod note;
@@ -14,6 +15,7 @@ mod user;
 pub use audit_log::AuditLog;
 pub use category::{Category, CategoryFactory};
 pub use company::{Company, CompanyFactory, CompanyName, CompanyPolicy, CompanyUser};
+pub use document_number::DocumentNumberFormat;
 pub use group::{Group, GroupPermission, GroupUser, PermissionOverride};
 pub use invitation::Invitation;
 pub use note::{Mention, Note, NoteKind};

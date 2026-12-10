@@ -226,6 +226,11 @@ impl Audited for Product {
             "category_id" => category_path(value, format).await,
             "stock_unit_id" | "purchase_unit_id" => unit_name(value, format).await,
             "owner_company_id" => Company::display_name(value, format).await,
+            // A price logged without its currency (the saved row didn't carry it) reads like the others.
+            "sale_price" => Ok(match value {
+                Value::Decimal(Some(amount)) => Some(money_text(amount)),
+                _ => format.readable(value),
+            }),
             "product_type" => Ok(format.readable(value).map(|key| match key.as_str() {
                 "stocked" => ProductType::Stocked.label().to_owned(),
                 "service" => ProductType::Service.label().to_owned(),

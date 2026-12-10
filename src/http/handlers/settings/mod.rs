@@ -1,5 +1,6 @@
 pub mod audit_exports;
 pub mod audit_logs;
+pub mod company;
 pub mod group_assignments;
 pub mod group_exports;
 pub mod group_members;

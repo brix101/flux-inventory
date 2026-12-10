@@ -1,12 +1,16 @@
 use crate::support::{
-    entries, gamma, manager_of, page_history, product, put_in_groups, save_product, two_companies, use_currency,
+    edit_form, entries, gamma, manager_of, page_history, product, put_in_groups, save_product, two_companies,
+    use_currency,
 };
-use app::audit::{self, FieldChange};
+use app::audit::{self, Audited, FieldChange, Format};
 use app::models::{AuditLog, Category, Company, Product, User};
+use laravel::db::Value as DbValue;
 use laravel::model::{create, update};
 use laravel::numeric::Decimal;
 use laravel::testing::prelude::*;
+use laravel::time::tz::TimeZone;
 use serde_json::{Value, json};
+use std::borrow::Cow;
 
 fn change(field: &str, old: Option<&str>, new: Option<&str>) -> FieldChange {
     FieldChange {
@@ -606,6 +610,58 @@ async fn a_stale_page_typing_the_stored_amount_logs_the_new_currency(app: Applic
         logs[before].changes.0,
         vec![change(Product::SHARED_SALE_PRICE, Some("PHP 11.00"), Some("USD 11.00"))]
     );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn shared_prices_show_at_least_two_decimals_in_history(app: Application) -> laravel::Result<()> {
+    let s = two_companies().await?;
+    let ana = manager_of(&s.alpha, "Ana Reyes", "ana@review.test").await?;
+    let bolt = product(&s.alpha, "Hex bolt M8", "HB-M8").await?;
+    app.post("/alpha/products")
+        .acting_as(&ana)
+        .json(edit_form(&bolt, json!({ "name": "Hex bolt M10", "sale_price": "395" })))
+        .await
+        .assert_redirect();
+    let created = Product::query()
+        .filter(Product::name.eq("Hex bolt M10"))
+        .first()
+        .await?
+        .expect("the new product");
+    save_product(&app, &ana, "alpha", &created, json!({ "sale_price": "60.755" })).await?;
+
+    let history = page_history(&app, &ana, format!("/alpha/products/{}", created.id)).await;
+    let prices: Vec<(Value, Value)> = history
+        .iter()
+        .flat_map(|row| row["changes"].as_array().cloned().unwrap_or_default())
+        .filter(|change| change["field"] == Product::SHARED_SALE_PRICE)
+        .map(|change| (change["old"].clone(), change["new"].clone()))
+        .collect();
+    assert!(
+        prices.contains(&(Value::Null, json!("PHP 395.00"))),
+        "at least 2 decimals: {prices:?}"
+    );
+    assert!(
+        prices.contains(&(json!("PHP 395.00"), json!("PHP 60.755"))),
+        "more only when they matter: {prices:?}"
+    );
+
+    Ok(())
+}
+
+/// A price that reaches History without its currency (a save that didn't load it) reads the same
+/// way: at least 2 decimals, more only when they matter.
+#[laravel::test]
+async fn a_shared_price_without_its_currency_reads_like_the_others(_app: Application) -> laravel::Result<()> {
+    let format = Format::new(TimeZone::UTC);
+    let shown = async |amount: &str| -> laravel::Result<Option<String>> {
+        let value = DbValue::Decimal(Some(Cow::Owned(amount.parse::<Decimal>()?)));
+        <Product as Audited>::display("sale_price", &value, &format).await
+    };
+    assert_eq!(shown("395.0000").await?.as_deref(), Some("395.00"));
+    assert_eq!(shown("60.7550").await?.as_deref(), Some("60.755"));
+    assert_eq!(shown("0.1235").await?.as_deref(), Some("0.1235"));
 
     Ok(())
 }

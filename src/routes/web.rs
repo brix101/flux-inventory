@@ -168,6 +168,9 @@ pub fn routes(route: &mut Router) {
                 route.put("/settings/users/{user}/groups", settings::user_groups::update);
                 route.put("/settings/users/{user}/overrides", settings::user_overrides::update);
 
+                route.get("/settings/company", settings::company::edit);
+                route.put("/settings/company", settings::company::update);
+
                 route.get("/settings/audit", settings::audit_logs::index);
                 route
                     .get("/settings/audit/export", settings::audit_exports::index)

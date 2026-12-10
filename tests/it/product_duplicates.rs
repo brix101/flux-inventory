@@ -283,7 +283,7 @@ async fn the_created_copy_is_owned_by_the_current_company(app: Application) -> l
     let s = managers().await?;
     let rice = rice(&s.alpha, "PHP").await?;
 
-    // Beta duplicates Alpha's product and creates it with a SKU of its own.
+    // Beta duplicates Alpha's product and creates it; it gets the next automatic SKU.
     let mut copy = Value::Null;
     app.get(copy_url("beta", &rice))
         .acting_as(&s.beta_user)
@@ -298,7 +298,6 @@ async fn the_created_copy_is_owned_by_the_current_company(app: Application) -> l
         .acting_as(&s.beta_user)
         .json(json!({
             "name": copy["name"],
-            "sku": "RICE-J2",
             "barcode": null,
             "category_id": copy["categoryId"],
             "product_type": copy["type"],
@@ -312,10 +311,10 @@ async fn the_created_copy_is_owned_by_the_current_company(app: Application) -> l
         .assert_redirect();
 
     let created = Product::query()
-        .filter(Product::sku.eq("RICE-J2"))
+        .filter(Product::name.eq("Jasmine rice (copy)"))
         .first_or_fail()
         .await?;
-    assert_eq!(created.name, "Jasmine rice (copy)");
+    assert_ne!(created.sku, rice.sku);
     assert_eq!(created.owner_company_id, s.beta.id);
     assert_eq!(created.purchase_unit_id, rice.purchase_unit_id);
     assert_eq!(created.barcode, None);

@@ -20,17 +20,18 @@ use crate::models::{
 };
 use crate::money::round_half_up;
 use crate::notes;
+use crate::numbering;
 use crate::records::RecordType;
 use crate::stock;
 use crate::unique::explain_unique_violation;
 
+/// The product's shared details. No SKU: it is read-only, generated when the product is created
+/// (`store`) and never changed through the app, so a `sku` sent with either is ignored.
 #[laravel::input]
 #[validate(authenticated)]
 pub struct ProductForm {
     #[validate(required, max_length(255))]
     name: String,
-    #[validate(required, max_length(64), label = "SKU")]
-    sku: String,
     #[validate(
         max_length(64),
         regex(r"\A[A-Za-z0-9]+\z").message("The barcode may only contain letters and digits.")
@@ -748,6 +749,8 @@ pub async fn create(
     ))
 }
 
+/// Creates the product with the next automatic SKU of this company's series; a SKU sent with the
+/// form is ignored.
 pub async fn store(
     user: Authenticated<User>,
     company: Company,
@@ -757,10 +760,12 @@ pub async fn store(
         .await?;
     check(&form, None).await?;
 
+    let mut sku = None;
     let saved = audit::transaction(async || {
+        let generated = sku.insert(numbering::next_sku(&company).await?);
         create!(Product {
             name: &form.name,
-            sku: &form.sku,
+            sku: generated.as_str(),
             barcode: form.barcode.as_deref(),
             category_id: form.category_id,
             product_type: form.product_type,
@@ -775,6 +780,10 @@ pub async fn store(
         .await
     })
     .await;
+    let saved = match &sku {
+        Some(sku) => numbering::explain_taken_sku(saved, sku).await,
+        None => saved,
+    };
     let product = explain_unique_violation(saved, async || check(&form, None).await).await?;
 
     inertia::flash("toast", format!("Product {} created.", product.name))?;
@@ -909,7 +918,6 @@ pub async fn update(
         let owner_company_id = requested_owner.unwrap_or(product.owner_company_id);
         update!(product {
             name: &form.name,
-            sku: &form.sku,
             barcode: form.barcode.as_deref(),
             category_id: form.category_id,
             product_type: form.product_type,
@@ -1024,7 +1032,7 @@ async fn check(form: &ProductForm, product: Option<&Product>) -> laravel::Result
         );
     }
     check_units(form, &mut errors).await?;
-    check_codes(form, product.map(|product| product.id), &mut errors).await?;
+    check_barcode(form, product.map(|product| product.id), &mut errors).await?;
     if let Some(product) = product {
         check_stock_locks(form, product, &mut errors).await?;
     }
@@ -1087,30 +1095,16 @@ async fn check_units(form: &ProductForm, errors: &mut InvalidInput) -> laravel::
     Ok(())
 }
 
-/// Names the product that already has the SKU (in any letter case) or the barcode, archived
-/// products included.
-async fn check_codes(form: &ProductForm, except: Option<i64>, errors: &mut InvalidInput) -> laravel::Result<()> {
-    let except = except.unwrap_or(0);
-    let sku = form.sku.as_str();
-    let sku_owner = Product::query()
-        .filter(db::raw!("lower(sku) = lower({sku})"))
-        .filter(Product::id.ne(except))
+/// Names the product that already has the barcode, archived products included.
+async fn check_barcode(form: &ProductForm, except: Option<i64>, errors: &mut InvalidInput) -> laravel::Result<()> {
+    let Some(barcode) = form.barcode.as_deref() else {
+        return Ok(());
+    };
+    let owner = Product::query()
+        .filter(Product::barcode.eq(barcode) & Product::id.ne(except.unwrap_or(0)))
         .first()
         .await?;
-    let barcode_owner = match form.barcode.as_deref() {
-        Some(barcode) => {
-            Product::query()
-                .filter(Product::barcode.eq(barcode) & Product::id.ne(except))
-                .first()
-                .await?
-        }
-        None => None,
-    };
-
-    if let Some(owner) = sku_owner {
-        errors.add("sku", already_used_by(&owner));
-    }
-    if let Some(owner) = barcode_owner {
+    if let Some(owner) = owner {
         errors.add("barcode", already_used_by(&owner));
     }
     Ok(())

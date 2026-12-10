@@ -4,7 +4,7 @@ use crate::support::{
 };
 use app::access;
 use app::models::{AuditLog, Category, Company, CompanyProduct, Product, Unit, UnitCategory, User};
-use laravel::model::create;
+use laravel::model::{create, update};
 use laravel::numeric::Decimal;
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};
@@ -49,15 +49,59 @@ fn with(mut form: Value, changes: Value) -> Value {
     form
 }
 
-/// Creates a product through the form, as `user` in `company`.
+/// Creates a product through the form, as `user` in `company`, then gives it the form's SKU
+/// through the model (the app never changes a SKU; these tests name products by it).
 async fn create_product(app: &Application, user: &User, company: &str, form: Value) -> laravel::Result<Product> {
-    let sku = form["sku"].as_str().expect("a sku").to_owned();
+    let mut created = create_with_generated_sku(app, user, company, form.clone()).await?;
+    let sku = form["sku"].as_str().expect("a sku").trim().to_owned();
+    app::audit::transaction(async || update!(created { sku: sku.as_str() }).await).await?;
+    Ok(created)
+}
+
+/// Creates a product through the form, as `user` in `company`, keeping its automatic SKU, and
+/// checks `store` saved every other field as sent.
+async fn create_with_generated_sku(
+    app: &Application,
+    user: &User,
+    company: &str,
+    form: Value,
+) -> laravel::Result<Product> {
     app.post(format!("/{company}/products"))
         .acting_as(user)
-        .json(form)
+        .json(form.clone())
         .await
         .assert_redirect();
-    Product::query().filter(Product::sku.eq(sku)).first_or_fail().await
+    let name = form["name"].as_str().expect("a name").trim().to_owned();
+    let created = Product::query()
+        .filter(Product::name.eq(name))
+        .order_by(Product::id.desc())
+        .first_or_fail()
+        .await?;
+    assert_saved_as_sent(&created, &form);
+    Ok(created)
+}
+
+/// The created product holds what the form sent, every field but the SKU (blank text is none).
+fn assert_saved_as_sent(product: &Product, form: &Value) {
+    let text = |key: &str| {
+        form.get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned)
+    };
+    let id = |key: &str| form.get(key).and_then(Value::as_i64);
+    assert_eq!(Some(product.name.clone()), text("name"));
+    assert_eq!(product.barcode, text("barcode"), "barcode");
+    assert_eq!(product.description, text("description"), "description");
+    assert_eq!(product.category_id, id("category_id"), "category");
+    assert_eq!(json!(product.product_type), form["product_type"], "type");
+    assert_eq!(Some(product.unit_category_id), id("unit_category_id"), "unit category");
+    assert_eq!(Some(product.stock_unit_id), id("stock_unit_id"), "stock unit");
+    assert_eq!(Some(product.purchase_unit_id), id("purchase_unit_id"), "purchase unit");
+    let price = text("sale_price").map(|price| price.parse::<Decimal>().expect("a price"));
+    assert_eq!(product.sale_price, price, "sale price");
+    assert_eq!(product.price_currency.is_some(), price.is_some(), "price currency");
 }
 
 fn settings_form(changes: Value) -> Value {
@@ -128,7 +172,8 @@ async fn a_product_created_in_alpha_shows_in_beta_and_opens_with_no_settings_row
 }
 
 #[laravel::test]
-async fn creating_a_product_goes_to_its_page_and_trims_the_sku(app: Application) -> laravel::Result<()> {
+async fn creating_a_product_goes_to_its_page_and_the_sku_never_changes(app: Application) -> laravel::Result<()> {
+    app.travel_to("2026-06-01T00:00:00Z".parse::<laravel::time::Timestamp>()?);
     let s = managers().await?;
 
     let response = app
@@ -137,11 +182,20 @@ async fn creating_a_product_goes_to_its_page_and_trims_the_sku(app: Application)
         .json(product_form("Hex bolt M8", "  HB-M8  "))
         .await;
     let bolt = Product::query()
-        .filter(Product::sku.eq("HB-M8"))
+        .filter(Product::name.eq("Hex bolt M8"))
         .first_or_fail()
         .await?;
     response.assert_redirect_to(format!("/alpha/products/{}", bolt.id));
+    assert_eq!(bolt.sku, "P2600001", "a new product gets the next automatic SKU");
     assert!(bolt.barcode.is_none());
+
+    // The SKU is read-only: one sent with an update is ignored.
+    app.put(format!("/alpha/products/{}", bolt.id))
+        .acting_as(&s.alpha_user)
+        .json(product_form("Hex bolt M8", "  HB-M8  "))
+        .await
+        .assert_redirect();
+    assert_eq!(Product::find_or_fail(bolt.id).await?.sku, "P2600001");
 
     app.get("/alpha/products/create")
         .acting_as(&s.alpha_user)
@@ -155,7 +209,7 @@ async fn creating_a_product_goes_to_its_page_and_trims_the_sku(app: Application)
 }
 
 #[laravel::test]
-async fn a_duplicate_sku_or_barcode_is_refused(app: Application) -> laravel::Result<()> {
+async fn a_duplicate_barcode_is_refused_and_an_update_never_takes_a_sku(app: Application) -> laravel::Result<()> {
     let s = managers().await?;
     let bolt = create_product(
         &app,
@@ -166,12 +220,13 @@ async fn a_duplicate_sku_or_barcode_is_refused(app: Application) -> laravel::Res
     .await?;
     let nut = create_product(&app, &s.alpha_user, "alpha", product_form("Hex nut M8", "HN-M8")).await?;
 
-    // Another letter case is the same SKU.
-    app.post("/alpha/products")
+    // Another product's SKU sent with an update is ignored, not refused.
+    app.put(format!("/alpha/products/{}", nut.id))
         .acting_as(&s.alpha_user)
-        .json(product_form("Bolt copy", "hb-m8"))
+        .json(product_form("Hex nut M8", "hb-m8"))
         .await
-        .assert_invalid_messages(&[("sku", "Already used by Hex bolt M8")]);
+        .assert_redirect();
+    assert_eq!(Product::find_or_fail(nut.id).await?.sku, "HN-M8");
 
     app.post("/alpha/products")
         .acting_as(&s.alpha_user)
@@ -182,28 +237,27 @@ async fn a_duplicate_sku_or_barcode_is_refused(app: Application) -> laravel::Res
         .await
         .assert_invalid_messages(&[("barcode", "Already used by Hex bolt M8")]);
 
-    // An archived product still holds its SKU, and so does a product in its own edit.
+    // An archived product still holds its barcode, against an edit from another company too.
     app.post(format!("/alpha/products/{}/archive", bolt.id))
         .acting_as(&s.alpha_user)
         .json(json!({}))
         .await
         .assert_redirect();
-    app.post("/beta/products")
+    app.put(format!("/beta/products/{}", nut.id))
         .acting_as(&s.beta_user)
-        .json(product_form("Bolt copy", "Hb-M8"))
+        .json(with(
+            product_form("Hex nut M8", "HN-M8"),
+            json!({ "barcode": "4800123" }),
+        ))
         .await
-        .assert_invalid_messages(&[("sku", "Already used by Hex bolt M8 (archived)")]);
-    app.put(format!("/alpha/products/{}", nut.id))
-        .acting_as(&s.alpha_user)
-        .json(product_form("Hex nut M8", "HB-m8"))
-        .await
-        .assert_invalid(&["sku"]);
+        .assert_invalid_messages(&[("barcode", "Already used by Hex bolt M8 (archived)")]);
     app.put(format!("/alpha/products/{}", nut.id))
         .acting_as(&s.alpha_user)
         .json(product_form("Hex nut M8 (zinc)", "hn-m8"))
         .await
         .assert_redirect();
-    assert_eq!(Product::find_or_fail(nut.id).await?.sku, "hn-m8");
+    let nut = Product::find_or_fail(nut.id).await?;
+    assert_eq!((nut.name.as_str(), nut.sku.as_str()), ("Hex nut M8 (zinc)", "HN-M8"));
 
     // Barcodes are letters and digits only.
     app.post("/alpha/products")
@@ -477,7 +531,7 @@ async fn hiding_in_alpha_leaves_beta_alone_and_archiving_hides_everywhere(app: A
 #[laravel::test]
 async fn archiving_hiding_and_pricing_write_history(app: Application) -> laravel::Result<()> {
     let s = managers().await?;
-    let bolt = create_product(&app, &s.alpha_user, "alpha", product_form("Hex bolt M8", "HB-M8")).await?;
+    let bolt = create_with_generated_sku(&app, &s.alpha_user, "alpha", product_form("Hex bolt M8", "HB-M8")).await?;
 
     app.post(format!("/alpha/products/{}/company-archive", bolt.id))
         .acting_as(&s.alpha_user)
@@ -841,6 +895,8 @@ async fn unit_and_code_errors_come_back_together(app: Application) -> laravel::R
     .await?;
     let nut = create_product(&app, &s.alpha_user, "alpha", product_form("Hex nut M8", "HN-M8")).await?;
 
+    // The SKU is never read (automatic on create, read-only after), so only the barcode and units
+    // can clash.
     app.post("/alpha/products")
         .acting_as(&s.alpha_user)
         .json(with(
@@ -848,7 +904,15 @@ async fn unit_and_code_errors_come_back_together(app: Application) -> laravel::R
             json!({ "barcode": "4800123", "stock_unit_id": Unit::KG }),
         ))
         .await
-        .assert_invalid(&["sku", "barcode", "stock_unit_id"]);
+        .assert_invalid(&["barcode", "stock_unit_id"]);
+    app.put(format!("/alpha/products/{}", nut.id))
+        .acting_as(&s.alpha_user)
+        .json(with(
+            product_form("Hex nut M8", "hb-m8"),
+            json!({ "barcode": "4800123", "stock_unit_id": Unit::KG }),
+        ))
+        .await
+        .assert_invalid(&["barcode", "stock_unit_id"]);
 
     app.put(format!("/alpha/products/{}", nut.id))
         .acting_as(&s.alpha_user)
@@ -857,7 +921,7 @@ async fn unit_and_code_errors_come_back_together(app: Application) -> laravel::R
             json!({ "unit_category_id": UnitCategory::WEIGHT, "purchase_unit_id": Unit::PCS }),
         ))
         .await
-        .assert_invalid(&["unit_category_id", "purchase_unit_id", "sku"]);
+        .assert_invalid(&["unit_category_id", "purchase_unit_id"]);
     assert_eq!(Product::find_or_fail(nut.id).await?.sku, "HN-M8");
     assert_eq!(Product::find_or_fail(bolt.id).await?.sku, "HB-M8");
 
@@ -1191,7 +1255,7 @@ async fn a_company_in_another_currency_gets_no_price_from_the_shared_one(app: Ap
 #[laravel::test]
 async fn a_shared_price_keeps_four_decimals_exactly_and_refuses_more(app: Application) -> laravel::Result<()> {
     let s = managers().await?;
-    let created = create_product(
+    let created = create_with_generated_sku(
         &app,
         &s.alpha_user,
         "alpha",
@@ -1401,7 +1465,8 @@ async fn a_crafted_owner_is_ignored_on_create(app: Application) -> laravel::Resu
             .json(new_product(sku))
             .await
             .assert_redirect();
-        let created = Product::query().filter(Product::sku.eq(sku)).first_or_fail().await?;
+        // Both are named "Hex bolt": the newest is the one just created.
+        let created = Product::query().order_by(Product::id.desc()).first_or_fail().await?;
         assert_eq!(created.owner_company_id, s.alpha.id, "{sku}");
         let logs = entries("product", created.id).await?;
         assert_eq!(logs.len(), 1);

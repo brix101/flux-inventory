@@ -1,0 +1,186 @@
+//! Settings → Company: the company's own settings, one card each. Name, code, currency and
+//! timezone are shown, not edited here. The Products card holds the SKU sequence (Sprint 13).
+
+use laravel::auth::Authenticated;
+use laravel::inertia::{self, Page, props};
+use laravel::model::update;
+use laravel::prelude::*;
+use laravel::validation::{Field, InvalidInput, RuleError, Sometimes, ValidatesRequest, ValidationRule};
+use serde::Serialize;
+
+use crate::access::Permission;
+use crate::audit;
+use crate::models::{Company, CompanyPolicy, User};
+use crate::numbering;
+
+/// Every card's fields, flat: field errors keep the names the save helpers use
+/// (`next_sku_number`). Anything else sent (a name, a currency) is ignored. Every check is a
+/// field rule (odd types included), so all of the form's field errors come back together.
+#[laravel::input]
+pub struct CompanySettingsForm {
+    // Products card.
+    #[validate(required.message("Enter a prefix."), PrefixPattern)]
+    sku_prefix: String,
+    #[validate(
+        required.message("Pick from 1 to 10 digits."),
+        min_value(1).message("Pick from 1 to 10 digits."),
+        max_value(10).message("Pick from 1 to 10 digits."),
+        invalid = "Pick from 1 to 10 digits.",
+    )]
+    sku_padding: i16,
+    /// Sent only when changed.
+    #[validate(
+        required.message("Enter the next number."),
+        min_value(1).message("Pick a number from 1 to 999,999,999."),
+        max_value(999_999_999).message("Pick a number from 1 to 999,999,999."),
+        invalid = "Pick a number from 1 to 999,999,999.",
+    )]
+    next_sku_number: Sometimes<i64>,
+}
+
+const DIGITS_MESSAGE: &str = "Pick from 1 to 10 digits.";
+const NEXT_NUMBER_MESSAGE: &str = "Pick a number from 1 to 999,999,999.";
+
+/// A prefix pattern (SKU or document number), checked by `numbering::check_prefix_pattern`.
+pub struct PrefixPattern;
+
+impl ValidationRule for PrefixPattern {
+    async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
+        let pattern = field.value.and_then(|value| value.as_str()).unwrap_or_default();
+        match numbering::check_prefix_pattern(pattern) {
+            Some(message) => Err(field.reject(message)),
+            None => Ok(()),
+        }
+    }
+}
+
+/// Saving needs `settings:edit`, refused before the form is read.
+impl ValidatesRequest for CompanySettingsForm {
+    async fn authorize(request: &Request) -> laravel::Result<bool> {
+        let Some(user) = request.user::<User>().await? else {
+            return Ok(false);
+        };
+        let company: Company = request.model("company").await?;
+        user.can(CompanyPolicy::allows, (&company, &Permission::SettingsEdit))
+            .await
+    }
+}
+
+/// The Products card (`ProductNumbering` in `types/settings.ts`).
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ProductNumbering {
+    sku_prefix: String,
+    sku_padding: i16,
+    /// For today's filled-in prefix.
+    next_sku_number: i64,
+    next_sku: String,
+    default_sku_prefix: &'static str,
+    /// The other companies whose saved pattern fills in the same prefix today, by name only:
+    /// they share its counter.
+    shared_with: Vec<String>,
+}
+
+pub async fn edit(user: Authenticated<User>, company: Company) -> laravel::Result<Page> {
+    user.authorize(CompanyPolicy::allows, (&company, &Permission::SettingsView))
+        .await?;
+
+    let next_sku_number = numbering::peek_sku_number(&company).await?;
+    let products = ProductNumbering {
+        next_sku: numbering::format_number(
+            &numbering::sku_prefix_today(&company),
+            next_sku_number,
+            company.sku_padding,
+        ),
+        next_sku_number,
+        sku_prefix: company.sku_prefix.clone(),
+        sku_padding: company.sku_padding,
+        default_sku_prefix: numbering::DEFAULT_SKU_PREFIX,
+        shared_with: numbering::companies_sharing_sku_prefix(&company)
+            .await?
+            .into_iter()
+            .map(|other| other.name)
+            .collect(),
+    };
+    let company_id = company.id;
+
+    Ok(inertia::render(
+        "settings/company/Edit",
+        props! {
+            // The company's own settings entries: not its exports or invitations.
+            "history" => inertia::defer(async move || {
+                audit::history_without(company_id, "company", company_id, &["invitation"], &["data.exported"]).await
+            })
+            .rescue(),
+            // The company's local date, which the patterns' previews fill in.
+            "today" => numbering::company_today(&company).to_string(),
+            "products" => products,
+            "company" => company,
+        },
+    ))
+}
+
+pub async fn update(
+    user: Authenticated<User>,
+    company: Company,
+    Valid(form): Valid<CompanySettingsForm>,
+) -> laravel::Result<Redirect> {
+    user.authorize(CompanyPolicy::allows, (&company, &Permission::SettingsEdit))
+        .await?;
+    let mut errors = InvalidInput::new();
+    let next_sku_number = check_products(&form, &mut errors);
+    if !errors.is_empty() {
+        return Err(errors.into());
+    }
+    let company_id = company.id;
+
+    audit::transaction(async || {
+        // Never `lock_for_update`: it would deadlock with a product or document save.
+        numbering::lock_company_settings(&company).await?;
+        let mut company = Company::query()
+            .filter(Company::id.eq(company_id))
+            .first_or_fail()
+            .await?;
+        save_products(&mut company, &form, next_sku_number).await
+    })
+    .await?;
+
+    inertia::flash("toast", "Company settings saved.")?;
+
+    Ok(Redirect::back())
+}
+
+/// The Products card's checks again, as the last guard before saving (the field rules already
+/// ran them), added to `errors` so other cards' checks can join; returns the next number to set,
+/// if one was sent.
+fn check_products(form: &CompanySettingsForm, errors: &mut InvalidInput) -> Option<i64> {
+    if let Some(message) = numbering::check_prefix_pattern(&form.sku_prefix) {
+        errors.add("sku_prefix", message);
+    }
+    if !numbering::PADDING_DIGITS.contains(&form.sku_padding) {
+        errors.add("sku_padding", DIGITS_MESSAGE);
+    }
+    let number = form.next_sku_number.present().copied();
+    if number.is_some_and(|number| !(1..=numbering::NEXT_NUMBER_MAX).contains(&number)) {
+        errors.add("next_sku_number", NEXT_NUMBER_MESSAGE);
+    }
+    number
+}
+
+/// Saves the Products card on the locked company: the pattern and digits, then the next number
+/// for the new pattern's prefix today (its history line joins the save's entry).
+async fn save_products(
+    company: &mut Company,
+    form: &CompanySettingsForm,
+    next_sku_number: Option<i64>,
+) -> laravel::Result<()> {
+    update!(company {
+        sku_prefix: &form.sku_prefix,
+        sku_padding: form.sku_padding,
+    })
+    .await?;
+    if let Some(number) = next_sku_number {
+        numbering::set_next_sku_number(company, number).await?;
+    }
+    Ok(())
+}

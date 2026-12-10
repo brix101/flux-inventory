@@ -279,10 +279,10 @@ describe('navigation edge cases (tester)', () => {
     });
 
     it('shows every Settings item for a member holding them all', () => {
-        const settings = visibleApps(apps, can(['users:view', 'roles:manage', 'audit:view']))[0];
+        const settings = visibleApps(apps, can(['settings:view', 'users:view', 'roles:manage', 'audit:view']))[0];
 
         expect(settings.key).toBe('settings');
-        expect(settings.items.map((item) => item.title)).toEqual(['Users', 'Groups', 'Audit log']);
+        expect(settings.items.map((item) => item.title)).toEqual(['Company', 'Users', 'Groups', 'Audit log']);
     });
 
     it('does not change the shared menu when filtering', () => {
@@ -346,6 +346,7 @@ describe('createAction', () => {
             'Stock',
             'Moves',
             'Locations',
+            'Company',
             'Audit log',
         ]);
     });

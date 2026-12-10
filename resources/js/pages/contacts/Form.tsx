@@ -9,11 +9,12 @@ import { AskToCheckDialog } from '@/components/record/ask-to-check-dialog';
 import { RecordHeader } from '@/components/record/record-header';
 import { RecordMenu, confirmThenToggle, type RecordMenuItem } from '@/components/record/record-menu';
 import { RecordPager, useBackToList } from '@/components/record/record-pager';
-import { RecordPage } from '@/components/record/record-page';
+import { RECORD_CARD, RECORD_CARD_HEADER, RecordPage } from '@/components/record/record-page';
+import { RecordTabs, useRecordTabs } from '@/components/record/record-tabs';
 import { EnterSubmits, SaveActions, UnsavedBadge } from '@/components/record/save-actions';
 import { Badge } from '@/components/ui/badge';
 import { DecimalInput } from '@/components/fields/decimal-input';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardDescription, CardHeader } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Field, FieldDescription, FieldError, FieldLabel, FieldLegend, FieldSet } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
@@ -25,6 +26,7 @@ import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
 import { AppLayout } from '@/layouts/app-layout';
 import { joinNames, sharedDetailsText } from '@/lib/product-cards';
 import { changedFields, keepEdits, submitPart, type SaveResult } from '@/lib/record-save';
+import { changedAmong, fieldsExcept, hasFieldErrors } from '@/lib/record-tabs';
 import type { Company, HistoryEntry, SharedProps } from '@/types';
 import type { PartnerAbilities, PartnerDetail, PartnerRole, PartnerSettings } from '@/types/contacts';
 import type { Note } from '@/types/notes';
@@ -59,14 +61,13 @@ interface SettingsData {
     notes: string;
 }
 
+/** The shared fields on top of the page, above the tabs; the rest are in General information. */
+const SHEET_FIELDS = ['name', 'is_customer', 'is_supplier', 'email', 'phone'] as const;
+
 const ROLES: { role: PartnerRole; field: 'is_customer' | 'is_supplier'; label: string; hint: string }[] = [
     { role: 'customer', field: 'is_customer', label: 'Customer', hint: 'You sell to them.' },
     { role: 'supplier', field: 'is_supplier', label: 'Supplier', hint: 'You buy from them.' },
 ];
-
-// The record cards get more room than the default card, as on the product page.
-const ROOMY_CARD = '[--card-spacing:--spacing(6)]';
-const ROOMY_HEADER = 'gap-1.5 border-b';
 
 const showError = (errors: Record<string, string>) => toast.error(Object.values(errors)[0]);
 
@@ -123,6 +124,9 @@ function ContactRecord(props: Props & { base: string; title: string }) {
     const confirm = useConfirm();
     const [asking, setAsking] = useState(false);
     const form = useForm<PartnerData>(formData(partner, startingRole(props)));
+    // The shared details as last loaded or saved (the form's defaults), for the General
+    // information tab's unsaved marker.
+    const [savedContact, setSavedContact] = useState(form.data);
     const settingsForm = useForm<SettingsData>(settingsData(settings));
     // What the settings form was built from or last given by the server (its defaults): the
     // settings save sends only the fields that differ from it, so a field the user didn't touch
@@ -165,6 +169,7 @@ function ContactRecord(props: Props & { base: string; title: string }) {
                 const saved = formData(props.partner, null);
                 form.setData((current) => keepEdits(current, sent, saved));
                 form.setDefaults(saved);
+                setSavedContact(saved);
                 resyncSettings(props.settings);
             },
         });
@@ -203,7 +208,17 @@ function ContactRecord(props: Props & { base: string; title: string }) {
         { form, editable: contactEditable, always: !partner, save: saveContact },
         { form: settingsForm, editable: settingsEditable, save: saveSettings },
     ]);
-    const save = () => void record.save();
+    const showsSettings = !!partner && !!settings;
+    // The name, roles, email and phone sit above the tabs: their errors open no tab.
+    const generalFields = fieldsExcept(form.data, SHEET_FIELDS);
+    const generalInvalid = hasFieldErrors(form.errors, generalFields);
+    const settingsInvalid = hasFieldErrors(settingsForm.errors, Object.keys(settingsForm.data));
+    const tabs = useRecordTabs([
+        { value: 'general', invalid: generalInvalid },
+        ...(showsSettings ? [{ value: 'settings', invalid: settingsInvalid }] : []),
+    ]);
+    // After a Save that came back with errors, the first part with them opens.
+    const save = () => void record.save().finally(tabs.saved);
     useUnsavedChanges(record.dirty);
     useSaveShortcut(save, record.dirty && !record.running);
 
@@ -278,17 +293,58 @@ function ContactRecord(props: Props & { base: string; title: string }) {
                 )
             }
         >
-            <ContactCard {...props} form={form} editable={contactEditable} locked={record.running} onSubmit={submit} />
-            {partner && settings && (
-                <SettingsCard
+            <Card className={RECORD_CARD}>
+                <ContactSheet
                     {...props}
-                    partner={partner}
-                    form={settingsForm}
-                    editable={settingsEditable}
+                    form={form}
+                    editable={contactEditable}
                     locked={record.running}
                     onSubmit={submit}
                 />
-            )}
+                <CardContent className="border-t pt-(--card-spacing)">
+                    <RecordTabs
+                        value={tabs.value}
+                        onValueChange={tabs.onValueChange}
+                        tabs={[
+                            {
+                                value: 'general',
+                                label: 'General information',
+                                dirty: changedAmong(form.data, savedContact, generalFields),
+                                invalid: generalInvalid,
+                                content: (
+                                    <ContactGeneral
+                                        {...props}
+                                        form={form}
+                                        editable={contactEditable}
+                                        locked={record.running}
+                                        onSubmit={submit}
+                                    />
+                                ),
+                            },
+                            ...(partner && settings
+                                ? [
+                                      {
+                                          value: 'settings',
+                                          label: `${company.name} settings`,
+                                          dirty: settingsForm.isDirty,
+                                          invalid: settingsInvalid,
+                                          content: (
+                                              <SettingsPanel
+                                                  {...props}
+                                                  partner={partner}
+                                                  form={settingsForm}
+                                                  editable={settingsEditable}
+                                                  locked={record.running}
+                                                  onSubmit={submit}
+                                              />
+                                          ),
+                                      },
+                                  ]
+                                : []),
+                        ]}
+                    />
+                </CardContent>
+            </Card>
         </RecordPage>
     );
 }
@@ -296,7 +352,7 @@ function ContactRecord(props: Props & { base: string; title: string }) {
 type ContactFormHandle = ReturnType<typeof useForm<PartnerData>>;
 type SettingsFormHandle = ReturnType<typeof useForm<SettingsData>>;
 
-function ContactCard({
+function ContactSheet({
     company,
     partner,
     can,
@@ -315,10 +371,9 @@ function ContactCard({
     const lockedRoles = ROLES.filter(({ role }) => !can.create[role]);
 
     return (
-        <Card className={ROOMY_CARD}>
-            <CardHeader className={ROOMY_HEADER}>
-                <CardTitle className="flex flex-wrap items-center gap-2">
-                    Contact
+        <>
+            <CardHeader className={RECORD_CARD_HEADER}>
+                <div className="flex flex-wrap items-center gap-2">
                     <Badge variant="outline">
                         <GlobeIcon data-icon="inline-start" />
                         All companies
@@ -330,7 +385,7 @@ function ContactCard({
                         </Badge>
                     )}
                     <UnsavedBadge show={form.isDirty} />
-                </CardTitle>
+                </div>
                 <CardDescription>
                     {partner
                         ? `Owned by ${partner.ownerCompany.name}. ${sharedDetailsText(partner.usedBy)}`
@@ -406,38 +461,67 @@ function ContactCard({
                                 />
                                 <FieldError>{form.errors.phone}</FieldError>
                             </Field>
-                            {partner && can.changeOwner && <OwnerField partner={partner} form={form} />}
                         </div>
-                        <Field data-invalid={!!form.errors.address}>
-                            <FieldLabel htmlFor="address">Address</FieldLabel>
-                            <Textarea
-                                id="address"
-                                value={form.data.address}
-                                onChange={(event) => form.setData('address', event.target.value)}
-                                aria-invalid={!!form.errors.address || undefined}
-                                maxLength={1000}
-                                rows={3}
-                            />
-                            <FieldError>{form.errors.address}</FieldError>
-                        </Field>
-                        <Field data-invalid={!!form.errors.description}>
-                            <FieldLabel htmlFor="description">Description</FieldLabel>
-                            <Textarea
-                                id="description"
-                                value={form.data.description}
-                                onChange={(event) => form.setData('description', event.target.value)}
-                                aria-invalid={!!form.errors.description || undefined}
-                                maxLength={2000}
-                                rows={3}
-                            />
-                            <FieldDescription>Every company sees this.</FieldDescription>
-                            <FieldError>{form.errors.description}</FieldError>
-                        </Field>
                     </CardContent>
                     <EnterSubmits />
                 </fieldset>
             </form>
-        </Card>
+        </>
+    );
+}
+
+function ContactGeneral({
+    partner,
+    can,
+    form,
+    editable,
+    locked,
+    onSubmit,
+}: Props & {
+    form: ContactFormHandle;
+    editable: boolean;
+    /** Off while the page saves, so nothing typed meanwhile is lost or marked saved. */
+    locked: boolean;
+    onSubmit: (event: React.FormEvent) => void;
+}) {
+    return (
+        <form onSubmit={onSubmit}>
+            <fieldset disabled={!editable || locked} className="contents">
+                <div className="flex flex-col gap-6">
+                    {partner && can.changeOwner && (
+                        <div className="grid gap-4 md:grid-cols-2">
+                            <OwnerField partner={partner} form={form} />
+                        </div>
+                    )}
+                    <Field data-invalid={!!form.errors.address}>
+                        <FieldLabel htmlFor="address">Address</FieldLabel>
+                        <Textarea
+                            id="address"
+                            value={form.data.address}
+                            onChange={(event) => form.setData('address', event.target.value)}
+                            aria-invalid={!!form.errors.address || undefined}
+                            maxLength={1000}
+                            rows={3}
+                        />
+                        <FieldError>{form.errors.address}</FieldError>
+                    </Field>
+                    <Field data-invalid={!!form.errors.description}>
+                        <FieldLabel htmlFor="description">Description</FieldLabel>
+                        <Textarea
+                            id="description"
+                            value={form.data.description}
+                            onChange={(event) => form.setData('description', event.target.value)}
+                            aria-invalid={!!form.errors.description || undefined}
+                            maxLength={2000}
+                            rows={3}
+                        />
+                        <FieldDescription>Every company sees this.</FieldDescription>
+                        <FieldError>{form.errors.description}</FieldError>
+                    </Field>
+                </div>
+                <EnterSubmits />
+            </fieldset>
+        </form>
     );
 }
 
@@ -447,7 +531,7 @@ function termsHint(after: string, editable: boolean, role: string) {
     return editable ? hint : `${hint} Only users who may edit ${role} change it.`;
 }
 
-function SettingsCard({
+function SettingsPanel({
     company,
     partner,
     can,
@@ -464,10 +548,9 @@ function SettingsCard({
     onSubmit: (event: React.FormEvent) => void;
 }) {
     return (
-        <Card className={ROOMY_CARD}>
-            <CardHeader className={ROOMY_HEADER}>
-                <CardTitle className="flex flex-wrap items-center gap-2">
-                    {company.name} settings
+        <div className="flex flex-col gap-6">
+            <div className="flex flex-col gap-1.5">
+                <div className="flex flex-wrap items-center gap-2">
                     <Badge variant="outline">{company.name} only</Badge>
                     {!editable && (
                         <Badge variant="outline">
@@ -476,14 +559,14 @@ function SettingsCard({
                         </Badge>
                     )}
                     <UnsavedBadge show={form.isDirty} />
-                </CardTitle>
-                <CardDescription>
+                </div>
+                <p className="text-sm text-muted-foreground">
                     Payment terms and notes for {company.name}. Other companies keep their own.
-                </CardDescription>
-            </CardHeader>
+                </p>
+            </div>
             <form onSubmit={onSubmit}>
                 <fieldset disabled={!editable || locked} className="contents">
-                    <CardContent className="flex flex-col gap-6">
+                    <div className="flex flex-col gap-6">
                         {(partner.isCustomer || partner.isSupplier) && (
                             <div className="grid gap-4 md:grid-cols-2">
                                 {partner.isCustomer && (
@@ -527,11 +610,11 @@ function SettingsCard({
                             <FieldDescription>Only {company.name} sees these.</FieldDescription>
                             <FieldError>{form.errors.notes}</FieldError>
                         </Field>
-                    </CardContent>
+                    </div>
                     <EnterSubmits />
                 </fieldset>
             </form>
-        </Card>
+        </div>
     );
 }
 

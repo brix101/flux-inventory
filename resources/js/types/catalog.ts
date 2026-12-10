@@ -44,8 +44,9 @@ export interface ProductRow {
 }
 
 /**
- * What Duplicate copies into the new-product form (`?from=`): never the SKU, barcode, image or a
- * company's own settings; the shared price only when it is in this company's currency.
+ * What Duplicate copies into the new-product form (`?from=`): never the SKU (a new product gets
+ * the next automatic one when saved), barcode, image or a company's own settings; the shared
+ * price only when it is in this company's currency.
  */
 export interface ProductCopy {
     name: string;

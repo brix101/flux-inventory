@@ -59,11 +59,11 @@ async fn copy_of(app: &Application, user: &User, url: &str) -> Value {
     copy
 }
 
-/// The form React posts for Create, built from the copy plus the fields the user fills in.
-fn create_form(copy: &Value, sku: &str) -> Value {
+/// The form React posts for Create, built from the copy plus the fields the user fills in (no
+/// SKU: a new product gets the next automatic one).
+fn create_form(copy: &Value) -> Value {
     json!({
         "name": copy["name"],
-        "sku": sku,
         "barcode": null,
         "category_id": copy["categoryId"],
         "product_type": copy["type"],
@@ -92,11 +92,11 @@ async fn an_archived_product_can_still_be_duplicated(app: Application) -> larave
     // The copy is created active.
     app.post("/alpha/products")
         .acting_as(&s.alpha_user)
-        .json(create_form(&copy, "FLOUR-B2"))
+        .json(create_form(&copy))
         .await
         .assert_redirect();
     let created = Product::query()
-        .filter(Product::sku.eq("FLOUR-B2"))
+        .filter(Product::name.eq(copy["name"].as_str().expect("a name")))
         .first_or_fail()
         .await?;
     assert!(created.active);
@@ -117,12 +117,12 @@ async fn a_product_hidden_here_can_be_duplicated_and_the_copy_is_shown_here(app:
     assert_eq!(copy["name"], "Bread flour (copy)");
     app.post("/alpha/products")
         .acting_as(&s.alpha_user)
-        .json(create_form(&copy, "FLOUR-B2"))
+        .json(create_form(&copy))
         .await
         .assert_redirect();
 
     let created = Product::query()
-        .filter(Product::sku.eq("FLOUR-B2"))
+        .filter(Product::name.eq(copy["name"].as_str().expect("a name")))
         .first_or_fail()
         .await?;
     app.get(format!("/alpha/products/{}", created.id))
@@ -209,11 +209,11 @@ async fn a_multibyte_name_cut_for_the_copy_can_be_created_as_it_is(app: Applicat
 
     app.post("/alpha/products")
         .acting_as(&s.alpha_user)
-        .json(create_form(&copy, "LONG-CJK2"))
+        .json(create_form(&copy))
         .await
         .assert_redirect();
     let created = Product::query()
-        .filter(Product::sku.eq("LONG-CJK2"))
+        .filter(Product::name.eq(copy["name"].as_str().expect("a name")))
         .first_or_fail()
         .await?;
     assert_eq!(created.name, copied);
@@ -354,34 +354,33 @@ async fn creating_the_copy_writes_one_entry_and_a_failed_create_writes_none(app:
     let copy = copy_of(&app, &s.alpha_user, &copy_url("alpha", &flour)).await;
     let logs = AuditLog::query().count().await?;
 
-    // Create without changing the SKU field: the original's SKU is taken, so nothing is saved.
+    // A create that fails (the original's barcode typed in) saves and logs nothing.
+    let mut taken_barcode = create_form(&copy);
+    taken_barcode["barcode"] = json!("4800000000024");
     app.post("/alpha/products")
         .acting_as(&s.alpha_user)
-        .json(create_form(&copy, "FLOUR-B"))
+        .json(taken_barcode)
         .await
-        .assert_invalid(&["sku"]);
-    // An empty SKU (the copy never fills it) is refused too.
-    app.post("/alpha/products")
-        .acting_as(&s.alpha_user)
-        .json(create_form(&copy, ""))
-        .await
-        .assert_invalid(&["sku"]);
+        .assert_invalid(&["barcode"]);
     assert_eq!(
         AuditLog::query().count().await?,
         logs,
         "a refused create writes nothing"
     );
+    assert_eq!(Product::query().count().await?, 1);
 
     app.post("/alpha/products")
         .acting_as(&s.alpha_user)
-        .json(create_form(&copy, "FLOUR-B2"))
+        .json(create_form(&copy))
         .await
         .assert_redirect();
     assert_eq!(AuditLog::query().count().await?, logs + 1, "one product.created entry");
     let created = Product::query()
-        .filter(Product::sku.eq("FLOUR-B2"))
+        .filter(Product::name.eq(copy["name"].as_str().expect("a name")))
         .first_or_fail()
         .await?;
+    assert_ne!(created.sku, flour.sku, "the copy gets its own automatic SKU");
+    assert_eq!(created.barcode, None);
     assert_eq!(created.sale_price, Some("50".parse::<Decimal>()?));
     assert_eq!(created.price_currency.as_deref(), Some("PHP"));
     assert_eq!(created.image_version, None);
@@ -400,11 +399,11 @@ async fn a_copy_in_another_currency_creates_without_the_price(app: Application) 
     assert_eq!(copy["salePrice"], Value::Null);
     app.post("/beta/products")
         .acting_as(&s.beta_user)
-        .json(create_form(&copy, "FLOUR-USD"))
+        .json(create_form(&copy))
         .await
         .assert_redirect();
     let created = Product::query()
-        .filter(Product::sku.eq("FLOUR-USD"))
+        .filter(Product::name.eq(copy["name"].as_str().expect("a name")))
         .first_or_fail()
         .await?;
     assert_eq!(created.sale_price, None);

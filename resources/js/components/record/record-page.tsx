@@ -2,6 +2,10 @@ import type { ReactNode } from 'react';
 
 import { cn } from '@/lib/utils';
 
+/** A record page's cards get more room than the default card: 24 px sides and top, 16 px on phones. */
+export const RECORD_CARD = '[--card-spacing:--spacing(4)] sm:[--card-spacing:--spacing(6)]';
+export const RECORD_CARD_HEADER = 'gap-1.5';
+
 interface Props {
     /** The `RecordHeader`. */
     header: ReactNode;

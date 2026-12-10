@@ -226,7 +226,7 @@ async fn a_shared_edit_shows_on_every_companys_page_but_only_in_the_editing_comp
         .await
         .assert_redirect();
     let bolt = Product::query()
-        .filter(Product::sku.eq("HB-M8"))
+        .filter(Product::name.eq("Hex bolt M8"))
         .first_or_fail()
         .await?;
     let created = &product_entries(&bolt).await?[0];
@@ -294,10 +294,12 @@ async fn saving_a_product_unchanged_writes_no_history(app: Application) -> larav
         .await
         .assert_redirect();
     let bolt = Product::query()
-        .filter(Product::sku.eq("HB-M8"))
+        .filter(Product::name.eq("Hex bolt M8"))
         .first_or_fail()
         .await?;
     let before = product_entries(&bolt).await?.len();
+    // The page sends back the SKU it shows: the automatic one.
+    let form = with(form, json!({ "sku": bolt.sku }));
 
     app.put(format!("/alpha/products/{}", bolt.id))
         .acting_as(&s.alpha_user)
@@ -405,11 +407,22 @@ async fn refused_saves_write_no_history(app: Application) -> laravel::Result<()>
     let products_before = Product::query().count().await?;
 
     let alpha = &s.alpha_user;
+    app.put(format!("/alpha/products/{}", delivery.id))
+        .acting_as(alpha)
+        .json(with(
+            product_form("Renamed", "hb-m8"),
+            json!({ "product_type": "service", "barcode": "bad-barcode" }),
+        ))
+        .await
+        .assert_invalid(&["barcode"]);
     app.post("/alpha/products")
         .acting_as(alpha)
-        .json(product_form("Copy", "hb-m8"))
+        .json(with(
+            product_form("Copy", "COPY-1"),
+            json!({ "stock_unit_id": Unit::KG }),
+        ))
         .await
-        .assert_invalid(&["sku"]);
+        .assert_invalid(&["stock_unit_id"]);
     app.put(format!("/alpha/products/{}", bolt.id))
         .acting_as(alpha)
         .json(with(
@@ -500,7 +513,7 @@ async fn an_empty_barcode_is_stored_as_none_and_never_clashes(app: Application) 
     app.put(format!(
         "/alpha/products/{}",
         Product::query()
-            .filter(Product::sku.eq("HB-M8"))
+            .filter(Product::name.eq("Hex bolt M8"))
             .first_or_fail()
             .await?
             .id
@@ -527,14 +540,10 @@ async fn an_empty_barcode_is_stored_as_none_and_never_clashes(app: Application) 
 }
 
 #[laravel::test]
-async fn sku_and_text_limits_are_enforced(app: Application) -> laravel::Result<()> {
+async fn text_limits_are_enforced_and_a_sent_sku_is_ignored(app: Application) -> laravel::Result<()> {
     let s = managers().await?;
     let post = |form: Value| app.post("/alpha/products").acting_as(&s.alpha_user).json(form);
 
-    post(product_form("Blank", "   ")).await.assert_invalid(&["sku"]);
-    post(product_form("Long", &"S".repeat(65)))
-        .await
-        .assert_invalid(&["sku"]);
     post(product_form(&"N".repeat(256), "LONG-NAME"))
         .await
         .assert_invalid(&["name"]);
@@ -550,15 +559,21 @@ async fn sku_and_text_limits_are_enforced(app: Application) -> laravel::Result<(
     ))
     .await
     .assert_invalid(&["description"]);
-    // Unicode letters in a SKU still clash ignoring case.
-    post(product_form("Ñandú", "ÑANDÚ-1")).await.assert_redirect();
-    post(product_form("Ñandú copy", "ñandú-1"))
-        .await
-        .assert_invalid(&["sku"]);
-    post(product_form("Exactly 64", &"S".repeat(64)))
-        .await
-        .assert_redirect();
-    assert_eq!(Product::query().count().await?, 2);
+    assert_eq!(Product::query().count().await?, 0);
+
+    // The SKU is read-only: an update sending a blank, too long or clashing one (Unicode case
+    // included) saves the other fields and keeps the SKU.
+    let first = product(&s.alpha, "Ñandú", "ÑANDÚ-1").await?;
+    let second = product(&s.alpha, "Ñandú copy", "SECOND-1").await?;
+    for sku in ["   ".to_owned(), "S".repeat(65), "ñandú-1".to_owned()] {
+        app.put(format!("/alpha/products/{}", second.id))
+            .acting_as(&s.alpha_user)
+            .json(product_form("Ñandú copy", &sku))
+            .await
+            .assert_redirect();
+    }
+    assert_eq!(Product::find_or_fail(first.id).await?.sku, "ÑANDÚ-1");
+    assert_eq!(Product::find_or_fail(second.id).await?.sku, "SECOND-1");
 
     Ok(())
 }
@@ -590,7 +605,6 @@ async fn crafted_product_json_is_refused_or_ignored(app: Application) -> laravel
         json!({ "stock_unit_id": 1e30 }),
         json!({ "stock_unit_id": -1 }),
         json!({ "name": ["a", "b"] }),
-        json!({ "sku": { "x": 1 } }),
     ] {
         let status = post(with(product_form("Kit", "KIT-1"), bad.clone()))
             .await
@@ -604,12 +618,20 @@ async fn crafted_product_json_is_refused_or_ignored(app: Application) -> laravel
     post(with(product_form("Kit", "KIT-1"), json!({ "active": false, "id": 77 })))
         .await
         .assert_redirect();
-    let kit = Product::query()
-        .filter(Product::sku.eq("KIT-1"))
-        .first_or_fail()
-        .await?;
+    let kit = Product::query().filter(Product::name.eq("Kit")).first_or_fail().await?;
     assert!(kit.active);
     assert_ne!(kit.id, 77);
+
+    // The SKU is never read: a crafted one is ignored on create and on edit.
+    post(with(product_form("Crafted", "x"), json!({ "sku": { "x": 1 } })))
+        .await
+        .assert_redirect();
+    app.put(format!("/alpha/products/{}", kit.id))
+        .acting_as(&s.alpha_user)
+        .json(with(product_form("Kit", "x"), json!({ "sku": { "x": 1 } })))
+        .await
+        .assert_redirect();
+    assert_eq!(Product::find_or_fail(kit.id).await?.sku, kit.sku);
 
     // A unit can't be made a reference unit from the form.
     app.post("/alpha/units")
