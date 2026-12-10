@@ -180,7 +180,7 @@ export function NotificationBell() {
                 {count > 0 && (
                     <span
                         aria-hidden="true"
-                        className="absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-[10px] leading-none font-semibold text-white tabular-nums"
+                        className="absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[11px] leading-none font-medium text-primary-foreground tabular-nums"
                     >
                         {badgeCount(count)}
                     </span>
@@ -199,9 +199,9 @@ export function NotificationBell() {
                             <Spinner />
                         </div>
                     ) : latest.failed ? (
-                        <p className="p-4 text-center text-muted-foreground">Couldn't load notifications.</p>
+                        <p className="p-4 text-center text-muted-foreground">Couldn't load notifications</p>
                     ) : latest.lines.length === 0 ? (
-                        <p className="p-4 text-center text-muted-foreground">No notifications yet.</p>
+                        <p className="p-4 text-center text-muted-foreground">No notifications yet</p>
                     ) : (
                         <ul className="divide-y">
                             {latest.lines.map((line) => (

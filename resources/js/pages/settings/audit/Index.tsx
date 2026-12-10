@@ -64,22 +64,24 @@ export default function AuditLog({ company, entries, filters, users, events, rec
             <ListToolbar query={filters} onChange={change} filters={filterDefinitions} />
 
             {entries.data.length === 0 ? (
-                <EmptyState
-                    icon={HistoryIcon}
-                    title={filtering ? 'No entries match these filters' : 'No entries yet'}
-                    action={
-                        filtering && (
-                            <Button
-                                variant="outline"
-                                onClick={() =>
-                                    change({ user: null, event: null, record_type: null, from: null, to: null })
-                                }
-                            >
-                                Clear filters
-                            </Button>
-                        )
-                    }
-                />
+                <div className="rounded-lg border py-8">
+                    <EmptyState
+                        icon={HistoryIcon}
+                        title={filtering ? 'No entries match these filters' : 'No entries yet'}
+                        action={
+                            filtering && (
+                                <Button
+                                    variant="outline"
+                                    onClick={() =>
+                                        change({ user: null, event: null, record_type: null, from: null, to: null })
+                                    }
+                                >
+                                    Clear filters
+                                </Button>
+                            )
+                        }
+                    />
+                </div>
             ) : (
                 <Card>
                     <CardContent className="flex flex-col gap-5">

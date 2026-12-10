@@ -53,7 +53,7 @@ const INTERACTIVE = 'a, button, input, select, textarea, label, [role="checkbox"
 
 // Header cells stay at the top of the table's own scroll area. Sticky cells leave collapsed table borders
 // behind, so their lines are inset shadows.
-const HEAD = 'sticky top-0 z-20 bg-background shadow-[inset_0_-1px_0_var(--color-border)]';
+const HEAD = 'sticky top-0 z-20 bg-background text-muted-foreground shadow-[inset_0_-1px_0_var(--color-border)]';
 // Edge shadows are darker in dark mode, as strong as the right-edge gradient there.
 const HEAD_EDGE =
     'shadow-[inset_0_-1px_0_var(--color-border),inset_-1px_0_0_var(--color-border),6px_0_8px_-6px_rgb(0_0_0/0.2)] dark:shadow-[inset_0_-1px_0_var(--color-border),inset_-1px_0_0_var(--color-border),6px_0_8px_-6px_rgb(0_0_0/0.6)]';
@@ -92,7 +92,8 @@ export function DataTable<T extends { id: number }>({
     const [changes, chooseColumns] = useColumnChanges(name);
     const [scrollRef, scroll] = useTableScroll();
 
-    if (rows.length === 0 && empty) return <>{empty}</>;
+    // In a box where the table would be, right under the toolbar, rather than alone mid-page.
+    if (rows.length === 0 && empty) return <div className="rounded-lg border py-8">{empty}</div>;
 
     const selectable = selected !== undefined && onSelectedChange !== undefined;
     const allSelected = selectable && rows.length > 0 && rows.every((row) => selected.includes(row.id));
@@ -168,7 +169,10 @@ export function DataTable<T extends { id: number }>({
                                         {column.sort && onSort ? (
                                             <button
                                                 type="button"
-                                                className="-mx-1 inline-flex items-center gap-1 rounded px-1 hover:text-foreground"
+                                                className={cn(
+                                                    '-mx-1 inline-flex items-center gap-1 rounded px-1 transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none',
+                                                    sortState(sort, column.sort) !== 'none' && 'text-foreground',
+                                                )}
                                                 onClick={() => onSort(column.sort!)}
                                             >
                                                 {column.label}
@@ -216,7 +220,7 @@ export function DataTable<T extends { id: number }>({
                                             {/* Pinned left, so the group's name stays in view while the table scrolls sideways. */}
                                             <button
                                                 type="button"
-                                                className="sticky left-2 inline-flex items-center gap-1.5 rounded px-1 font-medium hover:text-foreground"
+                                                className="sticky left-2 inline-flex items-center gap-1.5 rounded px-1 font-medium focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
                                                 aria-expanded={!isCollapsed}
                                                 onClick={() => toggleGroup(item.key)}
                                             >
@@ -227,7 +231,7 @@ export function DataTable<T extends { id: number }>({
                                                 )}
                                                 {header?.label ?? item.key}
                                                 {header && (
-                                                    <span className="font-normal text-muted-foreground">
+                                                    <span className="font-normal text-muted-foreground tabular-nums">
                                                         ({formatCount(header.count)})
                                                     </span>
                                                 )}

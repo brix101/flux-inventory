@@ -42,7 +42,11 @@ export function ListToolbar({ query, onChange, filters, searchPlaceholder, group
         <div className="flex flex-wrap items-center gap-2">
             {hasSearch && <SearchBox value={text(query.search)} placeholder={searchPlaceholder} onSearch={onChange} />}
             {active.map((filter) => (
-                <Badge key={filter.key} variant="secondary" className="h-7 gap-1 pr-1 text-sm font-normal">
+                <Badge
+                    key={filter.key}
+                    variant="secondary"
+                    className="h-8 gap-1 rounded-lg pr-1 pl-2.5 text-sm font-normal"
+                >
                     <span className="text-muted-foreground">{filter.label}:</span>
                     <span>{chipValue(filter, query)}</span>
                     <Button
@@ -57,7 +61,7 @@ export function ListToolbar({ query, onChange, filters, searchPlaceholder, group
             ))}
             {available.length > 0 && <AddFilter filters={available} onChange={onChange} />}
             {anything && (
-                <Button variant="ghost" size="sm" onClick={clearAll}>
+                <Button variant="ghost" onClick={clearAll}>
                     Clear filters
                 </Button>
             )}
@@ -126,11 +130,7 @@ function GroupBySelect({
     return (
         <label className="flex items-center gap-2 text-sm text-muted-foreground sm:ml-auto">
             Group by
-            <NativeSelect
-                size="sm"
-                value={value}
-                onChange={(event) => onChange({ group_by: event.target.value || null })}
-            >
+            <NativeSelect value={value} onChange={(event) => onChange({ group_by: event.target.value || null })}>
                 <NativeSelectOption value="">None</NativeSelectOption>
                 {options.map((option) => (
                     <NativeSelectOption key={option.value} value={option.value}>
@@ -169,7 +169,7 @@ function AddFilter({ filters, onChange }: { filters: FilterDefinition[]; onChang
 
     return (
         <Popover open={open} onOpenChange={setOpen}>
-            <PopoverTrigger render={<Button variant="outline" size="sm" />}>
+            <PopoverTrigger render={<Button variant="outline" />}>
                 <ListFilterIcon />
                 Filter
             </PopoverTrigger>

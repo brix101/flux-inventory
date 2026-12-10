@@ -64,10 +64,23 @@ describe('formatMoney edge cases (tester)', () => {
 });
 
 describe('formatMoney scale', () => {
-    it('shows 4 decimals for unit prices and costs, exactly', () => {
+    it('shows unit prices and costs with 2 decimals, and up to 4 only when they have them', () => {
+        expect(formatMoney('395.0000', 'PHP', 4)).toBe('₱395.00');
+        expect(formatMoney('60.7500', 'PHP', 4)).toBe('₱60.75');
+        expect(formatMoney('60.7550', 'PHP', 4)).toBe('₱60.755');
+        expect(formatMoney('0.1235', 'PHP', 4)).toBe('₱0.1235');
         expect(formatMoney('12.3456', 'PHP', 4)).toBe('₱12.3456');
-        expect(formatMoney('12.5', 'PHP', 4)).toBe('₱12.5000');
+        expect(formatMoney('12.5', 'PHP', 4)).toBe('₱12.50');
+        expect(formatMoney('-60.7500', 'PHP', 4)).toBe('-₱60.75');
+        expect(formatMoney('-0.1235', 'PHP', 4)).toBe('-₱0.1235');
+        expect(formatMoney('0', 'PHP', 4)).toBe('₱0.00');
+        expect(formatMoney('0.0000', 'PHP', 4)).toBe('₱0.00');
         expect(formatMoney('99999999999999.9999', 'PHP', 4)).toBe('₱99,999,999,999,999.9999');
+    });
+
+    it("never goes below the currency's own decimals, nor rounds a price away", () => {
+        expect(formatMoney('1234.5000', 'JPY', 4)).toBe('¥1,234.5');
+        expect(formatMoney('1234.0000', 'JPY', 4)).toBe('¥1,234');
     });
 
     it("keeps the currency's own decimals by default", () => {
@@ -81,7 +94,8 @@ describe('unknown currency codes', () => {
         // Intl's own output for a well-formed code it doesn't know, with a no-break space.
         expect(formatMoney('12', 'XYZ')).toBe('XYZ\u00a012.00');
         expect(formatMoney('1234.5', 'PHPX')).toBe('PHPX 1,234.50');
-        expect(formatMoney('12', 'PHPX', 4)).toBe('PHPX 12.0000');
+        expect(formatMoney('12', 'PHPX', 4)).toBe('PHPX 12.00');
+        expect(formatMoney('12.3450', 'PHPX', 4)).toBe('PHPX 12.345');
         expect(formatMoney('12', '')).toBe('12.00');
     });
 

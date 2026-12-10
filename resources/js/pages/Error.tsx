@@ -37,14 +37,14 @@ export default function Error({ error }: Props) {
             <Head title={explanation.title} />
             <div className="flex min-h-svh items-center justify-center bg-background px-6 text-foreground">
                 <main className="flex max-w-md flex-col items-center gap-4 text-center">
-                    <p className="text-sm font-medium text-muted-foreground">Error {error.status}</p>
-                    <h1 className="text-2xl font-semibold tracking-tight">{explanation.title}</h1>
+                    <p className="text-sm font-medium text-muted-foreground tabular-nums">Error {error.status}</p>
+                    <h1 className="text-2xl font-semibold">{explanation.title}</h1>
                     <p className="text-sm text-muted-foreground">{explanation.description}</p>
                     <div className="flex gap-2">
                         <Button variant="outline" onClick={() => window.history.back()}>
                             <ArrowLeftIcon /> Back
                         </Button>
-                        <Button render={<Link href={dashboardHref} />}>
+                        <Button render={<Link href={dashboardHref} />} nativeButton={false}>
                             <LayoutDashboardIcon /> Go to dashboard
                         </Button>
                     </div>

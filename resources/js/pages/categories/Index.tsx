@@ -9,7 +9,7 @@ import { ListToolbar } from '@/components/list/list-toolbar';
 import { PageNumbers } from '@/components/list/pagination';
 import { Button } from '@/components/ui/button';
 import { useCan } from '@/hooks/use-can';
-import { visitList } from '@/lib/list-query';
+import { formatCount, visitList } from '@/lib/list-query';
 import type { Company } from '@/types';
 import type { Column, ListQuery, NumberedPage } from '@/types/list';
 
@@ -38,13 +38,13 @@ const columns: Column<CategoryRow>[] = [
         key: 'subcategories',
         label: 'Subcategories',
         className: 'text-right tabular-nums',
-        cell: (category) => category.childCount,
+        cell: (category) => formatCount(category.childCount),
     },
     {
         key: 'products',
         label: 'Products',
         className: 'text-right tabular-nums',
-        cell: (category) => category.productCount,
+        cell: (category) => formatCount(category.productCount),
     },
 ];
 
@@ -63,7 +63,7 @@ export default function CategoriesIndex({ company, categories, filters }: Props)
             description="Shared by every company. A category can sit under another one, to any depth."
             action={
                 can('categories:create') && (
-                    <Button render={<Link href={`${path}/create`} />}>
+                    <Button render={<Link href={`${path}/create`} />} nativeButton={false}>
                         <PlusIcon />
                         New category
                     </Button>

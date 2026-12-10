@@ -108,7 +108,8 @@ export function CommandPalette() {
                         onValueChange={setQuery}
                     />
                     <CommandList>
-                        <CommandEmpty>Nothing matches.</CommandEmpty>
+                        {/* cmdk doesn't count the server's results (forceMount), so it would show this beside them. */}
+                        {products.length + contacts.length === 0 && <CommandEmpty>Nothing matches</CommandEmpty>}
                         {products.length > 0 && (
                             <CommandGroup heading="Products" forceMount>
                                 {products.map((product) => (

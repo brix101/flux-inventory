@@ -37,7 +37,13 @@ export default function Login() {
                             </Link>
                         </Field>
                         <Field orientation="horizontal">
-                            <input id="remember" name="remember" type="checkbox" value="1" className="size-4" />
+                            <input
+                                id="remember"
+                                name="remember"
+                                type="checkbox"
+                                value="1"
+                                className="size-4 accent-primary"
+                            />
                             <FieldLabel htmlFor="remember" className="font-normal">
                                 Remember me
                             </FieldLabel>

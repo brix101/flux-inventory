@@ -52,7 +52,7 @@ export function Pagination({ prev, next, label }: Props) {
                 <ChevronLeftIcon />
                 Previous
             </PageLink>
-            {label && <span>{label}</span>}
+            {label && <span className="tabular-nums">{label}</span>}
             <PageLink href={next}>
                 Next
                 <ChevronRightIcon />
@@ -85,7 +85,9 @@ export function PageNumbers({ page, onPerPage }: PageNumbersProps) {
             aria-label="Pagination"
             className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-sm text-muted-foreground"
         >
-            <span aria-live="polite">{range}</span>
+            <span aria-live="polite" className="tabular-nums">
+                {range}
+            </span>
             {page.last_page > 1 && (
                 <div className="flex flex-wrap items-center gap-1">
                     <PageLink href={page.prev_page_url}>
@@ -102,7 +104,7 @@ export function PageNumbers({ page, onPerPage }: PageNumbersProps) {
                                 key={button.page}
                                 href={button.url}
                                 variant={button.active ? 'secondary' : 'ghost'}
-                                className="min-w-8"
+                                className="min-w-8 tabular-nums"
                                 aria-label={`Page ${button.page}`}
                                 aria-current={button.active ? 'page' : undefined}
                             >

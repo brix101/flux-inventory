@@ -2,18 +2,22 @@ const AMOUNT = /^-?\d+(\.\d+)?$/;
 
 const formatters = new Map<string, Intl.NumberFormat>();
 
-/** The currency's formatter, or `null` when `Intl` refuses the code (empty, or not three letters). */
+/**
+ * The currency's formatter, or `null` when `Intl` refuses the code (empty, or not three letters). With a
+ * `scale`, it shows the currency's own decimals and up to `scale` when the amount has them.
+ */
 function formatter(currency: string, scale?: number): Intl.NumberFormat | null {
     const key = `${currency}:${scale ?? ''}`;
     let format = formatters.get(key);
     if (!format) {
         try {
-            format = new Intl.NumberFormat('en-US', {
-                style: 'currency',
-                currency,
-                currencyDisplay: 'narrowSymbol',
-                ...(scale === undefined ? {} : { minimumFractionDigits: scale, maximumFractionDigits: scale }),
-            });
+            const options: Intl.NumberFormatOptions = { style: 'currency', currency, currencyDisplay: 'narrowSymbol' };
+            if (scale !== undefined) {
+                const own = new Intl.NumberFormat('en-US', options).resolvedOptions().minimumFractionDigits ?? 2;
+                options.minimumFractionDigits = Math.min(own, scale);
+                options.maximumFractionDigits = scale;
+            }
+            format = new Intl.NumberFormat('en-US', options);
         } catch {
             return null;
         }
@@ -25,7 +29,9 @@ function formatter(currency: string, scale?: number): Intl.NumberFormat | null {
 /**
  * Shows an amount string from the server in the company's currency: `formatMoney('1234.5', 'PHP')` is `₱1,234.50`.
  * The string goes to `Intl.NumberFormat` as it is, which formats decimal strings exactly; it never becomes a JS number.
- * `scale` sets the decimals (4 for unit prices and costs); by default the currency's own (2 for PHP).
+ * By default it shows the currency's own decimals (2 for PHP), for amounts and totals. `scale` (4 for unit prices
+ * and costs) allows more, shown only when the amount has them: `395.0000` is `₱395.00`, `60.7550` is `₱60.755`.
+ * Extra zeros are dropped, never digits: the server sends at most `scale` decimals, so nothing is rounded.
  * A currency code `Intl` doesn't accept shows the code before the number (`XY 12.00`) instead of failing.
  */
 export function formatMoney(amount: string, currency: string, scale?: number): string {
@@ -34,10 +40,9 @@ export function formatMoney(amount: string, currency: string, scale?: number): s
     }
     const format = formatter(currency, scale);
     if (!format) {
-        const decimals = scale ?? 2;
         const number = new Intl.NumberFormat('en-US', {
-            minimumFractionDigits: decimals,
-            maximumFractionDigits: decimals,
+            minimumFractionDigits: Math.min(2, scale ?? 2),
+            maximumFractionDigits: scale ?? 2,
         }).format(amount as `${number}`);
         return currency ? `${currency} ${number}` : number;
     }

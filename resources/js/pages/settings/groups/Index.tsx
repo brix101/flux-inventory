@@ -48,8 +48,13 @@ const columns: Column<GroupRow>[] = [
             </span>
         ),
     },
-    { key: 'members', label: 'Members', className: 'text-right', cell: (group) => group.memberCount },
-    { key: 'permissions', label: 'Permissions', className: 'text-right', cell: (group) => group.permissionCount },
+    { key: 'members', label: 'Members', className: 'text-right tabular-nums', cell: (group) => group.memberCount },
+    {
+        key: 'permissions',
+        label: 'Permissions',
+        className: 'text-right tabular-nums',
+        cell: (group) => group.permissionCount,
+    },
 ];
 
 const groupBy: FilterOption[] = [{ value: 'app', label: 'App' }];
@@ -77,7 +82,7 @@ export default function GroupsIndex({ company, groups, groupHeaders, filters, ap
             action={
                 <>
                     <ExportButton path={path} filters={filters} />
-                    <Button render={<Link href={`${path}/create`} />}>
+                    <Button render={<Link href={`${path}/create`} />} nativeButton={false}>
                         <PlusIcon />
                         New group
                     </Button>

@@ -4,7 +4,7 @@ import { toast } from 'sonner';
 
 import { HistoryPanel } from '@/components/history-panel';
 import { RecordHeader } from '@/components/record/record-header';
-import { RecordPage } from '@/components/record/record-page';
+import { RECORD_CARD, RECORD_CARD_HEADER, RecordPage } from '@/components/record/record-page';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
@@ -55,7 +55,7 @@ export default function UsersEdit(props: Props) {
                 aside={<HistoryPanel history={props.history} timeZone={company.timezone} />}
             >
                 <Tabs defaultValue="access">
-                    <TabsList>
+                    <TabsList variant="line">
                         <TabsTrigger value="access">Access rights</TabsTrigger>
                         <TabsTrigger value="overrides">Overrides</TabsTrigger>
                         <TabsTrigger value="effective">Effective permissions</TabsTrigger>
@@ -163,8 +163,8 @@ function AccessRights({
     const { levels, setLevels, others, setOthers } = form;
 
     return (
-        <Card>
-            <CardHeader>
+        <Card className={RECORD_CARD}>
+            <CardHeader className={RECORD_CARD_HEADER}>
                 <CardTitle>Access rights</CardTitle>
                 <CardDescription>
                     Pick a level for each app. A higher level includes everything the lower ones give.
@@ -177,6 +177,7 @@ function AccessRights({
                             <FieldLabel htmlFor={`app-${app.key}`}>{app.label}</FieldLabel>
                             <NativeSelect
                                 id={`app-${app.key}`}
+                                className="w-48"
                                 value={levels[app.key]}
                                 disabled={readOnly}
                                 onChange={(event) =>
@@ -236,8 +237,8 @@ function Overrides({
     const fromGroups = new Set(effective.filter((row) => row.groups.length > 0).map((row) => row.name));
 
     return (
-        <Card>
-            <CardHeader>
+        <Card className={RECORD_CARD}>
+            <CardHeader className={RECORD_CARD_HEADER}>
                 <CardTitle>Overrides</CardTitle>
                 <CardDescription>
                     Grant or deny single permissions for {member.name} in {company.name}, on top of their groups.
@@ -285,8 +286,8 @@ function EffectivePermissions({ permissions, effective, apps }: Props) {
     const byName = Object.fromEntries(effective.map((row) => [row.name, row]));
 
     return (
-        <Card>
-            <CardHeader>
+        <Card className={RECORD_CARD}>
+            <CardHeader className={RECORD_CARD_HEADER}>
                 <CardTitle>Effective permissions</CardTitle>
                 <CardDescription>What this person can do now, and which group or override gives it.</CardDescription>
             </CardHeader>

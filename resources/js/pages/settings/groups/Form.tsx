@@ -8,7 +8,7 @@ import { RecordPicker } from '@/components/fields/record-picker';
 import { HistoryPanel } from '@/components/history-panel';
 import { RecordHeader } from '@/components/record/record-header';
 import { RecordMenu, confirmThenDelete, type RecordMenuItem } from '@/components/record/record-menu';
-import { RecordPage } from '@/components/record/record-page';
+import { RECORD_CARD, RECORD_CARD_HEADER, RecordPage } from '@/components/record/record-page';
 import { EnterSubmits, SaveActions, UnsavedBadge } from '@/components/record/save-actions';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
@@ -128,14 +128,14 @@ function GroupRecord(props: Props & { title: string }) {
         >
             <form onSubmit={submit} className="flex flex-col gap-4">
                 <fieldset disabled={locked} className="contents">
-                    <Card>
-                        <CardHeader>
+                    <Card className={RECORD_CARD}>
+                        <CardHeader className={RECORD_CARD_HEADER}>
                             <CardTitle className="flex flex-wrap items-center gap-2">
                                 Group
                                 <UnsavedBadge show={groupChanged} />
                             </CardTitle>
                         </CardHeader>
-                        <CardContent className="grid gap-4 md:grid-cols-3">
+                        <CardContent className="grid gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_8rem]">
                             <Field data-invalid={!!form.errors.name}>
                                 <FieldLabel htmlFor="name">Name</FieldLabel>
                                 <Input
@@ -179,8 +179,8 @@ function GroupRecord(props: Props & { title: string }) {
                         </CardContent>
                     </Card>
 
-                    <Card>
-                        <CardHeader>
+                    <Card className={RECORD_CARD}>
+                        <CardHeader className={RECORD_CARD_HEADER}>
                             <CardTitle className="flex flex-wrap items-center gap-2">
                                 Includes
                                 <UnsavedBadge show={!same(form.data.implies, saved.implies)} />
@@ -216,8 +216,8 @@ function GroupRecord(props: Props & { title: string }) {
                         </CardContent>
                     </Card>
 
-                    <Card>
-                        <CardHeader>
+                    <Card className={RECORD_CARD}>
+                        <CardHeader className={RECORD_CARD_HEADER}>
                             <CardTitle className="flex flex-wrap items-center gap-2">
                                 Permissions
                                 <UnsavedBadge show={!same(form.data.permissions, saved.permissions)} />
@@ -359,8 +359,8 @@ function Members({
     };
 
     return (
-        <Card>
-            <CardHeader>
+        <Card className={RECORD_CARD}>
+            <CardHeader className={RECORD_CARD_HEADER}>
                 <CardTitle>Members</CardTitle>
                 <CardDescription>
                     {members.length === 1 ? '1 person is' : `${members.length} people are`} directly in this group.

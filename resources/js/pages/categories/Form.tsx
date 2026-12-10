@@ -6,7 +6,7 @@ import { RecordPicker } from '@/components/fields/record-picker';
 import { HistoryPanel } from '@/components/history-panel';
 import { RecordHeader } from '@/components/record/record-header';
 import { RecordMenu, confirmThenDelete, type RecordMenuItem } from '@/components/record/record-menu';
-import { RecordPage } from '@/components/record/record-page';
+import { RECORD_CARD, RECORD_CARD_HEADER, RecordPage } from '@/components/record/record-page';
 import { EnterSubmits, SaveActions, UnsavedBadge } from '@/components/record/save-actions';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field';
@@ -107,8 +107,8 @@ function CategoryRecord({ company, category, parents, history, title }: Props & 
             }
             aside={category && <HistoryPanel history={history} timeZone={company.timezone} />}
         >
-            <Card>
-                <CardHeader>
+            <Card className={RECORD_CARD}>
+                <CardHeader className={RECORD_CARD_HEADER}>
                     <CardTitle className="flex flex-wrap items-center gap-2">
                         Category
                         <UnsavedBadge show={form.isDirty} />

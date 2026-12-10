@@ -1,5 +1,5 @@
 import { router, usePage } from '@inertiajs/react';
-import { ChevronsUpDownIcon, LogOutIcon, MonitorIcon, MoonIcon, SunIcon } from 'lucide-react';
+import { CheckIcon, ChevronsUpDownIcon, LogOutIcon, MonitorIcon, MoonIcon, SunIcon } from 'lucide-react';
 import { useTheme } from 'next-themes';
 
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
@@ -24,10 +24,16 @@ function initials(name: string) {
         .toUpperCase();
 }
 
+const THEMES = [
+    { value: 'light', label: 'Light', icon: SunIcon },
+    { value: 'dark', label: 'Dark', icon: MoonIcon },
+    { value: 'system', label: 'System', icon: MonitorIcon },
+] as const;
+
 export function NavUser() {
     const user = usePage<SharedProps>().props.auth.user;
     const { isMobile } = useSidebar();
-    const { setTheme } = useTheme();
+    const { theme, setTheme } = useTheme();
 
     if (!user) {
         return null;
@@ -55,15 +61,12 @@ export function NavUser() {
                     >
                         <DropdownMenuGroup>
                             <DropdownMenuLabel className="text-xs text-muted-foreground">Theme</DropdownMenuLabel>
-                            <DropdownMenuItem onClick={() => setTheme('light')}>
-                                <SunIcon /> Light
-                            </DropdownMenuItem>
-                            <DropdownMenuItem onClick={() => setTheme('dark')}>
-                                <MoonIcon /> Dark
-                            </DropdownMenuItem>
-                            <DropdownMenuItem onClick={() => setTheme('system')}>
-                                <MonitorIcon /> System
-                            </DropdownMenuItem>
+                            {THEMES.map(({ value, label, icon: Icon }) => (
+                                <DropdownMenuItem key={value} onClick={() => setTheme(value)}>
+                                    <Icon /> {label}
+                                    {theme === value && <CheckIcon className="ml-auto" />}
+                                </DropdownMenuItem>
+                            ))}
                         </DropdownMenuGroup>
                         <DropdownMenuSeparator />
                         <DropdownMenuItem onClick={() => router.post('/logout')}>

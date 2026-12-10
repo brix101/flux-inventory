@@ -45,6 +45,9 @@ import {
 import { cn } from '@/lib/utils';
 import { rememberSection, sectionStartsOpen, storedSection } from '@/lib/sidebar-sections';
 
+// The current page is the one place the sidebar uses the accent: its text, on the usual grey row.
+const ACTIVE = 'data-active:font-medium data-active:text-sidebar-primary';
+
 export function AppSidebar() {
     const { url } = usePage();
     const company = useCurrentCompany();
@@ -66,6 +69,7 @@ export function AppSidebar() {
                                 <SidebarMenuButton
                                     tooltip={dashboard.title}
                                     isActive={pathInCompany(url) === dashboard.path}
+                                    className={ACTIVE}
                                     render={<Link href={`/${company.code}${dashboard.path}`} />}
                                 >
                                     <DashboardIcon />
@@ -135,7 +139,9 @@ function AppSection({ app, companyCode, isCurrent, currentPath, can }: AppSectio
                     </DropdownMenuTrigger>
                     <DropdownMenuContent side="right" align="start" className="w-auto min-w-48">
                         <DropdownMenuGroup>
-                            <DropdownMenuLabel className="text-sm text-foreground">{app.label}</DropdownMenuLabel>
+                            <DropdownMenuLabel className="text-sm font-medium text-foreground">
+                                {app.label}
+                            </DropdownMenuLabel>
                         </DropdownMenuGroup>
                         {groupItems(app.items).map(({ group, items }) => (
                             <DropdownMenuGroup key={group ?? ''}>
@@ -152,7 +158,7 @@ function AppSection({ app, companyCode, isCurrent, currentPath, can }: AppSectio
                                         <DropdownMenuItem
                                             key={item.path}
                                             aria-current={active ? 'page' : undefined}
-                                            className="aria-[current=page]:font-medium"
+                                            className="aria-[current=page]:font-medium aria-[current=page]:text-primary"
                                             render={<Link href={`/${companyCode}${item.path}`} />}
                                         >
                                             {item.title}
@@ -191,7 +197,7 @@ function AppSection({ app, companyCode, isCurrent, currentPath, can }: AppSectio
                                 <SidebarMenuSubItem key={item.path}>
                                     <SidebarMenuSubButton
                                         isActive={active}
-                                        className={cn(create && 'pr-8')}
+                                        className={cn(ACTIVE, create && 'pr-8')}
                                         render={<Link href={`/${companyCode}${item.path}`} />}
                                     >
                                         <span>{item.title}</span>

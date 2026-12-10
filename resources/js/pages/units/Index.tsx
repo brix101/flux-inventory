@@ -79,7 +79,7 @@ export default function UnitsIndex({ company, units, groups, filters, unitCatego
             description="Shared by every company. Each unit is a number of its category's reference unit."
             action={
                 can('catalog:edit') && (
-                    <Button render={<Link href={`${path}/create`} />}>
+                    <Button render={<Link href={`${path}/create`} />} nativeButton={false}>
                         <PlusIcon />
                         New unit
                     </Button>

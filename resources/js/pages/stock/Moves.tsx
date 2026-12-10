@@ -64,7 +64,7 @@ export default function StockMoves({
         {
             key: 'date',
             label: 'Date',
-            className: 'whitespace-nowrap',
+            className: 'whitespace-nowrap tabular-nums',
             cell: (row) => formatDateTime(row.createdAt, company.timezone),
         },
         {

@@ -97,11 +97,15 @@ export default function LocationsIndex({ company, locations, groups, warehouses,
             action={
                 can('locations:create') && (
                     <>
-                        <Button variant="outline" render={<Link href={`/${company.code}/warehouses/create`} />}>
+                        <Button
+                            variant="outline"
+                            render={<Link href={`/${company.code}/warehouses/create`} />}
+                            nativeButton={false}
+                        >
                             <WarehouseIcon />
                             New warehouse
                         </Button>
-                        <Button render={<Link href={`${path}/create`} />}>
+                        <Button render={<Link href={`${path}/create`} />} nativeButton={false}>
                             <PlusIcon />
                             New location
                         </Button>
@@ -123,11 +127,11 @@ export default function LocationsIndex({ company, locations, groups, warehouses,
                         <Link
                             key={warehouse.id}
                             href={`/${company.code}/warehouses/${warehouse.id}`}
-                            className="inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 hover:bg-muted"
+                            className="inline-flex h-7 items-center gap-1.5 rounded-md border px-2 transition-colors hover:bg-muted"
                         >
                             <WarehouseIcon className="size-3.5 text-muted-foreground" />
                             {warehouse.name} ({warehouse.code})
-                            <span className="text-muted-foreground">
+                            <span className="text-muted-foreground tabular-nums">
                                 {warehouse.active ? formatCount(warehouse.locationCount) : 'archived'}
                             </span>
                         </Link>

@@ -64,8 +64,8 @@ export default function ProductsIndex({ company, products, groups, filters, cate
         {
             key: 'image',
             label: 'Image',
-            className: 'w-14',
-            cell: (product) => <ProductImage src={product.imageUrl} alt="" className="size-10" loading="lazy" />,
+            className: 'w-12',
+            cell: (product) => <ProductImage src={product.imageUrl} alt="" className="size-8" loading="lazy" />,
         },
         {
             key: 'name',
@@ -96,11 +96,14 @@ export default function ProductsIndex({ company, products, groups, filters, cate
                 product.salePrice === null ? (
                     <span className="text-muted-foreground">No price</span>
                 ) : (
-                    <span className="inline-flex items-center gap-2">
+                    <span className="inline-flex items-baseline gap-2">
                         {product.priceSource === 'shared' && (
-                            <Badge variant="outline" title="The shared price: this company sets none of its own">
+                            <span
+                                className="text-xs text-muted-foreground"
+                                title="The shared price: this company sets none of its own"
+                            >
                                 Shared
-                            </Badge>
+                            </span>
                         )}
                         {formatMoney(product.salePrice, company.currency, 4)}
                     </span>
@@ -168,7 +171,7 @@ export default function ProductsIndex({ company, products, groups, filters, cate
                 <>
                     <ExportButton path={path} filters={filters} />
                     {canCreate && (
-                        <Button render={<Link href={`${path}/create`} />}>
+                        <Button render={<Link href={`${path}/create`} />} nativeButton={false}>
                             <PlusIcon />
                             New product
                         </Button>

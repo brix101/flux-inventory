@@ -153,7 +153,7 @@ export default function NotificationsIndex({ company, notifications, companies, 
             }
         >
             <div className="flex flex-wrap items-center gap-2">
-                <div role="group" aria-label="Show" className="inline-flex rounded-lg border p-0.5">
+                <div role="group" aria-label="Show" className="inline-flex rounded-lg border p-px">
                     {(
                         [
                             [null, 'All'],

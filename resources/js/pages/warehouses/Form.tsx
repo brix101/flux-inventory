@@ -5,7 +5,7 @@ import { useConfirm, type Confirm } from '@/components/confirm-dialog';
 import { HistoryPanel } from '@/components/history-panel';
 import { RecordHeader } from '@/components/record/record-header';
 import { RecordMenu, confirmThenToggle, type RecordMenuItem } from '@/components/record/record-menu';
-import { RecordPage } from '@/components/record/record-page';
+import { RECORD_CARD, RECORD_CARD_HEADER, RecordPage } from '@/components/record/record-page';
 import { EnterSubmits, SaveActions, UnsavedBadge } from '@/components/record/save-actions';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -94,8 +94,8 @@ function WarehouseRecord({ company, warehouse, locations, history, title }: Prop
             }
             aside={warehouse && <HistoryPanel history={history} timeZone={company.timezone} />}
         >
-            <Card>
-                <CardHeader>
+            <Card className={RECORD_CARD}>
+                <CardHeader className={RECORD_CARD_HEADER}>
                     <CardTitle className="flex flex-wrap items-center gap-2">
                         Warehouse
                         {warehouse && !warehouse.active && <Badge variant="outline">Archived</Badge>}
@@ -146,8 +146,8 @@ function WarehouseRecord({ company, warehouse, locations, history, title }: Prop
             </Card>
 
             {warehouse && (
-                <Card>
-                    <CardHeader>
+                <Card className={RECORD_CARD}>
+                    <CardHeader className={RECORD_CARD_HEADER}>
                         <CardTitle>Locations</CardTitle>
                         <CardDescription>
                             {locations.length === 0
