@@ -22,14 +22,14 @@ export default defineConfig({
         __APP_BUILT_AT__: JSON.stringify(new Date().toISOString()),
     },
     lint: {
-        ignorePatterns: ['public/**', 'bootstrap/ssr/**', 'storage/**', 'target/**'],
+        ignorePatterns: ['public/**', 'bootstrap/ssr/**', 'storage/**', 'target/**', '.agents/**', '.claude/**'],
         options: { denyWarnings: true, typeAware: true, typeCheck: true },
     },
     fmt: {
         printWidth: 120,
         tabWidth: 4,
         singleQuote: true,
-        ignorePatterns: ['**/*.md', 'resources/views/**'],
+        ignorePatterns: ['**/*.md', 'resources/views/**', '.agents/**', '.claude/**'],
     },
     test: {
         include: ['resources/js/**/*.test.{ts,tsx}'],
