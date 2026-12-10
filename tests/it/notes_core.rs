@@ -1,4 +1,4 @@
-//! Sprint 10's core: the notes table and its trigger, the record registry and its viewers,
+//! Sprint 12's core: the notes table and its trigger, the record registry and its viewers,
 //! `notes::post` and `notes::request_check`, `notifications::send`, the unread count, the
 //! visible query, redaction and the 90-day cleanup.
 

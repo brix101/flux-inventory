@@ -47,13 +47,13 @@ pub struct NotificationData {
     /// A check request's message.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
-    /// A document number (Sprint 11).
+    /// A document number (Sprint 14).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub number: Option<String>,
-    /// An amount as a string, in the company's currency (Sprint 11).
+    /// An amount as a string, in the company's currency (Sprint 14).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub amount: Option<String>,
-    /// Why, such as a rejection's reason (Sprint 11).
+    /// Why, such as a rejection's reason (Sprint 14).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
 }

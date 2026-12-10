@@ -17,7 +17,7 @@ use crate::records::{RecordType, Target};
 /// How long a notification is kept, read or not.
 pub const KEEP_DAYS: i64 = 90;
 
-/// Who a notification without an actor (low stock, Sprint 20) says caused it.
+/// Who a notification without an actor (low stock, Sprint 23) says caused it.
 pub const SYSTEM: &str = "System";
 
 /// Notifies `recipient_id` in `company` about `target`, from `actor` (none: the system). Call it

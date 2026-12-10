@@ -647,7 +647,7 @@ async fn a_location_with_stock_or_reserved_cannot_be_archived(app: Application) 
         )],
     )
     .await?;
-    // Reserved stock (Sprint 16) is on hand too (reserved <= quantity): refused as well.
+    // Reserved stock (Sprint 19) is on hand too (reserved <= quantity): refused as well.
     let mut level = StockLevel::query()
         .filter(StockLevel::location_id.eq(other.id))
         .first_or_fail()

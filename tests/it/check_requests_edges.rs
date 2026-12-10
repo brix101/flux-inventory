@@ -1,4 +1,4 @@
-//! Ask to check, the edges (Sprint 10, slice 4): isolation, contacts by role, archived and
+//! Ask to check, the edges (Sprint 12, slice 4): isolation, contacts by role, archived and
 //! hidden records, people who left, odd messages and bodies, form posts and the throttle.
 
 use crate::support::{

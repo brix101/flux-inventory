@@ -1,4 +1,4 @@
-//! Tester: edges of the record page arrows (Sprint 30, slice 2). The arrows must walk exactly the
+//! Tester: edges of the record page arrows (Sprint 10, slice 2). The arrows must walk exactly the
 //! rows the list shows for the same query (every sort, Group by, filter and status, page by page),
 //! never reach a record the user may not see, survive a tampered query string and stay inside the
 //! company in the URL.

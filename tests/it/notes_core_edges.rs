@@ -1,4 +1,4 @@
-//! Sprint 10 slice 1 (notes and notifications core), tried at its edges: the trigger against
+//! Sprint 12 slice 1 (notes and notifications core), tried at its edges: the trigger against
 //! every SQL path, one company's notes and viewers against another's, who may be mentioned, the
 //! count and redaction as access changes, text and mention boundaries, the cleanup's boundary,
 //! and the lazy count prop.

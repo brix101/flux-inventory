@@ -1,4 +1,4 @@
-/** Ask to check (Sprint 10): pure helpers for the dialog. */
+/** Ask to check (Sprint 12): pure helpers for the dialog. */
 
 /** The server's limit on a message, in characters (not UTF-16 units: an emoji counts once). */
 export const CHECK_MESSAGE_MAX_CHARS = 500;

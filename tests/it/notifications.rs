@@ -1,4 +1,4 @@
-//! The bell, the notification list, opening and marking read (Sprint 10, slice 3).
+//! The bell, the notification list, opening and marking read (Sprint 12, slice 3).
 
 use crate::support::{customer, join, member_in, notifications_of, product, put_in_groups, two_companies};
 use app::audit;

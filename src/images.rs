@@ -1,4 +1,4 @@
-//! The image optimizer every upload goes through (product images now, attachments in Sprint 10):
+//! The image optimizer every upload goes through (product images now, attachments in Sprint 15):
 //! it turns a stored image into lossy WebP versions that fit inside the sizes it's given. Each use
 //! runs it from its own queued job, off the request threads.
 

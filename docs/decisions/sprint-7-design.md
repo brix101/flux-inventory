@@ -24,7 +24,7 @@ A plain function, e.g. `optimize(source: &str, dest_dir: &str, sizes: &[u32]) ->
 - encodes lossy WebP at quality 80 with the `webp` crate (the `image` crate's WebP encoder is lossless only); re-encoding from pixels drops metadata such as GPS
 - writes `{size}.webp`; runs inside `task::spawn_blocking`
 
-Sprint 10 adds its own job calling the same function: shared function, one small job per owner.
+Sprint 12 adds its own job calling the same function: shared function, one small job per owner.
 
 ### Job (`src/jobs.rs`)
 `OptimizeProductImage { product_id, version }`, `#[job(tries = 3, backoff = …)]`. `handle`:
@@ -108,7 +108,7 @@ Each takes the list's own query struct and authorizes the list's view permission
 
 ## Crates (none in `Cargo.lock` today)
 - `image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }`
-- `webp = { version = "0.3.1", default-features = false }` (libwebp from bundled C; the Sprint 18 Docker Rust stage needs a C compiler, which the official image has)
+- `webp = { version = "0.3.1", default-features = false }` (libwebp from bundled C; the Sprint 21 Docker Rust stage needs a C compiler, which the official image has)
 - `rust_xlsxwriter = "0.105.0"`
 - dev: `calamine = "0.40"` (read files back); `zip` to check number formats in `xl/styles.xml`
 

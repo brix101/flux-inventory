@@ -14,7 +14,7 @@ One migration: `database/migrations/2026_12_10_000000_create_stock_tables.rs`. E
   - Columns: `warehouse_id` (composite FK `(company_id, warehouse_id)`), `name` (unique in its warehouse, ignoring case), `active`, `is_main` (partial unique index: one per company).
   - The name is shown as "WH/Shelf A". Locations are flat: no sub-locations.
   - `unique(company_id, id)`.
-- **No virtual locations.** A move with no from-location came into the company's stock (receipt, found stock). A move with no to-location left it (adjustment out; later delivery, production consumption, inter-company send). The kind and the source document explain the move. This matches the old "a move needs a direction" check. Sprint 17's in-transit stock stays on the transfer document.
+- **No virtual locations.** A move with no from-location came into the company's stock (receipt, found stock). A move with no to-location left it (adjustment out; later delivery, production consumption, inter-company send). The kind and the source document explain the move. This matches the old "a move needs a direction" check. Sprint 20's in-transit stock stays on the transfer document.
 - **`stock_levels`**: `product_id`, `location_id` (composite FK), `quantity` and `reserved` (`NUMERIC(14,3)`, stock unit), timestamps.
   - `unique(location_id, product_id)`.
   - Checks: `quantity >= 0`, `reserved >= 0`, `reserved <= quantity`.
@@ -23,7 +23,7 @@ One migration: `database/migrations/2026_12_10_000000_create_stock_tables.rs`. E
   - `from_location_id` / `to_location_id` (both nullable, each with a composite FK).
   - `quantity` > 0 (stock unit).
   - `unit_cost` and `average_cost_after` (`NUMERIC(14,4)`, ≥ 0).
-  - `quantity_after` (`NUMERIC(14,3)`: the company's on hand of the product across all locations after the move). With this, Sprint 20/21 valuation on a date is "last move ≤ date × its cost", one row per product.
+  - `quantity_after` (`NUMERIC(14,3)`: the company's on hand of the product across all locations after the move). With this, Sprint 23/21 valuation on a date is "last move ≤ date × its cost", one row per product.
   - `reason` (nullable) and `note`.
   - `source_type` / `source_id`: both set or both empty, and empty for this sprint's manual moves.
   - `user_id` (FK, set null) and `created_at`.
@@ -34,7 +34,7 @@ One migration: `database/migrations/2026_12_10_000000_create_stock_tables.rs`. E
   - `stock_quantity_non_negative`
   - `reserved_lte_quantity`
   - I add `reserved >= 0`, the cost checks and the source pair check.
-- **Indexes:** `(company_id, product_id, id)`, `(company_id, created_at)` (Sprint 21 asks for it), one on each location column, and `(source_type, source_id)`.
+- **Indexes:** `(company_id, product_id, id)`, `(company_id, created_at)` (Sprint 24 asks for it), one on each location column, and `(source_type, source_id)`.
 - **Average cost stays on `company_products.average_cost`.** The engine always makes sure this row exists. As a result, the used-by warning already counts companies with stock or moves, and `ProductDetail::load` needs no change.
 
 ### Stock engine (`src/stock.rs`, one function)
@@ -67,14 +67,14 @@ pub async fn totals(company_id: i64, product_id: i64) -> laravel::Result<(Decima
 
 ### Units
 - Moves, levels and every quantity on screen are in the product's stock unit.
-- Receive accepts any unit in the product's unit category (default: the company's purchase unit, otherwise the product's). The conversion is `Unit::to_stock(qty, unit, stock_unit)`: quantity × factor ÷ stock factor, rounded half up to 3 decimals. A result of 0 is refused. The price per entered unit becomes a cost per stock unit, rounded half up to 4 decimals. Sprint 12 reuses this.
+- Receive accepts any unit in the product's unit category (default: the company's purchase unit, otherwise the product's). The conversion is `Unit::to_stock(qty, unit, stock_unit)`: quantity × factor ÷ stock factor, rounded half up to 3 decimals. A result of 0 is refused. The price per entered unit becomes a cost per stock unit, rounded half up to 4 decimals. Sprint 15 reuses this.
 - Adjust and Transfer are in the stock unit only.
 - `units::is_in_use` needs no change. A move is in the product's stock unit, which is locked once moves exist, and that unit is already counted through `products.stock_unit_id`. A test proves this, which closes the carried note.
 
 ### Locks on the product
 - **`products::update`:** inside the transaction, lock the product `FOR UPDATE` first, then refuse a change of type or stock unit if `StockMove` rows exist for the product in any company. Today `check()` runs before the transaction, which leaves a race with the engine.
 - **`product_settings::update`:** refuse a changed `average_cost` (compared after normalizing) when the company has moves of the product. The form shows the cost read-only with "Set by stock moves" (`settings.averageCostLocked`).
-- **Reorder level on a Service:** kept in the database, hidden on the form and ignored by Sprint 20's reorder report. This is the "kept for now" decision, made final.
+- **Reorder level on a Service:** kept in the database, hidden on the form and ignored by Sprint 23's reorder report. This is the "kept for now" decision, made final.
 
 ### Permissions and default groups
 No new permissions. The existing ones are used as follows:
@@ -119,13 +119,13 @@ New menu items under Inventory: Stock `/stock`, Moves `/stock/moves`, Locations 
 - **Margin** (as planned): price used − average cost, at 4 decimals, and percent = margin ÷ price × 100, rounded half up to 1 decimal. It shows "—" when there is no price, the price is 0, or the cost is 0. Props: `margin: { amount, percent } | null`, sent only with `products:edit`.
 
 ### Main warehouse
-`stock::create_main_warehouse(&company)` creates "Main warehouse" (`WH`) with its main location "Stock", inside `audit::transaction` (System entries, like the default groups). It is called next to `access::create_default_groups` in the seeder and in `tests/it/support` (`two_companies`, `gamma`), and later by company creation. Sprint 15's "company's main location" is the location with `is_main`.
+`stock::create_main_warehouse(&company)` creates "Main warehouse" (`WH`) with its main location "Stock", inside `audit::transaction` (System entries, like the default groups). It is called next to `access::create_default_groups` in the seeder and in `tests/it/support` (`two_companies`, `gamma`), and later by company creation. Sprint 18's "company's main location" is the location with `is_main`.
 
 ### Seeder
 - **Alpha:** main WH plus Shelf A, Shelf B and Returns.
 - **Beta:** main WH plus a second warehouse "North" (`NW`) with its Stock.
 - **Through `stock::apply`:** receipts at 2–3 different costs, a few adjustments (Damaged, Stock count) and transfers for about 80% of the Stocked products. Some are left at 0, and one sits below its reorder level.
-- The seeder runs `without_events`, so seeded moves and cost changes have no history entries; the ledger, levels and costs still agree. All seeded moves are dated today, which matters for the Sprint 21 trend later.
+- The seeder runs `without_events`, so seeded moves and cost changes have no history entries; the ledger, levels and costs still agree. All seeded moves are dated today, which matters for the Sprint 24 trend later.
 
 ### Proving the lock against a real database
 Every test connection is pinned inside the test's own transaction (`refresh.rs`: every registered connection runs in `Mode::Test`, pinned). So the proof is a separate test:
@@ -137,13 +137,13 @@ Every test connection is pinned inside the test's own transaction (`refresh.rs`:
   2. runs two concurrent two-product moves given in opposite order and checks both succeed (no deadlock);
   3. repeats 20 rounds.
 - `scripts/check-stock-locks.sh` creates a throwaway database (`flux_stock_locks`), migrates it with `DATABASE_URL=... laravel migrate:fresh`, runs `cargo test --test it stock_locks:: -- --ignored`, then drops the database.
-- It runs at wrap-up, not in CI until Sprint 18.
+- It runs at wrap-up, not in CI until Sprint 21.
 
 ### What it deliberately leaves out
 - Virtual locations, sub-locations, routes, lots and serial numbers.
 - Multi-line operations and stock-count sessions ("set to counted quantity").
 - Document numbers for manual moves, and back-dated moves.
-- Cost revaluation, a stock value total, and the reorder report (Sprint 20).
+- Cost revaluation, a stock value total, and the reorder report (Sprint 23).
 - Negative stock.
 - Moving reorder levels under `stock-levels:edit`.
 
@@ -209,12 +209,12 @@ Nobody but A touches `web.rs`, `handlers/mod.rs`, `lib.rs`, `audit.rs`, `history
 
 Part A review (2026-12-08, reviewer + security, no blocking findings):
 - **Lock order now starts with locations:** `stock::apply` locks the move's locations `FOR SHARE` in id order and re-checks `active`, before the product locks. Archiving or deleting a location (Part B) locks the location `FOR UPDATE` first, then checks its levels, inside the same `audit::transaction`; archiving a warehouse locks its locations the same way. Otherwise a receipt and an archive could both commit and leave stock in an archived location.
-- **Only the stock engine writes `stock_levels`** (Sprint 16's reservations too, or they take the same settings-row lock); the negative-stock guarantee depends on every level write holding the company's `company_products` row `FOR UPDATE`.
-- **Callers of `stock::apply`:** pass every product of one operation in one call (the `product_id` lock order holds only within a call; Sprint 12 receipts). Sprint 17 (transfers between companies): calling `apply` for two companies on the same product in one transaction upgrades the product lock (FOR SHARE, then FOR UPDATE on the second company's first move) and can deadlock; lock products in id order up front or create the settings rows first.
+- **Only the stock engine writes `stock_levels`** (Sprint 19's reservations too, or they take the same settings-row lock); the negative-stock guarantee depends on every level write holding the company's `company_products` row `FOR UPDATE`.
+- **Callers of `stock::apply`:** pass every product of one operation in one call (the `product_id` lock order holds only within a call; Sprint 15 receipts). Sprint 20 (transfers between companies): calling `apply` for two companies on the same product in one transaction upgrades the product lock (FOR SHARE, then FOR UPDATE on the second company's first move) and can deadlock; lock products in id order up front or create the settings rows first.
 - **Size limits:** the engine refuses a quantity ≥ 10^11 and a unit cost ≥ 10^10 with a field error (not a 500); Part C's forms also cap them and limit the note to 1,000 characters.
 - **Product page history (Part D):** without `stock-movements:view`, `stock_move` entries are left out of the product page's History (otherwise sales users could rebuild stock per location from them); test with a `sales_own` user.
 - **Direct database writes:** Postgres rounds a value to the column's scale before any check or trigger sees it, so 1.2345 written straight to `quantity` is stored as 1.235, and a Service's move written straight to the table isn't refused either. The engine refuses both; the database refuses 0, negatives, no ends and the same location on both ends. No trigger (the engine is the only writer).
-- **Archived or hidden products:** the engine accepts them (a PO line for a product archived later must still be receivable in Sprint 12); the stock pickers (`/products/search?stocked=1`, Part C) leave out archived products and those hidden in the company.
+- **Archived or hidden products:** the engine accepts them (a PO line for a product archived later must still be receivable in Sprint 15); the stock pickers (`/products/search?stocked=1`, Part C) leave out archived products and those hidden in the company.
 - **Kept from the developer:** stricter engine checks (a receipt has no source, a transfer both ends, an adjustment one end and a reason, Other needs a note, only a receipt has a cost); `warehouse.archived/restored` and `location.archived/restored` events; quantities shown as "10 pcs" in history; a database check that the main location stays active (Part B refuses it first with a field error); "Active: Yes" in created entries.
 - Known and accepted: the "Only 3 pcs available at WH/Stock" refusal tells a user who may transfer but not view stock levels how much is available (no default group has that mix).
 
@@ -222,5 +222,5 @@ User decisions during the build (2026-12-08):
 - **A new warehouse creates its own main location "Stock"** (like Odoo), in the same save as the warehouse (Part B fix round). It is an ordinary location (`is_main` stays the company's one main location).
 - **The Audit log hides `stock_move` entries without `stock-movements:view`**, like the product page: the Audit log page, its event and record-type filters, and the Audit export (Part D fix round, `settings/audit_logs.rs`, `settings/audit_exports.rs`).
 - For the plan at wrap-up: the average-cost history reads "10.00 → 11.00" (`CompanyProduct::display` uses `money_text`, since Sprint 7), not the plan's "10.0000 → 11.0000"; and the Test (engine) item's "the same rows written straight to the database" covers only 0, negatives, no ends and the same location (Postgres rounds 1.2345, and a Service isn't a database check).
-- **Manual receipts (user, 2026-12-08):** a manual Receive needs a note now (Part C fix round: `note` required on `POST /stock/receipts`, the dialog says why); from Sprint 12, a receipt without a source document (no PO) needs `stock-movements:adjust`, so ordinary receiving goes through POs. Background: Receive at the current average is otherwise the same as Adjust → Add without a reason.
+- **Manual receipts (user, 2026-12-08):** a manual Receive needs a note now (Part C fix round: `note` required on `POST /stock/receipts`, the dialog says why); from Sprint 15, a receipt without a source document (no PO) needs `stock-movements:adjust`, so ordinary receiving goes through POs. Background: Receive at the current average is otherwise the same as Adjust → Add without a reason.
 - **Receipt price (user, 2026-12-08):** required for users with `products:edit` (a blank price on a first receipt would value stock at 0 with no way to revalue); users without it still receive at the current average cost, with no price field.

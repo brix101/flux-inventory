@@ -54,7 +54,7 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
         "alter table notifications add constraint notifications_kind_check \
          check (kind in ('mentioned', 'check_requested'))",
         // A posted note can't be changed or removed by the app. The table's owner (or a superuser)
-        // can still disable triggers; from Sprint 18 the app runs as a role that owns nothing.
+        // can still disable triggers; from Sprint 21 the app runs as a role that owns nothing.
         "create or replace function notes_unchangeable() returns trigger language plpgsql as $$ \
          begin raise exception 'a posted note can''t be changed or deleted'; end; $$",
         "create trigger notes_no_change before update or delete on notes \

@@ -1,4 +1,4 @@
-//! Previous/next arrows on the product and contact pages (Sprint 30, slice 2): the record's place
+//! Previous/next arrows on the product and contact pages (Sprint 10, slice 2): the record's place
 //! in the list it was opened from, sent as a deferred `neighbours` prop, and the saves that keep
 //! the list's query by redirecting back.
 

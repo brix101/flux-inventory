@@ -1,4 +1,4 @@
-//! Posting notes with mentions from the record page (Sprint 10, slice 2).
+//! Posting notes with mentions from the record page (Sprint 12, slice 2).
 
 use crate::support::{
     customer, member_in, notifications_of, page_notes, product, put_in_groups, supplier, two_companies,

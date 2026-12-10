@@ -55,7 +55,7 @@ pub fn routes(route: &mut Router) {
                 // Products are shared: scoped through `Product::owner_company`, every company but
                 // the owner would get a 404. The image is product columns, not a child record, so
                 // its routes live here. Nothing here checks that a child belongs to its product,
-                // so a child record's routes (notes in Sprint 10) go in their own
+                // so a child record's routes (notes in Sprint 12) go in their own
                 // `scope_bindings()` group, or their handler checks the parent itself.
                 route.without_scoped_bindings().group(|route| {
                     route.get("/products/{product}", products::edit);

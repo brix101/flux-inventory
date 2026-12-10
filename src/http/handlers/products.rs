@@ -294,7 +294,7 @@ impl CompanySettings {
 struct StockSummary {
     #[serde(skip_serializing_if = "Option::is_none")]
     on_hand: Option<String>,
-    /// On hand − reserved + still to receive (nothing until purchase orders, Sprint 11).
+    /// On hand − reserved + still to receive (nothing until purchase orders, Sprint 14).
     #[serde(skip_serializing_if = "Option::is_none")]
     forecast: Option<String>,
     unit: String,

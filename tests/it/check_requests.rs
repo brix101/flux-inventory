@@ -1,4 +1,4 @@
-//! Ask to check from the record menu (Sprint 10, slice 4).
+//! Ask to check from the record menu (Sprint 12, slice 4).
 
 use crate::support::{
     customer, member_in, notifications_of, page_notes, product, put_in_groups, supplier, two_companies,

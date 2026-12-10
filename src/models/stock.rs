@@ -211,7 +211,7 @@ pub struct StockLevel {
     pub location_id: i64,
     #[default]
     pub quantity: Decimal,
-    /// Promised to sales orders (Sprint 16); available is quantity − reserved.
+    /// Promised to sales orders (Sprint 19); available is quantity − reserved.
     #[default]
     pub reserved: Decimal,
     pub created_at: Timestamp,

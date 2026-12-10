@@ -58,7 +58,7 @@ async fn on_hand_and_forecast_sum_this_companys_levels(app: Application) -> lara
     receive(&s.alpha, &bolt, &stock, "10", "1").await?;
     receive(&s.alpha, &bolt, &shelf, "5.5", "1").await?;
     receive(&s.beta, &bolt, &main_location(&s.beta).await?, "100", "1").await?;
-    // Reservations come with Sprint 16; set one straight on the level to see Forecast subtract it.
+    // Reservations come with Sprint 19; set one straight on the level to see Forecast subtract it.
     let mut level = StockLevel::query()
         .filter(StockLevel::location_id.eq(stock.id) & StockLevel::product_id.eq(bolt.id))
         .first_or_fail()

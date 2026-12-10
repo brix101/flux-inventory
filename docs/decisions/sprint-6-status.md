@@ -13,7 +13,7 @@ Sprint 6 (List upgrades) is **done: built, tested, reviewed, fixed (2026-12-07: 
 ## Not done yet (resume here)
 1. **Review.**
    - **Security: done (2026-12-07). Nothing blocking or should-fix.** It checked the grouped counts, search permission and membership, hidden/archived exclusion, bound raw SQL, `per_page`/page denial of service, route placement and the React fetch; `npm audit` found 0. Three nits:
-     - The search JSON has no `Cache-Control`. Add `cache-control: private, no-store` to `product_searches::index` in the fix round, and note it for Sprint 18 (CDN).
+     - The search JSON has no `Cache-Control`. Add `cache-control: private, no-store` to `product_searches::index` in the fix round, and note it for Sprint 21 (CDN).
      - A guest who opens `/products/search` directly in the browser has it saved as the post-login landing page. Optional: 404 unless the request expects JSON.
      - The search uses `ILIKE '%term%'`. Fine at catalog size; revisit with `pg_trgm` if the catalog reaches tens of thousands.
    - **Reviewer: done (2026-12-07). Nothing blocking.** The grouped ordering and counts are correct with every sort, including price, and the tests cover every Test item. Its findings join the fix round below.

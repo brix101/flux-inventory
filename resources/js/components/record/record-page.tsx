@@ -5,7 +5,7 @@ import { cn } from '@/lib/utils';
 interface Props {
     /** The `RecordHeader`. */
     header: ReactNode;
-    /** The History panel (Notes and Attachments join it in Sprint 10). It drops below the form on narrow screens. */
+    /** The History panel (Notes join it in Sprint 12, attachments in Sprint 15). It drops below the form on narrow screens. */
     aside?: ReactNode;
     children: ReactNode;
 }

@@ -1,4 +1,4 @@
-//! Edge cases for posting notes from the History panel (Sprint 10, slice 2): odd input, what the
+//! Edge cases for posting notes from the History panel (Sprint 12, slice 2): odd input, what the
 //! pages send, archived and hidden records, and what a note leaves out of the history.
 
 use crate::support::{

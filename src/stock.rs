@@ -13,14 +13,14 @@
 //!
 //! The settings row is where moves of one product in one company queue up: the average cost needs
 //! the company-wide on-hand quantity anyway. So:
-//! - Only the engine writes `stock_levels`. Reservations (Sprint 16) go through [`apply`] or take
+//! - Only the engine writes `stock_levels`. Reservations (Sprint 19) go through [`apply`] or take
 //!   the same `company_products` row `FOR UPDATE` first: [`totals`] and creating a level row rely
 //!   on that lock, and so does the no-negative-stock guarantee.
 //! - A caller moving stock of several products passes them all in one [`apply`] call: the
 //!   `product_id` order holds only within a call.
 //! - In one transaction, calling [`apply`] for two companies on the same product, where the second
 //!   company has no settings row yet, upgrades the product lock from `FOR SHARE` to `FOR UPDATE`
-//!   and can deadlock. Transfers between companies (Sprint 17) lock the products in id order up
+//!   and can deadlock. Transfers between companies (Sprint 20) lock the products in id order up
 //!   front, or create the settings rows first.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};

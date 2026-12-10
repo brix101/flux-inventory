@@ -45,7 +45,7 @@ interface Props {
 }
 
 /**
- * The record header's "⋯" menu (Archive, Hide here, Duplicate; Sprint 10 adds Ask to check). An
+ * The record header's "⋯" menu (Archive, Hide here, Duplicate; Sprint 12 adds Ask to check). An
  * action runs once the menu has closed, so a confirm it opens takes the focus and gives it back
  * to the "⋯" button.
  */

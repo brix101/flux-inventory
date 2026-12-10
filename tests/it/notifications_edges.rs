@@ -1,4 +1,4 @@
-//! Edge cases of the bell, the See all list, opening and marking read (Sprint 10, slice 3).
+//! Edge cases of the bell, the See all list, opening and marking read (Sprint 12, slice 3).
 
 use crate::support::{
     gamma, group, join, member_in, notifications_of, product, put_in_groups, supplier, two_companies,

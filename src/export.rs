@@ -17,7 +17,7 @@ use rust_xlsxwriter::{ExcelDateTime, Format, Workbook, Worksheet};
 use crate::audit::{self, Record};
 use crate::models::Company;
 
-/// The most rows an export writes. Larger exports are refused until Sprint 20 queues them.
+/// The most rows an export writes. Larger exports are refused until Sprint 23 queues them.
 pub const MAX_ROWS: usize = 10_000;
 
 /// One value of a row. Each kind has its own Excel number format.

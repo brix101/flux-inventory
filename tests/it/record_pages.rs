@@ -1,5 +1,5 @@
 //! The server side the one-part record pages (Categories, Units, Locations, Warehouses, Groups)
-//! rely on since Sprint 30 slice 4: Create opens the saved record (the page is keyed by id), Save
+//! rely on since Sprint 10 slice 4: Create opens the saved record (the page is keyed by id), Save
 //! comes back to the record page, a refused Save changes and logs nothing (the card stays marked),
 //! a Save with nothing changed logs nothing, and the props the "⋯" menu reads.
 
