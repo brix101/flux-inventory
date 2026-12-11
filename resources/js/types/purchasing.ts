@@ -150,6 +150,8 @@ export type PurchaseOrderListFilters = {
     supplier: number | null;
     product: number | null;
     to_approve: '1' | null;
+    /** `1`: requests this user could decide now. */
+    waiting_for_me: '1' | null;
     sort: string | null;
     group_by: 'state' | 'supplier' | null;
     per_page: number | null;

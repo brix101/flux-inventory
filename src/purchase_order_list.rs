@@ -9,11 +9,11 @@ use laravel::time::Timestamp;
 use laravel::time::civil::Date;
 use serde::Serialize;
 
+use crate::approvals;
 use crate::list::{GroupCount, GroupHeader, group_key, headers, search_term};
 use crate::models::{Company, Partner, PoState, Product, PurchaseOrder, PurchaseOrderLine, User};
 
 /// The list's search, filters, Group by, sort and page size, in the URL.
-// Slice 7 adds `waiting` ("Waiting for me": requests this user may decide) next to `to_approve`.
 #[laravel::query]
 #[derive(Serialize)]
 pub struct PurchaseOrderListQuery {
@@ -27,6 +27,9 @@ pub struct PurchaseOrderListQuery {
     /// `1`: only POs waiting for approval.
     #[validate(one_of("1"))]
     pub to_approve: Option<String>,
+    /// `1`: "Waiting for me", the requests this user could decide now ([`waiting_for_me`]).
+    #[validate(one_of("1"))]
+    pub waiting_for_me: Option<String>,
     #[validate(one_of(
         "number",
         "-number",
@@ -80,12 +83,33 @@ pub struct PurchaseOrderList {
     pub grouping: Grouping,
 }
 
+/// The "Waiting for me" filter for `user` when the query asks for it (`approvals::waiting_for`:
+/// what they could decide now), for [`query`].
+pub async fn waiting_for_me(
+    user: &User,
+    company: &Company,
+    q: &PurchaseOrderListQuery,
+) -> laravel::Result<Option<db::Condition>> {
+    if q.waiting_for_me.is_none() {
+        return Ok(None);
+    }
+    Ok(Some(approvals::waiting_for::<PurchaseOrder>(user, company).await?))
+}
+
 /// The list's POs in page order, only this company's: the page pages through it, the export reads
-/// it whole and the PO page plucks its ids for the arrows.
-pub fn query(company: &Company, q: &PurchaseOrderListQuery) -> PurchaseOrderList {
+/// it whole and the PO page plucks its ids for the arrows. `waiting` is [`waiting_for_me`]'s
+/// condition; with Waiting for me asked and no condition given, nothing matches (there is nobody
+/// to wait for).
+pub fn query(company: &Company, q: &PurchaseOrderListQuery, waiting: Option<db::Condition>) -> PurchaseOrderList {
     let company_id = company.id;
+    let waiting = match (q.waiting_for_me.is_some(), waiting) {
+        (false, _) => None,
+        (true, Some(condition)) => Some(condition),
+        (true, None) => Some(db::raw!("false").into()),
+    };
     let filtered = PurchaseOrder::query()
         .filter(PurchaseOrder::company_id.eq(company_id))
+        .when_some(waiting, |query, condition| query.filter(condition))
         .when_some(q.state, |query, state| query.filter(PurchaseOrder::state.eq(state)))
         // With another state chosen too, nothing matches, like any two filters.
         .when(q.to_approve.is_some(), |query| {
@@ -348,6 +372,9 @@ pub async fn describe(company: &Company, q: &PurchaseOrderListQuery) -> laravel:
     }
     if q.to_approve.is_some() {
         parts.push("To approve".to_owned());
+    }
+    if q.waiting_for_me.is_some() {
+        parts.push("Waiting for me".to_owned());
     }
     match Grouping::of(q.group_by.as_deref()) {
         Grouping::State => parts.push("grouped by State".to_owned()),

@@ -1,15 +1,17 @@
 import { useForm } from '@inertiajs/react';
-import { BanIcon, LockIcon, UserCheckIcon } from 'lucide-react';
+import { BanIcon, LockIcon, Undo2Icon, UserCheckIcon } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { toast } from 'sonner';
 
+import { useConfirm } from '@/components/confirm-dialog';
 import { DateField } from '@/components/fields/date-field';
 import { RecordPicker } from '@/components/fields/record-picker';
 import { HistoryPanel } from '@/components/history-panel';
 import { LinesTable, useTotalsPreview } from '@/components/purchasing/lines-table';
+import { ApprovalBar } from '@/components/record/approval-bar';
 import { AskToCheckDialog } from '@/components/record/ask-to-check-dialog';
 import { RecordHeader } from '@/components/record/record-header';
-import { RecordMenu, type RecordMenuItem } from '@/components/record/record-menu';
+import { confirmThenToggle, RecordMenu, type RecordMenuItem } from '@/components/record/record-menu';
 import { RecordPager, useBackToList } from '@/components/record/record-pager';
 import { RECORD_CARD, RECORD_CARD_HEADER, RecordPage } from '@/components/record/record-page';
 import { EnterSubmits, SaveActions, UnsavedBadge } from '@/components/record/save-actions';
@@ -39,13 +41,23 @@ import { submitPart, type SaveResult } from '@/lib/record-save';
 import { cn } from '@/lib/utils';
 import type { Company, HistoryEntry } from '@/types';
 import type { Note } from '@/types/notes';
-import type { PoAbilities, PoLineDefaults, PoPageOrder, PoState, PoTotalsPreview, PoUnit } from '@/types/purchasing';
+import type {
+    ApprovalBarData,
+    PoAbilities,
+    PoLineDefaults,
+    PoPageOrder,
+    PoState,
+    PoTotalsPreview,
+    PoUnit,
+} from '@/types/purchasing';
 
 interface Props {
     company: Company;
     order: PoPageOrder | null;
     units: PoUnit[];
     can: PoAbilities;
+    /** The approval bar for the viewer (`approvals::bar`); `null` on a new PO. */
+    approval: ApprovalBarData | null;
     history?: HistoryEntry[];
     /** This company's notes on the PO (deferred with the history). */
     notes?: Note[];
@@ -68,8 +80,8 @@ const LINES_EDITABLE: PoState[] = ['draft'];
 const HEADER_EDITABLE: PoState[] = ['draft', 'approved', 'partially_received', 'received'];
 /** States where the expected date is the one thing left to change: it says so under the field. */
 const CHANGEABLE_AFTER_APPROVAL: PoState[] = ['approved', 'partially_received'];
-/** States Cancel is offered in (waiting for approval is withdrawn first). */
-const CANCELLABLE: PoState[] = ['draft', 'approved'];
+/** States Cancel is offered in (a request waiting for approval is withdrawn with it). */
+const CANCELLABLE: PoState[] = ['draft', 'to_approve', 'approved'];
 
 /** Errors shown above the card: a number just taken, or a state that refuses the save. */
 const TOP_ERRORS = ['number', 'state'] as const;
@@ -122,7 +134,8 @@ export default function PurchaseOrderForm(props: Props) {
 }
 
 function PurchaseOrderRecord(props: Props & { base: string; title: string }) {
-    const { company, order, units, can, base, title } = props;
+    const { company, order, units, can, approval, base, title } = props;
+    const confirm = useConfirm();
     const [asking, setAsking] = useState(false);
     const [cancelling, setCancelling] = useState(false);
     const [cancelRunning, setCancelRunning] = useState(false);
@@ -219,6 +232,23 @@ function PurchaseOrderRecord(props: Props & { base: string; title: string }) {
                   icon: UserCheckIcon,
                   onSelect: () => setAsking(true),
               },
+              ...(can.edit && state === 'approved'
+                  ? [
+                        {
+                            key: 'back-to-draft',
+                            label: 'Back to draft',
+                            icon: Undo2Icon,
+                            disabled: record.dirty,
+                            hint: record.dirty ? 'Save or discard your changes first' : undefined,
+                            onSelect: confirmThenToggle(confirm, `${base}/${order.id}/draft`, true, {
+                                title: `Set ${order.number} back to draft?`,
+                                description:
+                                    'Its supplier and lines can change again, and it needs approving again before it’s ordered.',
+                                confirmLabel: 'Back to draft',
+                            }),
+                        },
+                    ]
+                  : []),
               ...(can.cancel && CANCELLABLE.includes(state)
                   ? [
                         {
@@ -270,6 +300,7 @@ function PurchaseOrderRecord(props: Props & { base: string; title: string }) {
                                 <CancelDialog
                                     url={`${base}/${order.id}/cancellation`}
                                     number={order.number}
+                                    waiting={state === 'to_approve'}
                                     open={cancelling}
                                     onOpenChange={setCancelling}
                                     onRunningChange={setCancelRunning}
@@ -292,7 +323,17 @@ function PurchaseOrderRecord(props: Props & { base: string; title: string }) {
                 )
             }
         >
-            {/* The approval bar (Sprint 14 slice 7) goes above the card. */}
+            {order && approval && (
+                <ApprovalBar
+                    type="purchase_order"
+                    id={order.id}
+                    url={`${base}/${order.id}/approval`}
+                    label={order.number}
+                    noun="purchase order"
+                    bar={approval}
+                    disabled={record.dirty || record.running || cancelRunning}
+                />
+            )}
             {topErrors.length > 0 && (
                 <Alert variant="destructive">
                     <AlertDescription>
@@ -475,12 +516,15 @@ function NotesField({ company, form, editable }: { company: Company; form: Order
 function CancelDialog({
     url,
     number,
+    waiting,
     open,
     onOpenChange,
     onRunningChange,
 }: {
     url: string;
     number: string;
+    /** Waiting for approval: its request is withdrawn too. */
+    waiting: boolean;
     open: boolean;
     onOpenChange: (open: boolean) => void;
     /** Told when the cancel starts and ends, so Ctrl/⌘+S waits for it. */
@@ -516,6 +560,8 @@ function CancelDialog({
                         <DialogTitle>Cancel {number}?</DialogTitle>
                         <DialogDescription>
                             Cancelling is final. The purchase order keeps its number and can’t be edited again.
+                            {waiting &&
+                                ' Its approval request is withdrawn, and the approvers’ notifications are cleared.'}
                         </DialogDescription>
                     </DialogHeader>
                     <Field data-invalid={!!form.errors.reason}>

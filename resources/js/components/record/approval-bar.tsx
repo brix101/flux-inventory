@@ -122,12 +122,12 @@ export function ApprovalBar({ type, id, url, label, noun, bar, disabled = false 
                             </p>
                         )}
                     </>
+                ) : bar.reasons.length > 0 ? (
+                    <p className="text-muted-foreground">
+                        Needs approval: {bar.reasons.map((reason) => reason.text).join(' · ')}
+                    </p>
                 ) : (
-                    bar.reasons.length > 0 && (
-                        <p className="text-muted-foreground">
-                            Needs approval: {bar.reasons.map((reason) => reason.text).join(' · ')}
-                        </p>
-                    )
+                    bar.canApprove && <p className="text-muted-foreground">You can approve this {noun}.</p>
                 )}
             </div>
 

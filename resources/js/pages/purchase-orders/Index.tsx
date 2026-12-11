@@ -131,10 +131,15 @@ export default function PurchaseOrdersIndex({
             ? [{ type: 'select' as const, key: 'product', label: 'Product', options: [productFilter] }]
             : []),
         { type: 'select', key: 'to_approve', label: 'To approve', options: [{ value: '1', label: 'Yes' }] },
-        // "Waiting for me" (requests this user may decide) joins here with the approvals slice.
+        { type: 'select', key: 'waiting_for_me', label: 'Waiting for me', options: [{ value: '1', label: 'Yes' }] },
     ];
     const filtering = Boolean(
-        filters.search || filters.state || filters.supplier || filters.product || filters.to_approve,
+        filters.search ||
+        filters.state ||
+        filters.supplier ||
+        filters.product ||
+        filters.to_approve ||
+        filters.waiting_for_me,
     );
 
     return (
@@ -186,6 +191,7 @@ export default function PurchaseOrdersIndex({
                                             supplier: null,
                                             product: null,
                                             to_approve: null,
+                                            waiting_for_me: null,
                                         })
                                     }
                                 >

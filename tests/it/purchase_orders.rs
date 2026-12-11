@@ -778,7 +778,8 @@ async fn cancel_is_final(app: Application) -> laravel::Result<()> {
         .assert_invalid(&["state"]);
     assert_eq!(PurchaseOrder::find_or_fail(order.id).await?.notes, None);
 
-    // An approved one may be cancelled while nothing is received; waiting for approval may not yet.
+    // An approved one may be cancelled while nothing is received, and so may one waiting for
+    // approval (its request is withdrawn: `po_approvals`).
     let approved = purchase_order(&s.alpha, &acme, &buyer, vec![po_line(&bolt, "1", "1")]).await?;
     let approved = set_po_state(&approved, PoState::Approved).await?;
     app.post(format!("/alpha/purchase-orders/{}/cancellation", approved.id))
@@ -792,7 +793,8 @@ async fn cancel_is_final(app: Application) -> laravel::Result<()> {
         .acting_as(&manager)
         .json(json!({}))
         .await
-        .assert_invalid(&["state"]);
+        .assert_redirect();
+    assert_eq!(PurchaseOrder::find_or_fail(waiting.id).await?.state, PoState::Cancelled);
 
     // There is no delete.
     let status = app.delete(&url).acting_as(&manager).await.status().as_u16();

@@ -22,7 +22,8 @@ pub async fn index(
     user.authorize(CompanyPolicy::allows, (&company, &Permission::DataExport))
         .await?;
 
-    let sheet = sheet(&company, &filters).await?;
+    let waiting = purchase_order_list::waiting_for_me(&user, &company, &filters).await?;
+    let sheet = sheet_of(&company, &filters, waiting).await?;
     let rows = sheet.rows.len();
     let timezone = export::timezone(&company);
     let bytes = task::spawn_blocking(move || export::workbook(&sheet, &timezone)).await??;
@@ -32,9 +33,19 @@ pub async fn index(
     Ok(export::download("purchase-orders", &company, bytes))
 }
 
-/// The export's sheet, refused with more than [`MAX_ROWS`] rows.
+/// The export's sheet, refused with more than [`MAX_ROWS`] rows. Without a viewer, Waiting for me
+/// matches nothing; the export itself uses [`sheet_of`] with the user's.
 pub async fn sheet(company: &Company, filters: &PurchaseOrderListQuery) -> laravel::Result<Sheet> {
-    let list = purchase_order_list::query(company, filters);
+    sheet_of(company, filters, None).await
+}
+
+/// [`sheet`] with Waiting for me's condition (`purchase_order_list::waiting_for_me`).
+pub async fn sheet_of(
+    company: &Company,
+    filters: &PurchaseOrderListQuery,
+    waiting: Option<laravel::db::Condition>,
+) -> laravel::Result<Sheet> {
+    let list = purchase_order_list::query(company, filters, waiting);
     let found = list.ordered.clone().limit(MAX_ROWS as u64 + 1).get().await?;
     export::too_many(found.len())?;
     let rows = Rows::load(list.grouping, &found).await?;

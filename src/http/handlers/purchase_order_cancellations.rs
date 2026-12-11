@@ -8,7 +8,8 @@ use laravel::prelude::*;
 use laravel::validation::{ValidatesRequest, invalid};
 
 use crate::access::Permission;
-use crate::audit;
+use crate::approvals;
+use crate::audit::{self, Audited};
 use crate::models::{Company, CompanyPolicy, PoState, PurchaseOrder, PurchaseOrderLine, User};
 use crate::notes;
 
@@ -30,9 +31,9 @@ impl ValidatesRequest for CancellationForm {
     }
 }
 
-/// Cancels a draft, or an approved PO while nothing is received, under the PO's row lock. One
-/// waiting for approval is withdrawn first (its Cancel withdrawing the request comes with the
-/// approvals on the page).
+/// Cancels a draft, a PO waiting for approval or an approved one while nothing is received, under
+/// the PO's row lock. A waiting PO's open request is withdrawn in the same transaction, and the
+/// approvers' request notifications are marked read, so the old request can't approve it later.
 pub async fn store(
     user: Authenticated<User>,
     company: Company,
@@ -73,7 +74,15 @@ pub async fn store(
                 }
             }
             PoState::ToApprove => {
-                invalid!(state => format!("{number} is waiting for approval. Withdraw the request first."))
+                approvals::close_open_request(&order, &user).await?;
+                audit::change(
+                    order.audit_record().await?,
+                    "po.cancelled",
+                    "Approval request",
+                    Some("Open".to_owned()),
+                    Some("Withdrawn".to_owned()),
+                )
+                .await?;
             }
             PoState::PartiallyReceived | PoState::Received => {
                 invalid!(state => format!("{number} has received stock, so it can't be cancelled."))

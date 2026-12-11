@@ -22,6 +22,7 @@ use laravel::validation::{InvalidInput, ValidatesRequest, invalid};
 use serde::Serialize;
 
 use crate::access::Permission;
+use crate::approvals;
 use crate::audit;
 use crate::export::MAX_ROWS;
 use crate::list::{self, page_size};
@@ -263,6 +264,7 @@ pub async fn create(user: Authenticated<User>, company: Company) -> laravel::Res
         "purchase-orders/Form",
         props! {
             "order" => None::<OrderDetail>,
+            "approval" => None::<approvals::Bar>,
             "units" => unit_choices().await?,
             "can" => abilities(&user, &company).await?,
             "company" => company,
@@ -338,8 +340,10 @@ pub async fn edit(
     let history = async move || audit::history(company_id, PurchaseOrder::RECORD_TYPE, order_id).await;
     let notes = async move || notes::for_record(company_id, RecordType::PurchaseOrder, order_id).await;
     let list_company = company.clone();
+    let viewer: User = (*user).clone();
     let neighbours = async move || -> laravel::Result<Option<list::Neighbours>> {
-        let ids: Vec<i64> = purchase_order_list::query(&list_company, &filters)
+        let waiting = purchase_order_list::waiting_for_me(&viewer, &list_company, &filters).await?;
+        let ids: Vec<i64> = purchase_order_list::query(&list_company, &filters, waiting)
             .ordered
             .limit(MAX_ROWS as u64 + 1)
             .pluck(PurchaseOrder::id)
@@ -347,9 +351,12 @@ pub async fn edit(
         Ok(list::neighbours(&ids, order_id, page_size(filters.per_page)))
     };
 
+    let approval = approvals::bar(&user, &company, &purchase_order).await?;
+
     Ok(inertia::render(
         "purchase-orders/Form",
         props! {
+            "approval" => Some(approval),
             "history" => inertia::defer(history).rescue(),
             "notes" => inertia::defer(notes).rescue(),
             "neighbours" => inertia::defer(neighbours).group("neighbours").rescue(),
@@ -755,7 +762,8 @@ pub async fn index(
     user.authorize(CompanyPolicy::allows, (&company, &Permission::PurchaseOrdersView))
         .await?;
 
-    let list = purchase_order_list::query(&company, &filters);
+    let waiting = purchase_order_list::waiting_for_me(&user, &company, &filters).await?;
+    let list = purchase_order_list::query(&company, &filters, waiting);
     let page = list
         .ordered
         .clone()

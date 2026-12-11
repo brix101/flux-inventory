@@ -54,6 +54,7 @@ mod partner_page_edges;
 mod partner_settings;
 mod partner_settings_edges;
 mod partners;
+mod po_approvals;
 mod product_duplicates;
 mod product_duplicates_edges;
 mod product_images;

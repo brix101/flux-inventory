@@ -8,10 +8,10 @@ use crate::http::handlers::{
     categories, check_requests, dashboard, home, invitation_logins, invitations, location_archives, locations, notes,
     partner_archives, partner_company_archives, partner_exports, partner_searches, partner_settings, partners,
     passwords, product_archives, product_company_archives, product_exports, product_images, product_searches,
-    product_settings, products, purchase_order_cancellations, purchase_order_exports, purchase_order_line_defaults,
-    purchase_order_totals, purchase_orders, record_viewers, sessions, settings, stock_adjustments, stock_level_exports,
-    stock_levels, stock_move_exports, stock_moves, stock_receipts, stock_transfers, units, warehouse_archives,
-    warehouses,
+    product_settings, products, purchase_order_approvals, purchase_order_cancellations, purchase_order_drafts,
+    purchase_order_exports, purchase_order_line_defaults, purchase_order_totals, purchase_orders, record_viewers,
+    sessions, settings, stock_adjustments, stock_level_exports, stock_levels, stock_move_exports, stock_moves,
+    stock_receipts, stock_transfers, units, warehouse_archives, warehouses,
 };
 use crate::http::handlers::{
     notification_bulk_reads, notification_counts, notification_previews, notification_reads, notifications,
@@ -178,6 +178,24 @@ pub fn routes(route: &mut Router) {
                     "/purchase-orders/{purchase_order}/cancellation",
                     purchase_order_cancellations::store,
                 );
+                route.post("/purchase-orders/{purchase_order}/draft", purchase_order_drafts::store);
+                // Approve at once or request (`POST`), decide (`PUT`), withdraw (`DELETE`).
+                route
+                    .middleware(Throttle::per_minute(30).bucket("po-approvals"))
+                    .group(|route| {
+                        route.post(
+                            "/purchase-orders/{purchase_order}/approval",
+                            purchase_order_approvals::store,
+                        );
+                        route.put(
+                            "/purchase-orders/{purchase_order}/approval",
+                            purchase_order_approvals::update,
+                        );
+                        route.delete(
+                            "/purchase-orders/{purchase_order}/approval",
+                            purchase_order_approvals::destroy,
+                        );
+                    });
 
                 route.get("/locations", locations::index);
                 route.get("/locations/create", locations::create);
