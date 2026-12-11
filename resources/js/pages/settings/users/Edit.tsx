@@ -38,6 +38,9 @@ interface Props {
 
 type OverrideChoice = 'inherit' | 'grant' | 'deny';
 
+/** Permissions an override may deny but not grant: approving purchase orders comes with a group's limit. */
+const GROUP_ONLY = new Set(['purchase-orders:approve']);
+
 const appLabel = (apps: AppOption[], key: string) =>
     apps.find((app) => app.key === key)?.label ?? (key === 'general' ? 'General' : key);
 
@@ -265,7 +268,13 @@ function Overrides({
                             <NativeSelectOption value="inherit">
                                 From groups ({fromGroups.has(permission.name) ? 'yes' : 'no'})
                             </NativeSelectOption>
-                            <NativeSelectOption value="grant">Grant</NativeSelectOption>
+                            {/* Approving comes from a group, with its limit: the server refuses this grant. */}
+                            <NativeSelectOption
+                                value="grant"
+                                disabled={GROUP_ONLY.has(permission.name) && choices[permission.name] !== 'grant'}
+                            >
+                                {GROUP_ONLY.has(permission.name) ? 'Grant (through a group only)' : 'Grant'}
+                            </NativeSelectOption>
                             <NativeSelectOption value="deny">Deny</NativeSelectOption>
                         </NativeSelect>
                     )}

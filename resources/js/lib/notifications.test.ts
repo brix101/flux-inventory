@@ -67,6 +67,54 @@ describe('notificationText', () => {
     });
 });
 
+describe('approval notifications', () => {
+    const order = { recordType: 'purchase_order' as const, label: 'PO2600012' };
+
+    it('asks you to approve a document with its amount in the company currency', () => {
+        const asked = line({
+            ...order,
+            kind: 'approval_requested',
+            data: { number: 'PO2600012', amount: '75000.00' },
+        });
+        expect(notificationText(asked)).toEqual({
+            sentence: 'Ana asked you to approve PO2600012 (₱75,000.00)',
+            detail: null,
+        });
+    });
+
+    it('says who approved or refused, with the reason', () => {
+        const decided = line({
+            ...order,
+            kind: 'approval_decided',
+            actorName: 'Ben',
+            decision: 'approved',
+            data: { number: 'PO2600012' },
+        });
+        expect(notificationText(decided).sentence).toBe('Ben approved PO2600012');
+        const refused = {
+            ...decided,
+            decision: 'refused' as const,
+            data: { number: 'PO2600012', reason: 'Price too high' },
+        };
+        expect(notificationText(refused).sentence).toBe('Ben refused PO2600012: Price too high');
+    });
+
+    it('drops the number, amount and reason when the reader can no longer view the document', () => {
+        const hidden = { ...order, label: null, data: {} };
+        expect(notificationText(line({ ...hidden, kind: 'approval_requested' })).sentence).toBe(
+            'Ana asked you to approve a purchase order in Alpha Trading',
+        );
+        expect(
+            notificationText(line({ ...hidden, kind: 'approval_decided', actorName: 'Ben', decision: 'approved' }))
+                .sentence,
+        ).toBe('Ben approved a purchase order in Alpha Trading');
+        expect(
+            notificationText(line({ ...hidden, kind: 'approval_decided', actorName: 'Ben', decision: 'refused' }))
+                .sentence,
+        ).toBe('Ben refused a purchase order in Alpha Trading');
+    });
+});
+
 describe('badgeCount', () => {
     it('shows the count up to 99, then 99+', () => {
         expect(badgeCount(1)).toBe('1');

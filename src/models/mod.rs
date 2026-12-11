@@ -1,3 +1,4 @@
+mod approval;
 mod audit_log;
 mod category;
 mod company;
@@ -8,10 +9,12 @@ mod note;
 mod notification;
 mod partner;
 mod product;
+mod purchasing;
 mod stock;
 mod unit;
 mod user;
 
+pub use approval::{Approval, ApprovalReason, ApprovalState};
 pub use audit_log::AuditLog;
 pub use category::{Category, CategoryFactory};
 pub use company::{Company, CompanyFactory, CompanyName, CompanyPolicy, CompanyUser};
@@ -26,6 +29,7 @@ pub use partner::{
 pub use product::{
     CompanyProduct, CompanyProductFactory, ImageSize, PriceSource, Product, ProductFactory, ProductType,
 };
+pub use purchasing::{PoState, PurchaseOrder, PurchaseOrderLine, SupplierPrice};
 pub use stock::{
     AdjustmentReason, Location, LocationFactory, MoveKind, StockLevel, StockMove, Warehouse, WarehouseFactory,
 };

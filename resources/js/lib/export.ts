@@ -56,9 +56,13 @@ function baseName(name: string): string | null {
 
 /**
  * The message to show when an export is refused: the first validation error (422, like "More than
- * 10,000 rows. Narrow the filters."), else the server's `message` (403), else a generic one.
+ * 10,000 rows. Narrow the filters."), else the server's `message` (403), else a generic one. Too
+ * many exports (429) always get our own wording.
  */
 export function exportErrorMessage(status: number, body: unknown): string {
+    // The throttle's own message is "Too Many Requests".
+    if (status === 429) return 'Too many exports. Try again in a minute.';
+
     if (body && typeof body === 'object') {
         const { errors, message } = body as { errors?: unknown; message?: unknown };
         if (errors && typeof errors === 'object') {

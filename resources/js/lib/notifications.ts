@@ -7,7 +7,11 @@ export interface NotificationText {
     detail: string | null;
 }
 
-const NOUNS: Record<NoteRecordType, string> = { product: 'product', partner: 'contact' };
+const NOUNS: Record<NoteRecordType, string> = {
+    product: 'product',
+    partner: 'contact',
+    purchase_order: 'purchase order',
+};
 
 /** The most the bell's badge shows. */
 const MAX_BADGE = 99;
@@ -18,8 +22,8 @@ export function badgeCount(count: number): string {
 }
 
 /**
- * What the line is about: "Hex bolt M8", or "PO-2026-00012 (₱75,000.00)" once documents carry a
- * number and amount (in the line's company currency). When the reader may no longer view the
+ * What the line is about: "Hex bolt M8", or "PO2600012 (₱75,000.00)" for a document with a number
+ * and an amount (in the line's company currency). When the reader may no longer view the
  * record the server sends no label and no data, and the line only says "a product in Alpha Trading".
  */
 function subject(line: NotificationLine): string {
@@ -33,7 +37,8 @@ function subject(line: NotificationLine): string {
 
 /**
  * The line's text, built when read: "Ana mentioned you on Hex bolt M8", "Ana asked you to check
- * Acme Supply: Their terms changed", or the redacted "Ana mentioned you on a product in Alpha Trading".
+ * Acme Supply: Their terms changed", "Ana asked you to approve PO2600012 (₱75,000.00)", or the
+ * redacted "Ana mentioned you on a product in Alpha Trading".
  */
 export function notificationText(line: NotificationLine): NotificationText {
     const about = subject(line);
@@ -50,8 +55,29 @@ export function notificationText(line: NotificationLine): NotificationText {
                     : `${line.actorName} asked you to check ${about}`,
                 detail: null,
             };
+        case 'approval_requested':
+            return { sentence: `${line.actorName} asked you to approve ${about}`, detail: null };
+        case 'approval_decided':
+            return { sentence: decisionSentence(line, about), detail: null };
         default:
             return { sentence: `${line.actorName} notified you about ${about}`, detail: null };
+    }
+}
+
+/**
+ * "Ben approved PO2600012", "Ben refused PO2600012: Price too high". The decision survives
+ * redaction ("Ben refused a purchase order in Alpha Trading"); the reason doesn't.
+ */
+function decisionSentence(line: NotificationLine, about: string): string {
+    switch (line.decision) {
+        case 'approved':
+            return `${line.actorName} approved ${about}`;
+        case 'refused':
+            return line.data.reason
+                ? `${line.actorName} refused ${about}: ${line.data.reason}`
+                : `${line.actorName} refused ${about}`;
+        default:
+            return `${line.actorName} decided on ${about}`;
     }
 }
 

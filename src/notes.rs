@@ -160,7 +160,7 @@ pub async fn request_check(
 /// of a database error), and bidi overrides and isolates (U+202A–U+202E, U+2066–U+2069) could make
 /// a note or a notification read differently from what was written ("Trojan Source"). The plain
 /// direction marks U+200E and U+200F stay allowed.
-fn refused_character(text: &str) -> Option<&'static str> {
+pub fn refused_character(text: &str) -> Option<&'static str> {
     if text.contains('\0') {
         return Some("The text has a character that can't be saved (NUL).");
     }
@@ -197,7 +197,7 @@ async fn asked_recently(author: &User, company: &Company, target: &Target, perso
 }
 
 /// Spaces, line breaks and zero-width characters only: nothing anyone would see.
-fn is_blank(text: &str) -> bool {
+pub fn is_blank(text: &str) -> bool {
     text.chars()
         .all(|c| c.is_whitespace() || matches!(c, '\u{200B}'..='\u{200D}' | '\u{2060}' | '\u{FEFF}'))
 }

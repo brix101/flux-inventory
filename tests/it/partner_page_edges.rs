@@ -955,6 +955,21 @@ async fn contact_log(s: &TwoCompanies) -> laravel::Result<()> {
         let filler = supplier(&s.beta, name).await?;
         crate::support::set_terms(&s.beta, &filler, None, Some(10)).await?;
     }
+    // Those move both id counters together, so on a fresh database the two below would still
+    // match: add contacts without settings rows until the contacts' counter is past the next two
+    // settings rows' ids (the counters start wherever the test database copy left them).
+    let next_settings_id = laravel::db::query!(
+        "select coalesce(pg_sequence_last_value(pg_get_serial_sequence('company_partners', 'id')::regclass), 0) + 1"
+    )
+    .scalar::<i64>()
+    .await?
+    .expect("a sequence value");
+    for n in 0.. {
+        assert!(n < 1000, "the contacts' counter never got ahead");
+        if supplier(&s.beta, &format!("Filler {n}")).await?.id > next_settings_id + 1 {
+            break;
+        }
+    }
     let acme = customer(&s.alpha, "Acme Trading").await?;
     let bolts = supplier(&s.alpha, "Bolt Supply").await?;
     customer_and_supplier(&s.alpha, "Casa Verde").await?;

@@ -213,11 +213,12 @@ pub async fn edit(user: Authenticated<User>, company: Company, member: User) -> 
         .collect();
 
     let grants = access::grants(company.id, member.id).await?;
+    let held = grants.effective();
     let effective: Vec<EffectivePermission> = Permission::ALL
         .iter()
         .map(|p| EffectivePermission {
             name: p.name(),
-            allowed: grants.allows(*p),
+            allowed: held.contains(p),
             groups: grants.from_groups.get(p).cloned().unwrap_or_default(),
             override_: grants.overrides.get(p).copied(),
         })

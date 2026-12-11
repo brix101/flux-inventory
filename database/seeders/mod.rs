@@ -3,21 +3,24 @@ use std::io::Cursor;
 
 use image::{DynamicImage, ImageFormat, Rgb, RgbImage};
 use laravel::config::app::Environment;
-use laravel::db::seeder;
+use laravel::db::{Json, seeder};
 use laravel::model::{create, joined, update};
 use laravel::numeric::Decimal;
 use laravel::stream::{self, StreamExt, TryStreamExt};
 use laravel::{storage, task};
 
-use crate::access::{self, ADMINISTRATOR};
+use crate::access::{self, ADMINISTRATOR, Permission};
+use crate::approvals::{self, Approvable};
 use crate::models::{
-    AdjustmentReason, Category, Company, CompanyPartner, CompanyProduct, CompanyUser, Group, GroupUser, ImageSize,
-    Location, Partner, Product, ProductType, Unit, UnitCategory, User, Warehouse,
+    AdjustmentReason, Approval, ApprovalState, Category, Company, CompanyPartner, CompanyProduct, CompanyUser, Group,
+    GroupPermission, GroupUser, ImageSize, Location, NotificationData, NotificationKind, Partner, PoState, Product,
+    ProductType, PurchaseOrder, PurchaseOrderLine, SupplierPrice, Unit, UnitCategory, User, Warehouse,
 };
 use crate::money::round_half_up;
-use crate::records::Target;
+use crate::purchasing;
+use crate::records::{RecordType, Target};
 use crate::stock::{self, NewMove};
-use crate::{audit, images, notes};
+use crate::{audit, images, notes, notifications, numbering};
 
 #[seeder(default, without_events)]
 pub async fn database() -> laravel::Result<()> {
@@ -73,14 +76,20 @@ pub async fn database() -> laravel::Result<()> {
     let alpha_stock = stock::create_main_warehouse(&alpha).await?;
     let beta_stock = stock::create_main_warehouse(&beta).await?;
 
-    put_in_groups(&alpha, &ana, &[ADMINISTRATOR, "sales_manager", "inventory_user"]).await?;
+    put_in_groups(
+        &alpha,
+        &ana,
+        &[ADMINISTRATOR, "sales_manager", "inventory_user", "purchase_manager"],
+    )
+    .await?;
     put_in_groups(&beta, &ana, &["sales_own", "inventory_user"]).await?;
     put_in_groups(&beta, &ben, &[ADMINISTRATOR, "inventory_manager", "purchase_manager"]).await?;
     put_in_groups(&alpha, &carl, &["sales_all", "inventory_user"]).await?;
     put_in_groups(&alpha, &dana, &["inventory_manager", "purchase_user"]).await?;
     put_in_groups(&beta, &dana, &["sales_manager", "inventory_user"]).await?;
+    users_approve_up_to(&alpha, "50000").await?;
 
-    catalog(&alpha, &beta).await?;
+    let part_codes = catalog(&alpha, &beta).await?;
     let alpha_settings: HashMap<i64, CompanyProduct> = CompanyProduct::query()
         .filter(CompanyProduct::company_id.eq(alpha.id))
         .get()
@@ -91,6 +100,10 @@ pub async fn database() -> laravel::Result<()> {
     stock_alpha(&alpha, &alpha_stock, &alpha_settings).await?;
     stock_beta(&beta, &beta_stock, &alpha_settings).await?;
     contacts(&alpha, &beta).await?;
+    supplier_prices(&alpha, &beta, &alpha_settings, &part_codes).await?;
+    let alpha_orders = draft_purchase_orders(&alpha, &dana, 6).await?;
+    approval_states(&alpha, &ana, &dana, &alpha_orders).await?;
+    draft_purchase_orders(&beta, &ben, 3).await?;
     notes(&alpha, &ana, &carl, &dana).await?;
     // It first empties `products/` on the default disk, which holds real uploads anywhere but a
     // developer's machine or the test suite.
@@ -139,9 +152,10 @@ const UNITS: &[(i64, &str, &str)] = &[
 ];
 
 /// A family of products: one per variant ("Hex bolt M8"), all priced from `price` up by `step`.
+/// Products take automatic SKUs; `code` only builds the suppliers' part codes ("ACM-FAS-BLT-002").
 struct Family {
     category: Option<&'static str>,
-    sku: &'static str,
+    code: &'static str,
     name: &'static str,
     variants: &'static [&'static str],
     unit: &'static str,
@@ -153,7 +167,7 @@ struct Family {
 
 const fn stocked(
     category: &'static str,
-    sku: &'static str,
+    code: &'static str,
     name: &'static str,
     variants: &'static [&'static str],
     units: (&'static str, &'static str),
@@ -162,7 +176,7 @@ const fn stocked(
 ) -> Family {
     Family {
         category: Some(category),
-        sku,
+        code,
         name,
         variants,
         unit: units.0,
@@ -175,14 +189,14 @@ const fn stocked(
 
 const fn service(
     category: &'static str,
-    sku: &'static str,
+    code: &'static str,
     name: &'static str,
     variants: &'static [&'static str],
     price: &'static str,
 ) -> Family {
     Family {
         category: Some(category),
-        sku,
+        code,
         name,
         variants,
         unit: "pcs",
@@ -651,7 +665,7 @@ const FAMILIES: &[Family] = &[
     service("Labour", "SVC-MIX", "Paint mixing", &[], "50.00"),
     Family {
         category: None,
-        sku: "MSC-KIT",
+        code: "MSC-KIT",
         name: "Assorted fasteners kit",
         variants: &[],
         unit: "pcs",
@@ -665,8 +679,11 @@ const FAMILIES: &[Family] = &[
 /// The shared catalog and each company's settings. Fixed lists (no faker), so every seed gives
 /// the same catalog: Alpha owns two thirds of it and Beta the rest; most products have a shared
 /// price, and the rest a price in Alpha only. Alpha keeps costs and reorder levels; Beta keeps
-/// costs for about two thirds, prices a few higher of its own and hides a few.
-async fn catalog(alpha: &Company, beta: &Company) -> laravel::Result<()> {
+/// costs for about two thirds, prices a few higher of its own and hides a few. Each product takes
+/// its owner's next automatic SKU (`P2600001`, one counter for both companies' default prefix),
+/// so the next product created in the app carries on the series. Returns each product's family
+/// part code ("FAS-BLT-002"), by product id, for the supplier codes.
+async fn catalog(alpha: &Company, beta: &Company) -> laravel::Result<HashMap<i64, String>> {
     let mut units: BTreeMap<String, Unit> = Unit::query()
         .get()
         .await?
@@ -696,6 +713,7 @@ async fn catalog(alpha: &Company, beta: &Company) -> laravel::Result<()> {
         }
     }
 
+    let mut part_codes = HashMap::new();
     let mut index = 0;
     for family in FAMILIES {
         let names: Vec<String> = if family.variants.is_empty() {
@@ -719,7 +737,7 @@ async fn catalog(alpha: &Company, beta: &Company) -> laravel::Result<()> {
                 sale_price: shared_price.then(|| price.clone()),
                 price_currency: shared_price.then(|| owner.currency.clone()),
                 name: name,
-                sku: format!("{}-{:03}", family.sku, position + 1),
+                sku: numbering::next_sku(owner).await?,
                 barcode: (index % 3 == 0).then(|| format!("480{:010}", 1_000_000 + index)),
                 category_id: family.category.map(|category| categories[category]),
                 product_type: if family.service { ProductType::Service } else { ProductType::Stocked },
@@ -730,6 +748,7 @@ async fn catalog(alpha: &Company, beta: &Company) -> laravel::Result<()> {
                 active: index % 19 != 7,
             })
             .await?;
+            part_codes.insert(product.id, format!("{}-{:03}", family.code, position + 1));
 
             let cost = if family.service {
                 decimal("0")
@@ -761,7 +780,7 @@ async fn catalog(alpha: &Company, beta: &Company) -> laravel::Result<()> {
         }
     }
 
-    Ok(())
+    Ok(part_codes)
 }
 
 /// Alpha's stock: the main location "WH/Stock" plus Shelf A, Shelf B and Returns. For most
@@ -1352,6 +1371,298 @@ async fn contacts(alpha: &Company, beta: &Company) -> laravel::Result<()> {
             .await?;
         }
     }
+    Ok(())
+}
+
+/// Supplier prices for most active Stocked products (none for every sixth): one from a supplier
+/// per product, a second from another supplier for every fourth, priced from Alpha's average cost
+/// per purchase unit. Every fifteenth is in USD (about 56 pesos to the dollar), so the "fills
+/// unit and code but not the price" case has data; every fourth belongs to Beta. Every second
+/// has a supplier code, the supplier's initials and the family part code ("ACM-FAS-BLT-002").
+async fn supplier_prices(
+    alpha: &Company,
+    beta: &Company,
+    alpha_settings: &HashMap<i64, CompanyProduct>,
+    part_codes: &HashMap<i64, String>,
+) -> laravel::Result<()> {
+    let suppliers = active_suppliers().await?;
+    let units: HashMap<i64, Unit> = Unit::query()
+        .get()
+        .await?
+        .into_iter()
+        .map(|unit| (unit.id, unit))
+        .collect();
+    let products = Product::query()
+        .filter(Product::product_type.eq(ProductType::Stocked) & Product::active.eq(true))
+        .order_by(Product::id)
+        .get()
+        .await?;
+
+    for (index, product) in products.iter().enumerate().filter(|(index, _)| index % 6 != 5) {
+        let cost = alpha_settings
+            .get(&product.id)
+            .map_or_else(|| decimal("10"), |row| row.average_cost.clone());
+        let per_unit = &cost * &units[&product.purchase_unit_id].factor / &units[&product.stock_unit_id].factor;
+        let picks = if index % 4 == 0 && suppliers.len() > 1 { 2 } else { 1 };
+        for pick in 0..picks {
+            let supplier = &suppliers[supplier_pick(index, pick, suppliers.len())];
+            let in_usd = pick == 0 && index % 15 == 7;
+            let price = if in_usd {
+                up_to_4_places(&per_unit / decimal("56"))
+            } else {
+                up_to_4_places(&per_unit * decimal(["0.95", "1.03"][pick]))
+            };
+            create!(SupplierPrice {
+                supplier_id: supplier.id,
+                product_id: product.id,
+                unit_category_id: product.unit_category_id,
+                owner_company_id: if index % 4 == 3 { beta.id } else { alpha.id },
+                supplier_code: (index % 2 == 0).then(|| format!(
+                    "{}-{}",
+                    supplier_code(&supplier.name),
+                    part_codes[&product.id]
+                )),
+                unit_id: product.purchase_unit_id,
+                price: price,
+                currency: if in_usd { "USD" } else { "PHP" },
+                min_quantity: (index % 5 == 1).then(|| Decimal::from(10)),
+                lead_time_days: (index % 7 != 3).then_some([3, 5, 7, 10, 14][index % 5]),
+            })
+            .await?;
+        }
+    }
+    Ok(())
+}
+
+/// Which supplier a product's `pick`th price comes from: the second is five further on, or the
+/// next one when that wraps around to the first (the unique `(supplier, product, currency)`
+/// index refuses two from one supplier).
+fn supplier_pick(index: usize, pick: usize, count: usize) -> usize {
+    let first = index % count;
+    if pick == 0 {
+        return first;
+    }
+    let second = (index + 5) % count;
+    if second == first { (first + 1) % count } else { second }
+}
+
+/// The active suppliers, in id order.
+async fn active_suppliers() -> laravel::Result<Vec<Partner>> {
+    Partner::query()
+        .filter(Partner::is_supplier.eq(true) & Partner::active.eq(true))
+        .order_by(Partner::id)
+        .get()
+        .await
+}
+
+/// The capitals of a supplier's name, for its product codes: "Apex Steel Corporation" is "ASC".
+fn supplier_code(name: &str) -> String {
+    name.split_whitespace()
+        .filter_map(|word| word.chars().next())
+        .filter(char::is_ascii_uppercase)
+        .collect()
+}
+
+/// `count` draft purchase orders in the company, created by `buyer`, each from a supplier with
+/// supplier prices: its first few products, filled in as a new line would be
+/// (`purchasing::line_defaults`), with the expected date from their lead times.
+async fn draft_purchase_orders(company: &Company, buyer: &User, count: usize) -> laravel::Result<Vec<PurchaseOrder>> {
+    // As the PO page's pickers offer them: active, and not hidden in this company.
+    let suppliers: Vec<Partner> = Partner::query()
+        .filter(Partner::is_supplier.eq(true) & Partner::active.eq(true) & !Partner::hidden_in(company.id))
+        .order_by(Partner::id)
+        .get()
+        .await?;
+    let mut drafted = 0;
+    let mut orders = Vec::with_capacity(count);
+    for supplier in &suppliers {
+        if drafted == count {
+            break;
+        }
+        let priced: Vec<i64> = SupplierPrice::query()
+            .filter(SupplierPrice::supplier_id.eq(supplier.id) & SupplierPrice::currency.eq(company.currency.clone()))
+            .pluck(SupplierPrice::product_id)
+            .await?;
+        let product_ids: Vec<i64> = Product::query()
+            .filter(Product::id.is_in(priced) & Product::active.eq(true) & !Product::hidden_in(company.id))
+            .order_by(Product::id)
+            .limit(2 + drafted as u64)
+            .pluck(Product::id)
+            .await?;
+        if product_ids.len() < 2 {
+            continue;
+        }
+        let products = Product::query()
+            .filter(Product::id.is_in(product_ids.clone()))
+            .order_by(Product::id)
+            .get()
+            .await?;
+        let mut lines = Vec::with_capacity(products.len());
+        for (position, product) in products.iter().enumerate() {
+            let defaults = purchasing::line_defaults(company, supplier.id, product).await?;
+            let unit = Unit::find_or_fail(defaults.unit_id).await?;
+            let quantity = Decimal::from(5 * (position + 1) + drafted * 3);
+            let unit_price = defaults.unit_price.clone().unwrap_or_else(|| decimal("100"));
+            lines.push((product, defaults, unit, quantity, unit_price));
+        }
+        let totals = purchasing::totals(lines.iter().map(|(_, _, _, quantity, price)| (quantity, price)));
+        let expected_date = purchasing::expected_date(company, supplier.id, &product_ids).await?;
+
+        let order = audit::transaction(async || {
+            let number = crate::numbering::next(company, PurchaseOrder::NUMBER_CODE).await?;
+            let order = create!(PurchaseOrder {
+                company_id: company.id,
+                number: number,
+                supplier_id: supplier.id,
+                expected_date: expected_date,
+                notes: (drafted == 0).then_some("Deliver to the back gate before 3 pm."),
+                untaxed_total: totals.untaxed_total.clone(),
+                total: totals.total.clone(),
+                created_by: Some(buyer.id),
+            })
+            .await?;
+            for (position, ((product, defaults, unit, quantity, unit_price), line_total)) in
+                lines.iter().zip(&totals.lines).enumerate()
+            {
+                create!(PurchaseOrderLine {
+                    company_id: company.id,
+                    purchase_order_id: order.id,
+                    position: position as i32,
+                    product_id: product.id,
+                    unit_category_id: product.unit_category_id,
+                    description: product.name.clone(),
+                    supplier_code: defaults.supplier_code.clone(),
+                    quantity: quantity.clone(),
+                    unit_id: unit.id,
+                    unit_factor: unit.factor.clone(),
+                    unit_price: unit_price.clone(),
+                    line_total: line_total.clone(),
+                })
+                .await?;
+            }
+            Ok(order)
+        })
+        .await?;
+        orders.push(order);
+        drafted += 1;
+    }
+    Ok(orders)
+}
+
+/// Lets the company's Purchase: User approve purchase orders up to `limit` (Alpha: dana, 50,000.00).
+/// Written straight to the rows, like the rest of the seed, so it leaves no history.
+async fn users_approve_up_to(company: &Company, limit: &str) -> laravel::Result<()> {
+    let mut users = Group::query()
+        .filter(Group::company_id.eq(company.id) & Group::key.eq("purchase_user"))
+        .first_or_fail()
+        .await?;
+    create!(GroupPermission {
+        group_id: users.id,
+        permission: Permission::PurchaseOrdersApprove.name(),
+    })
+    .await?;
+    update!(users {
+        po_approval_limit: Some(decimal(limit))
+    })
+    .await?;
+    Ok(())
+}
+
+/// Alpha's POs in each approval state, all created by dana: the first two stay drafts, then one
+/// waits for approval (with the eligible approvers' notifications), one is approved by ana, one
+/// was refused by ana back to draft with its reason (and dana's notification), and one is
+/// cancelled. The rows are written directly, without history, like the rest of the seed; who
+/// may approve and why come from `approvals`.
+async fn approval_states(alpha: &Company, ana: &User, dana: &User, orders: &[PurchaseOrder]) -> laravel::Result<()> {
+    let [_, _, waiting, approved, refused, cancelled] = orders else {
+        return Ok(());
+    };
+    let now = laravel::now().timestamp();
+    let approval = async |order: &PurchaseOrder, state: ApprovalState, note: Option<&str>| {
+        let amount = order.amount().await?;
+        let reasons = approvals::reasons(dana, alpha, order, &amount, None).await?;
+        let decided = state != ApprovalState::Open;
+        create!(Approval {
+            company_id: alpha.id,
+            record_type: RecordType::PurchaseOrder,
+            record_id: order.id,
+            reasons: Json(reasons),
+            amount: amount,
+            requested_by: Some(dana.id),
+            requested_at: now,
+            request_note: (state == ApprovalState::Open)
+                .then_some("Prices go up next month; ordering now saves about 8%."),
+            state: state,
+            decided_by: decided.then_some(ana.id),
+            decided_at: decided.then_some(now),
+            decision_note: note,
+        })
+        .await
+    };
+
+    let request = approval(waiting, ApprovalState::Open, None).await?;
+    let mut order = waiting.clone();
+    update!(order {
+        state: PoState::ToApprove,
+        approval_id: Some(request.id),
+    })
+    .await?;
+    let target = Target::PurchaseOrder(order.clone());
+    for approver in approvals::eligible_approvers(alpha, &order, &request.amount, Some(dana.id)).await? {
+        notifications::send(
+            Some(dana),
+            approver.id,
+            alpha,
+            NotificationKind::ApprovalRequested,
+            &target,
+            NotificationData {
+                number: Some(order.number.clone()),
+                amount: Some(request.amount.with_scale(2).to_string()),
+                ..NotificationData::default()
+            },
+        )
+        .await?;
+    }
+
+    let decision = approval(approved, ApprovalState::Approved, None).await?;
+    let mut order = approved.clone();
+    update!(order {
+        state: PoState::Approved,
+        approval_id: Some(decision.id),
+        approved_at: Some(now),
+    })
+    .await?;
+
+    let reason = "Price too high: ask for last quarter's price first.";
+    let decision = approval(refused, ApprovalState::Refused, Some(reason)).await?;
+    let mut order = refused.clone();
+    update!(order {
+        approval_id: Some(decision.id)
+    })
+    .await?;
+    notifications::send(
+        Some(ana),
+        dana.id,
+        alpha,
+        NotificationKind::ApprovalDecided,
+        &Target::PurchaseOrder(order.clone()),
+        NotificationData {
+            number: Some(order.number.clone()),
+            reason: Some(reason.to_owned()),
+            decision: Some(ApprovalState::Refused.key().to_owned()),
+            ..NotificationData::default()
+        },
+    )
+    .await?;
+
+    let mut order = cancelled.clone();
+    update!(order {
+        state: PoState::Cancelled,
+        cancelled_by: Some(dana.id),
+        cancelled_at: Some(now),
+        cancel_reason: Some("Ordered from another supplier."),
+    })
+    .await?;
     Ok(())
 }
 

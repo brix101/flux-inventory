@@ -12,15 +12,16 @@ use serde::Serialize;
 use crate::access::Permission;
 use crate::audit;
 use crate::export::MAX_ROWS;
-use crate::http::handlers::stock_levels;
+use crate::http::handlers::{stock_levels, supplier_prices};
 use crate::list::{self, GroupCount, GroupHeader, group_key, headers, page_size, search_term};
 use crate::models::{
     Category, Company, CompanyName, CompanyPolicy, CompanyProduct, ImageSize, PriceSource, Product, ProductType,
-    StockMove, Unit, UnitCategory, User,
+    StockMove, SupplierPrice, Unit, UnitCategory, User,
 };
 use crate::money::round_half_up;
 use crate::notes;
 use crate::numbering;
+use crate::purchasing;
 use crate::records::RecordType;
 use crate::stock;
 use crate::unique::explain_unique_violation;
@@ -217,10 +218,11 @@ impl ProductDetail {
     async fn load(product: &Product, company: &Company) -> laravel::Result<Self> {
         let image_url = product.image_url(&company.code, ImageSize::Large);
         let owner = Company::find_or_fail(product.owner_company_id).await?;
-        let others: Vec<i64> = CompanyProduct::query()
+        let mut others: Vec<i64> = CompanyProduct::query()
             .filter(CompanyProduct::product_id.eq(product.id) & CompanyProduct::company_id.ne(company.id))
             .pluck(CompanyProduct::company_id)
             .await?;
+        others.extend(purchasing::companies_ordering_product(product.id, company.id).await?);
         let used_by = Company::query()
             .filter(Company::id.is_in(others) & Company::is_active.eq(true))
             .order_by(Company::name)
@@ -295,14 +297,18 @@ impl CompanySettings {
 struct StockSummary {
     #[serde(skip_serializing_if = "Option::is_none")]
     on_hand: Option<String>,
-    /// On hand − reserved + still to receive (nothing until purchase orders, Sprint 14).
+    /// On hand − reserved + still to receive on approved and partially received POs.
     #[serde(skip_serializing_if = "Option::is_none")]
     forecast: Option<String>,
+    /// Ordered on this company's POs approved in the last 12 months, not cancelled
+    /// (`purchase-orders:view`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    purchased: Option<String>,
     unit: String,
 }
 
 impl StockSummary {
-    /// None on a Service, or when the viewer may see neither list. `show_forecast` is
+    /// None on a Service, or when the viewer may see none of the lists. `show_forecast` is
     /// `stock-movements:view`, which the page has already checked for its History.
     async fn load(
         user: &User,
@@ -316,15 +322,33 @@ impl StockSummary {
         let show_on_hand = user
             .can(CompanyPolicy::allows, (company, &Permission::StockLevelsView))
             .await?;
-        if !show_on_hand && !show_forecast {
+        let show_purchased = user
+            .can(CompanyPolicy::allows, (company, &Permission::PurchaseOrdersView))
+            .await?;
+        if !show_on_hand && !show_forecast && !show_purchased {
             return Ok(None);
         }
         let (on_hand, reserved) = stock::totals(company.id, product.id).await?;
-        let forecast = &on_hand - &reserved;
+        let forecast = if show_forecast {
+            &(&on_hand - &reserved) + &purchasing::still_to_receive(company.id, product).await?
+        } else {
+            Decimal::default()
+        };
+        let purchased = if show_purchased {
+            Some(
+                purchasing::purchased(company.id, product)
+                    .await?
+                    .with_scale(3)
+                    .to_string(),
+            )
+        } else {
+            None
+        };
         let unit = Unit::find_or_fail(product.stock_unit_id).await?;
         Ok(Some(StockSummary {
             on_hand: show_on_hand.then(|| on_hand.with_scale(3).to_string()),
             forecast: show_forecast.then(|| forecast.with_scale(3).to_string()),
+            purchased,
             unit: unit.name,
         }))
     }
@@ -811,10 +835,20 @@ pub async fn edit(
     let show_moves = user
         .can(CompanyPolicy::allows, (&company, &Permission::StockMovementsView))
         .await?;
+    // Supplier price entries name suppliers and their prices.
+    let show_supplier_prices = user
+        .can(CompanyPolicy::allows, (&company, &Permission::SuppliersView))
+        .await?;
     let (company_id, product_id) = (company.id, product.id);
     let history = async move || -> laravel::Result<Vec<audit::HistoryEntry>> {
-        let hidden: &[&str] = if show_moves { &[] } else { &[StockMove::RECORD_TYPE] };
-        let entries = audit::history_except(company_id, "product", product_id, hidden).await?;
+        let mut hidden: Vec<&str> = Vec::new();
+        if !show_moves {
+            hidden.push(StockMove::RECORD_TYPE);
+        }
+        if !show_supplier_prices {
+            hidden.push(SupplierPrice::RECORD_TYPE);
+        }
+        let entries = audit::history_except(company_id, "product", product_id, &hidden).await?;
         Ok(if show_cost {
             entries
         } else {
@@ -834,6 +868,8 @@ pub async fn edit(
     // Only those who see the cost need to know whether they can type it.
     let average_cost_locked = show_cost && has_moves_here(company.id, product.id).await?;
     let stock = StockSummary::load(&user, &company, &product, show_moves).await?;
+    let (prices_company, prices_product) = (company.clone(), product.clone());
+    let supplier_prices = async move || supplier_prices::rows(&prices_company, &prices_product).await;
     let list_company = company.clone();
     let neighbours = async move || -> laravel::Result<Option<list::Neighbours>> {
         let ids: Vec<i64> = query(&list_company, &filters)
@@ -851,6 +887,9 @@ pub async fn edit(
             "history" => inertia::defer(history).rescue(),
             "notes" => inertia::defer(notes).rescue(),
             "neighbours" => inertia::defer(neighbours).group("neighbours").rescue(),
+            if show_supplier_prices {
+                "supplierPrices" => inertia::defer(supplier_prices).rescue(),
+            }
             "product" => Some(ProductDetail::load(&product, &company).await?),
             "settings" => Some(CompanySettings::new(settings.as_ref(), show_cost, average_cost_locked)),
             if let Some(stock) = stock {
@@ -1042,24 +1081,33 @@ async fn check(form: &ProductForm, product: Option<&Product>) -> laravel::Result
     Ok(())
 }
 
-/// Once the product has stock moves in any company, its type and stock unit stay: the moves,
-/// levels and costs are counted in that unit. `update` runs it again under the product's lock.
+/// Once the product has stock moves or is on a purchase order line in any company, its type and
+/// stock unit stay: the moves, levels, costs and what's still to receive are counted in that
+/// unit (decided 2026-12-10 for POs). `update` runs it again under the product's lock; a new PO
+/// line must lock the product row too (`FOR SHARE`, as the stock engine does) for this to hold.
 async fn check_stock_locks(form: &ProductForm, product: &Product, errors: &mut InvalidInput) -> laravel::Result<()> {
     let changes_type = form.product_type != product.product_type;
     let changes_unit = form.stock_unit_id != product.stock_unit_id;
-    if !(changes_type || changes_unit) || !has_moves(product.id).await? {
+    if !(changes_type || changes_unit) {
         return Ok(());
     }
+    let because = if has_moves(product.id).await? {
+        "has stock moves"
+    } else if purchasing::is_ordered(product.id).await? {
+        "is on a purchase order"
+    } else {
+        return Ok(());
+    };
     if changes_type {
         errors.add(
             "product_type",
-            "The type can't change once the product has stock moves.",
+            format!("The type can't change once the product {because}."),
         );
     }
     if changes_unit {
         errors.add(
             "stock_unit_id",
-            "The stock unit can't change once the product has stock moves.",
+            format!("The stock unit can't change once the product {because}."),
         );
     }
     Ok(())

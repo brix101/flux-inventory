@@ -343,6 +343,35 @@ pub async fn explain_taken_sku<T>(result: laravel::Result<T>, sku: &str) -> lara
     }
 }
 
+/// Wraps a document save that took `number` from [`next`] (the whole `audit::transaction`, so the
+/// failed transaction has ended): when the number was already in the document table, which two
+/// patterns printing the same text can cause, the `(company_id, number)` unique index's error
+/// becomes the `number` field's "PO2600004 was just taken by another purchase order. Save
+/// again." (saving again takes a later number). `noun` names the document ("purchase order").
+///
+/// Every document table names that index `{table}_company_id_number_unique` (the schema
+/// builder's name for `table.unique(["company_id", "number"])`); a unique violation on any other
+/// index, such as the open-approval one, passes through unchanged. Keep document table names at
+/// most 38 characters: Postgres cuts identifiers at 63, which would cut that suffix off.
+pub async fn explain_taken_document_number<T>(
+    result: laravel::Result<T>,
+    number: &str,
+    noun: &str,
+) -> laravel::Result<T> {
+    match result {
+        Err(error) if db::is_unique_violation(&error) && is_document_number_clash(&error) => {
+            invalid!(number => format!("{number} was just taken by another {noun}. Save again."));
+        }
+        other => other,
+    }
+}
+
+/// The database names the violated index in the error's message (`unique constraint
+/// "purchase_orders_company_id_number_unique"`).
+fn is_document_number_clash(error: &laravel::Error) -> bool {
+    format!("{error:#}").contains("_company_id_number_unique")
+}
+
 fn prefix_length(key: &str) -> laravel::Result<i32> {
     i32::try_from(key.chars().count()).map_err(|_| laravel::Error::msg("The SKU prefix is too long."))
 }

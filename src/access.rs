@@ -3,11 +3,13 @@ use std::sync::Arc;
 
 use laravel::db;
 use laravel::model::{create, joined, update};
+use laravel::numeric::Decimal;
 use laravel::validation::invalid;
 use serde::{Deserialize, Serialize, Serializer};
 
 use crate::audit::{self, Audited, Record};
 use crate::models::{Company, CompanyUser, Group, GroupPermission, GroupUser, PermissionOverride, User};
+use crate::money;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, laravel::Enum)]
 #[serde(rename_all = "lowercase")]
@@ -105,13 +107,15 @@ permissions! {
     PurchaseOrdersCreate => "purchase-orders:create", Purchase, "Create purchase orders";
     PurchaseOrdersEdit => "purchase-orders:edit", Purchase, "Edit purchase orders";
     PurchaseOrdersApprove => "purchase-orders:approve", Purchase, "Approve purchase orders";
+    PurchaseOrdersApproveOwn => "purchase-orders:approve-own", Purchase, "Approve own purchase orders";
     PurchaseOrdersReceive => "purchase-orders:receive", Purchase, "Receive purchase orders";
     PurchaseOrdersCancel => "purchase-orders:cancel", Purchase, "Cancel purchase orders";
     RequisitionsView => "requisitions:view", Purchase, "View requisitions";
     RequisitionsCreate => "requisitions:create", Purchase, "Create requisitions";
     RequisitionsEdit => "requisitions:edit", Purchase, "Edit requisitions";
     RequisitionsApprove => "requisitions:approve", Purchase, "Approve requisitions";
-    RequisitionsReject => "requisitions:reject", Purchase, "Reject requisitions";
+    RequisitionsApproveOwn => "requisitions:approve-own", Purchase, "Approve own requisitions";
+    RequisitionsReject => "requisitions:reject", Purchase, "Refuse requisitions";
     RequisitionsFulfill => "requisitions:fulfill", Purchase, "Fulfill requisitions";
     RequisitionsCancel => "requisitions:cancel", Purchase, "Cancel requisitions";
 
@@ -259,9 +263,11 @@ pub const DEFAULT_GROUPS: &[DefaultGroup] = &[
         permissions: &[
             SuppliersDelete,
             PurchaseOrdersApprove,
+            PurchaseOrdersApproveOwn,
             PurchaseOrdersReceive,
             PurchaseOrdersCancel,
             RequisitionsApprove,
+            RequisitionsApproveOwn,
             RequisitionsReject,
             RequisitionsFulfill,
             RequisitionsCancel,
@@ -360,6 +366,32 @@ pub async fn create_default_groups(company: &Company) -> laravel::Result<()> {
     .await
 }
 
+/// How much someone may approve a purchase order for, in the company's currency.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case", tag = "kind", content = "amount")]
+pub enum ApprovalLimit {
+    Unlimited,
+    UpTo(Decimal),
+}
+
+impl ApprovalLimit {
+    /// Whether an amount is within the limit: exactly the limit is.
+    pub fn covers(&self, amount: &Decimal) -> bool {
+        match self {
+            ApprovalLimit::Unlimited => true,
+            ApprovalLimit::UpTo(limit) => amount <= limit,
+        }
+    }
+
+    /// The higher of two limits; no limit beats any.
+    fn max(self, other: ApprovalLimit) -> ApprovalLimit {
+        match (self, other) {
+            (ApprovalLimit::UpTo(a), ApprovalLimit::UpTo(b)) => ApprovalLimit::UpTo(if a >= b { a } else { b }),
+            _ => ApprovalLimit::Unlimited,
+        }
+    }
+}
+
 /// Where a user's permissions in one company come from.
 #[derive(Debug, Default, Serialize)]
 pub struct Grants {
@@ -367,25 +399,53 @@ pub struct Grants {
     pub from_groups: BTreeMap<Permission, Vec<String>>,
     /// Per-user overrides: `true` grants, `false` denies.
     pub overrides: BTreeMap<Permission, bool>,
+    /// The highest `po_approval_limit` among the user's groups (implied ones included) that give
+    /// `purchase-orders:approve`; one of them without a limit gives no limit. `None` when no group
+    /// gives approve. Read it through [`Grants::po_approval_limit`], which applies overrides.
+    pub group_po_approval_limit: Option<ApprovalLimit>,
 }
 
 impl Grants {
+    /// Whether the user holds the permission: an override grants or denies it, else their groups
+    /// decide. Approving purchase orders comes only from a group, with its limit, so an override
+    /// can deny it but never grant it ([`Grants::po_approval_limit`] and the engine agree).
     pub fn allows(&self, permission: Permission) -> bool {
         match self.overrides.get(&permission) {
-            Some(granted) => *granted,
-            None => self.from_groups.contains_key(&permission),
+            Some(false) => false,
+            Some(true) if permission != Permission::PurchaseOrdersApprove => true,
+            _ => self.from_groups.contains_key(&permission),
         }
     }
 
+    /// How much the user may approve a purchase order for, or `None` when they may not approve
+    /// any: an override denying `purchase-orders:approve` wins. Approving comes from a group,
+    /// with its limit, so an override granting it without such a group gives nothing (new ones
+    /// are refused). Super admins aren't special here; see [`po_approval_limit`].
+    pub fn po_approval_limit(&self) -> Option<&ApprovalLimit> {
+        if !self.allows(Permission::PurchaseOrdersApprove) {
+            return None;
+        }
+        self.group_po_approval_limit.as_ref()
+    }
+
+    /// What the user holds, for React, the Users page and [`OwnAccess`]: what [`Grants::allows`].
     pub fn effective(&self) -> BTreeSet<Permission> {
         Permission::ALL.iter().copied().filter(|p| self.allows(*p)).collect()
     }
 }
 
 /// The user's permissions in a company, loaded once per request. Nothing is shared
-/// between requests, so a group change applies from the next request on.
+/// between requests, so a group change applies from the next request on. A save that changes
+/// access checks the editor with [`lock_access`] instead, which reads them fresh.
 #[laravel::once]
 pub async fn grants(company_id: i64, user_id: i64) -> laravel::Result<Arc<Grants>> {
+    Ok(Arc::new(fresh_grants(company_id, user_id).await?))
+}
+
+/// The user's permissions in a company read from the database now, never from the request's
+/// cache: for checks under [`lock_access`], where another request may have changed them since
+/// [`grants`] first ran.
+pub async fn fresh_grants(company_id: i64, user_id: i64) -> laravel::Result<Grants> {
     let groups = Group::query()
         .filter(Group::company_id.eq(company_id))
         .with((Group::implies, Group::permissions))
@@ -403,7 +463,7 @@ pub async fn grants(company_id: i64, user_id: i64) -> laravel::Result<Arc<Grants
         .get()
         .await?;
 
-    Ok(Arc::new(grants_from(&by_id, own, &overrides)))
+    Ok(grants_from(&by_id, own, &overrides))
 }
 
 /// Every user's permissions in a company from the same rows [`grants`] reads, in a fixed number
@@ -455,6 +515,16 @@ fn grants_from(by_id: &HashMap<i64, &Group>, own: Vec<i64>, overrides: &[Permiss
                     .entry(permission)
                     .or_default()
                     .push(group.full_name());
+                if permission == Permission::PurchaseOrdersApprove {
+                    let limit = group
+                        .po_approval_limit
+                        .clone()
+                        .map_or(ApprovalLimit::Unlimited, ApprovalLimit::UpTo);
+                    grants.group_po_approval_limit = Some(match grants.group_po_approval_limit.take() {
+                        Some(held) => held.max(limit),
+                        None => limit,
+                    });
+                }
             }
         }
     }
@@ -500,14 +570,75 @@ pub async fn permissions_given_by(company_id: i64, group_ids: &[i64]) -> laravel
         .collect())
 }
 
-/// The permissions `actor` may hand out in the company: the ones they hold themselves, or all
-/// of them for a super admin. Call it before changing anything, so a change to the actor's own
-/// access in the same request doesn't count.
-pub async fn grantable(actor: &User, company_id: i64) -> laravel::Result<BTreeSet<Permission>> {
-    if actor.is_super_admin {
-        return Ok(Permission::ALL.iter().copied().collect());
+/// What an editor may hand out in a company: the permissions they hold themselves (all of them
+/// for a super admin) and their own PO approval limit, read under the company's access lock
+/// ([`lock_access`]). Nobody hands out access they don't hold.
+#[derive(Debug)]
+pub struct OwnAccess {
+    grantable: BTreeSet<Permission>,
+    po_approval_limit: Option<ApprovalLimit>,
+}
+
+impl OwnAccess {
+    /// The refusal for handing out permissions the editor doesn't hold ([`beyond_own_access`]).
+    pub fn beyond(&self, giving: impl IntoIterator<Item = Permission>) -> Option<String> {
+        beyond_own_access(&self.grantable, giving)
     }
-    Ok(grants(company_id, actor.id).await?.effective())
+
+    /// How much the editor may approve a purchase order for themselves, as [`po_approval_limit`].
+    pub fn po_approval_limit(&self) -> Option<&ApprovalLimit> {
+        self.po_approval_limit.as_ref()
+    }
+
+    /// The refusal for handing out a PO approval limit above the editor's own ([`beyond_own_limit`]).
+    pub fn beyond_limit(&self, giving: &ApprovalLimit) -> Option<String> {
+        beyond_own_limit(self.po_approval_limit.as_ref(), giving)
+    }
+
+    /// The refusal for putting someone in these groups, or making a group include them, when
+    /// together they give a PO approval limit above the editor's own; `None` when within it or
+    /// when they don't give approving. Reads the groups as they are now, so call it under the lock.
+    pub async fn groups_beyond_limit(&self, company_id: i64, group_ids: &[i64]) -> laravel::Result<Option<String>> {
+        let Some(giving) = po_approval_limit_given_by(company_id, group_ids).await? else {
+            return Ok(None);
+        };
+        Ok(self.beyond_limit(&giving))
+    }
+}
+
+/// Takes the company's access lock, checks that `editor` still holds `needs` (the permission the
+/// handler checked before the lock: `users:manage` or `roles:manage`; 403 otherwise) and reads
+/// what they may hand out there. Every save that
+/// changes groups, their members or overrides calls it first, inside its `audit::transaction`,
+/// and makes its checks after it: two such saves in one company run one after the other, and
+/// each one checks the groups and the editor's own access as the other left them, so racing
+/// requests can't slip a stale "you already have this" past the checks.
+///
+/// The lock is the company row `FOR NO KEY UPDATE`, as [`crate::numbering::lock_company_settings`]
+/// takes it (so access saves also queue behind Settings → Company saves); never `FOR UPDATE`,
+/// which blocks the `FOR KEY SHARE` lock that inserts referencing the company take.
+pub async fn lock_access(company: &Company, editor: &User, needs: Permission) -> laravel::Result<OwnAccess> {
+    let id = company.id;
+    db::query!("select id from companies where id = {id} for no key update")
+        .scalar::<i64>()
+        .await?
+        .ok_or_else(|| laravel::Error::msg("The company to lock is gone."))?;
+
+    if editor.is_super_admin {
+        return Ok(OwnAccess {
+            grantable: Permission::ALL.iter().copied().collect(),
+            po_approval_limit: Some(ApprovalLimit::Unlimited),
+        });
+    }
+    let grants = fresh_grants(company.id, editor.id).await?;
+    // Another save may have taken the right away since the handler's own (cached) check.
+    if !grants.allows(needs) {
+        laravel::abort!(403);
+    }
+    Ok(OwnAccess {
+        grantable: grants.effective(),
+        po_approval_limit: grants.po_approval_limit().cloned(),
+    })
 }
 
 /// The refusal for handing out permissions outside `grantable`, or `None` when all are inside.
@@ -526,6 +657,15 @@ pub async fn allows(user: &User, company: &Company, permission: Permission) -> l
         return Ok(true);
     }
     Ok(grants(company.id, user.id).await?.allows(permission))
+}
+
+/// How much `user` may approve a purchase order for in the company ([`Grants::po_approval_limit`]),
+/// or `None` when they may not approve any. A super admin has no limit.
+pub async fn po_approval_limit(user: &User, company: &Company) -> laravel::Result<Option<ApprovalLimit>> {
+    if user.is_super_admin {
+        return Ok(Some(ApprovalLimit::Unlimited));
+    }
+    Ok(grants(company.id, user.id).await?.po_approval_limit().cloned())
 }
 
 /// The permission names to send to React, which uses them to hide buttons.
@@ -853,3 +993,80 @@ fn overrides_summary(overrides: BTreeMap<Permission, bool>) -> Option<String> {
     }
     (!parts.is_empty()).then(|| parts.join("; "))
 }
+
+/// The PO approval limit the groups (and the groups they include) give together, as
+/// [`Grants::po_approval_limit`] counts a member's: the highest among those giving
+/// `purchase-orders:approve`, or `None` when none of them does.
+pub async fn po_approval_limit_given_by(company_id: i64, group_ids: &[i64]) -> laravel::Result<Option<ApprovalLimit>> {
+    if group_ids.is_empty() {
+        return Ok(None);
+    }
+    let groups = Group::query()
+        .filter(Group::company_id.eq(company_id))
+        .with((Group::implies, Group::permissions))
+        .get()
+        .await?;
+    let by_id: HashMap<i64, &Group> = groups.iter().map(|g| (g.id, g)).collect();
+
+    Ok(reachable(&by_id, group_ids.to_vec())
+        .into_iter()
+        .filter_map(|id| by_id.get(&id))
+        .filter(|group| {
+            group
+                .permissions
+                .iter()
+                .any(|row| row.permission == Permission::PurchaseOrdersApprove.name())
+        })
+        .map(|group| {
+            group
+                .po_approval_limit
+                .clone()
+                .map_or(ApprovalLimit::Unlimited, ApprovalLimit::UpTo)
+        })
+        .reduce(ApprovalLimit::max))
+}
+
+/// The refusal for handing out a PO approval limit above `own` (the editor's
+/// [`po_approval_limit`], read under [`lock_access`]), or `None` when `giving` is within it.
+/// Nobody but a super admin gives more than they may approve themselves, and only someone
+/// without a limit gives approving without one.
+pub fn beyond_own_limit(own: Option<&ApprovalLimit>, giving: &ApprovalLimit) -> Option<String> {
+    match (own, giving) {
+        (None, _) => Some("You can't give a PO approval limit: you can't approve purchase orders yourself.".to_owned()),
+        (Some(ApprovalLimit::Unlimited), _) => None,
+        (Some(ApprovalLimit::UpTo(own)), ApprovalLimit::Unlimited) => Some(format!(
+            "You can't give approving with no limit: your own limit is {}.",
+            money::amount_text(own)
+        )),
+        (Some(ApprovalLimit::UpTo(own)), ApprovalLimit::UpTo(limit)) => (limit > own).then(|| {
+            format!(
+                "You can't give a PO approval limit above your own: {}.",
+                money::amount_text(own)
+            )
+        }),
+    }
+}
+
+/// Refuses a save naming a group that another save deleted after the form was checked.
+pub const GROUP_GONE: &str = "One of these groups was deleted meanwhile. Reload the page and try again.";
+
+/// Whether every one of these group ids is still a group of the company: checked under
+/// [`lock_access`], since a group deleted after validation would otherwise fail on its foreign key.
+pub async fn groups_still_exist(company_id: i64, group_ids: &[i64]) -> laravel::Result<bool> {
+    let wanted: BTreeSet<i64> = group_ids.iter().copied().collect();
+    if wanted.is_empty() {
+        return Ok(true);
+    }
+    let found = Group::query()
+        .filter(Group::company_id.eq(company_id) & Group::id.is_in(wanted.iter().copied().collect::<Vec<_>>()))
+        .count()
+        .await?;
+    Ok(found == wanted.len() as u64)
+}
+
+/// Refuses a group form's limit change by an editor who can't approve at all.
+pub const CANT_SET_A_LIMIT: &str = "You can't set a PO approval limit: you can't approve purchase orders yourself.";
+
+/// Refuses an override granting `purchase-orders:approve`: approving comes from a group, with its
+/// limit. Denying it is fine.
+pub const APPROVING_COMES_FROM_A_GROUP: &str = "Approving purchase orders comes from a group, with its limit.";

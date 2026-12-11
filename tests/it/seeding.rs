@@ -49,10 +49,13 @@ async fn the_dev_seeder_fills_the_catalog(app: Application) -> laravel::Result<(
 /// Alpha's and Beta's lists differ the way the plan asks.
 #[laravel::test]
 async fn the_dev_seeder_gives_the_same_fixed_catalog_quickly(app: Application) -> laravel::Result<()> {
-    use app::models::{AuditLog, Company, Unit};
+    use app::models::{AuditLog, Company, SupplierPrice, Unit};
+    use app::numbering;
     use laravel::numeric::Decimal;
 
     let _disk = storage::fake("local")?;
+    // The SKUs carry the company's local year (`P{yy}`).
+    app.travel_to("2026-06-01T00:00:00Z".parse::<laravel::time::Timestamp>().unwrap());
     let started = std::time::Instant::now();
     app.seed(seeders::database).await;
     let took = started.elapsed();
@@ -62,10 +65,9 @@ async fn the_dev_seeder_gives_the_same_fixed_catalog_quickly(app: Application) -
 
     // Fixed names, SKUs and prices.
     let bolt = Product::query()
-        .filter(Product::sku.eq("FAS-BLT-002"))
+        .filter(Product::name.eq("Hex bolt M8"))
         .first_or_fail()
         .await?;
-    assert_eq!(bolt.name, "Hex bolt M8");
     let alpha = Company::query()
         .filter(Company::code.eq("alpha"))
         .first_or_fail()
@@ -83,11 +85,39 @@ async fn the_dev_seeder_gives_the_same_fixed_catalog_quickly(app: Application) -
         Some("5.75".parse::<Decimal>()?)
     );
 
-    let products = Product::query().get().await?;
-    let mut skus: Vec<String> = products.iter().map(|p| p.sku.to_lowercase()).collect();
-    skus.sort();
-    skus.dedup();
-    assert_eq!(skus.len(), products.len(), "unique SKUs");
+    // Automatic SKUs in creation order, from the companies' shared default series, and the
+    // counter carries on after them.
+    let products = Product::query().order_by(Product::id).get().await?;
+    let skus: Vec<&str> = products.iter().map(|p| p.sku.as_str()).collect();
+    let expected: Vec<String> = (1..=products.len()).map(|n| format!("P26{n:05}")).collect();
+    assert_eq!(skus, expected);
+    assert_eq!(bolt.sku, expected[1], "the second product");
+    for company in [&alpha, &beta] {
+        assert_eq!(
+            numbering::peek_sku(company).await?,
+            format!("P26{:05}", products.len() + 1)
+        );
+    }
+
+    // Supplier codes: the supplier's initials and the family's part code ("ACM-FAS-BLT-002").
+    let codes: Vec<String> = SupplierPrice::query()
+        .get()
+        .await?
+        .into_iter()
+        .filter_map(|price| price.supplier_code)
+        .collect();
+    assert!(!codes.is_empty());
+    let part_code = |code: &str| {
+        let parts: Vec<&str> = code.split('-').collect();
+        parts.len() == 4
+            && parts[..3]
+                .iter()
+                .all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit()))
+            && parts[3].len() == 3
+            && parts[3].chars().all(|c| c.is_ascii_digit())
+    };
+    assert!(codes.iter().all(|code| part_code(code)), "{codes:?}");
+    assert!(codes.iter().any(|code| code.ends_with("-FAS-BLT-001")), "{codes:?}");
     assert!(
         (120..=200).contains(&products.len()),
         "about 150 products, got {}",
@@ -579,11 +609,15 @@ async fn the_dev_seeder_adds_notes_and_anas_notification(app: Application) -> la
         .await?;
     assert!(notes.iter().any(|note| note.mentions.0.iter().any(|m| m.id == ana.id)));
 
-    let sent = Notification::query().get().await?;
+    let sent = Notification::query()
+        .filter(Notification::kind.eq(NotificationKind::Mentioned))
+        .get()
+        .await?;
     assert_eq!(sent.len(), 1);
-    assert_eq!((sent[0].user_id, sent[0].kind), (ana.id, NotificationKind::Mentioned));
+    assert_eq!(sent[0].user_id, ana.id);
     assert_eq!(sent[0].actor_name, "Dana Lim");
-    assert_eq!(notifications::unread_count(&ana).await?, 1);
+    // The mention and the PO waiting for her approval (the approval states, Sprint 14).
+    assert_eq!(notifications::unread_count(&ana).await?, 2);
 
     let bolt = Product::query()
         .filter(Product::name.eq("Hex bolt M8"))

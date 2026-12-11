@@ -1,9 +1,10 @@
 import { Link, router, useForm } from '@inertiajs/react';
 import { Trash2Icon, XIcon } from 'lucide-react';
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import { toast } from 'sonner';
 
 import { useConfirm, type Confirm } from '@/components/confirm-dialog';
+import { MoneyInput } from '@/components/fields/money-input';
 import { RecordPicker } from '@/components/fields/record-picker';
 import { HistoryPanel } from '@/components/history-panel';
 import { RecordHeader } from '@/components/record/record-header';
@@ -13,7 +14,7 @@ import { EnterSubmits, SaveActions, UnsavedBadge } from '@/components/record/sav
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
-import { Field, FieldError, FieldLabel } from '@/components/ui/field';
+import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
 import { useCan } from '@/hooks/use-can';
@@ -24,6 +25,8 @@ import type { AppOption, Company, GroupSummary, HistoryEntry, PermissionOption, 
 interface Props {
     company: Company;
     group: GroupSummary | null;
+    /** The group's PO approval limit with 2 decimals, or `null` for no limit. */
+    poApprovalLimit: string | null;
     groupPermissions: string[];
     implies: number[];
     members: Person[];
@@ -40,7 +43,12 @@ interface GroupData {
     level: number;
     permissions: string[];
     implies: number[];
+    /** `''` is no limit. */
+    po_approval_limit: string;
 }
+
+/** The permission a group's PO approval limit goes with. */
+const APPROVE_POS = 'purchase-orders:approve';
 
 const appLabel = (apps: AppOption[], key: string) =>
     apps.find((app) => app.key === key)?.label ?? (key === 'general' ? 'General' : key);
@@ -66,7 +74,7 @@ const sortedIds = (ids: number[]) => [...ids].sort((a, b) => a - b);
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 function GroupRecord(props: Props & { title: string }) {
-    const { company, group, groupPermissions, implies, groups, apps, permissions, title } = props;
+    const { company, group, poApprovalLimit, groupPermissions, implies, groups, apps, permissions, title } = props;
     const confirm = useConfirm();
     const base = `/${company.code}/settings/groups`;
     const initial: GroupData = {
@@ -75,6 +83,7 @@ function GroupRecord(props: Props & { title: string }) {
         level: group?.level ?? 0,
         permissions: sortedNames(groupPermissions),
         implies: sortedIds(implies),
+        po_approval_limit: poApprovalLimit ?? '',
     };
     const form = useForm<GroupData>(initial);
     // What was loaded or last saved (the form's defaults), for each card's "Unsaved changes".
@@ -220,7 +229,12 @@ function GroupRecord(props: Props & { title: string }) {
                         <CardHeader className={RECORD_CARD_HEADER}>
                             <CardTitle className="flex flex-wrap items-center gap-2">
                                 Permissions
-                                <UnsavedBadge show={!same(form.data.permissions, saved.permissions)} />
+                                <UnsavedBadge
+                                    show={
+                                        !same(form.data.permissions, saved.permissions) ||
+                                        form.data.po_approval_limit !== saved.po_approval_limit
+                                    }
+                                />
                             </CardTitle>
                             {form.errors.permissions && (
                                 <CardDescription className="text-destructive">
@@ -257,22 +271,35 @@ function GroupRecord(props: Props & { title: string }) {
                                         </Field>
                                         <div className="flex flex-col gap-2 pl-6">
                                             {appPermissions.map((permission) => (
-                                                <Field key={permission.name} orientation="horizontal">
-                                                    <Checkbox
-                                                        id={`perm-${permission.name}`}
-                                                        checked={form.data.permissions.includes(permission.name)}
-                                                        onCheckedChange={(checked) =>
-                                                            togglePermission(permission.name, checked)
-                                                        }
-                                                        disabled={locked}
-                                                    />
-                                                    <FieldLabel
-                                                        htmlFor={`perm-${permission.name}`}
-                                                        className="font-normal"
-                                                    >
-                                                        {permission.label}
-                                                    </FieldLabel>
-                                                </Field>
+                                                <Fragment key={permission.name}>
+                                                    <Field orientation="horizontal">
+                                                        <Checkbox
+                                                            id={`perm-${permission.name}`}
+                                                            checked={form.data.permissions.includes(permission.name)}
+                                                            onCheckedChange={(checked) =>
+                                                                togglePermission(permission.name, checked)
+                                                            }
+                                                            disabled={locked}
+                                                        />
+                                                        <FieldLabel
+                                                            htmlFor={`perm-${permission.name}`}
+                                                            className="font-normal"
+                                                        >
+                                                            {permission.label}
+                                                        </FieldLabel>
+                                                    </Field>
+                                                    {permission.name === APPROVE_POS && (
+                                                        <ApprovalLimitField
+                                                            value={form.data.po_approval_limit}
+                                                            onChange={(value) =>
+                                                                form.setData('po_approval_limit', value)
+                                                            }
+                                                            approves={form.data.permissions.includes(APPROVE_POS)}
+                                                            error={form.errors.po_approval_limit}
+                                                            disabled={locked}
+                                                        />
+                                                    )}
+                                                </Fragment>
                                             ))}
                                         </div>
                                     </div>
@@ -286,6 +313,44 @@ function GroupRecord(props: Props & { title: string }) {
 
             {group && <Members {...props} group={group} locked={record.running} />}
         </RecordPage>
+    );
+}
+
+/**
+ * The group's PO approval limit, under the Purchase permissions. It only counts while the group gives approving, so
+ * it's disabled otherwise (the value is kept).
+ */
+function ApprovalLimitField({
+    value,
+    onChange,
+    approves,
+    error,
+    disabled,
+}: {
+    value: string;
+    onChange: (value: string) => void;
+    approves: boolean;
+    error?: string;
+    disabled: boolean;
+}) {
+    return (
+        <Field data-invalid={!!error} className="mb-2 max-w-64 pl-6">
+            <FieldLabel htmlFor="po_approval_limit">PO approval limit</FieldLabel>
+            <MoneyInput
+                id="po_approval_limit"
+                value={value}
+                onChange={onChange}
+                placeholder="No limit"
+                disabled={disabled || !approves}
+                aria-invalid={!!error || undefined}
+            />
+            <FieldDescription>
+                {approves
+                    ? 'The most a member may approve one purchase order for. Empty means no limit.'
+                    : 'Applies when the group can approve purchase orders.'}
+            </FieldDescription>
+            <FieldError>{error}</FieldError>
+        </Field>
     );
 }
 

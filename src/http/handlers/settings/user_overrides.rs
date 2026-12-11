@@ -43,24 +43,38 @@ pub async fn update(
         invalid!(denied => format!("{} can't be granted and denied at once.", both.name()));
     }
 
-    // Grants someone else already gave may stay; new ones must be within the editor's own access.
-    let grantable = access::grantable(&user, company.id).await?;
-    let current = access::grants(company.id, member.id).await?;
-    let new_grants = granted
-        .iter()
-        .copied()
-        .filter(|p| current.overrides.get(p) != Some(&true));
-    if let Some(refusal) = access::beyond_own_access(&grantable, new_grants) {
-        invalid!(granted => refusal);
+    if granted.contains(&Permission::PurchaseOrdersApprove) {
+        invalid!(granted => access::APPROVING_COMES_FROM_A_GROUP);
     }
 
+    let approve = Permission::PurchaseOrdersApprove;
+    let still_denies_approve = denied.contains(&approve);
     let overrides: BTreeMap<Permission, bool> = granted
-        .into_iter()
-        .map(|p| (p, true))
-        .chain(denied.into_iter().map(|p| (p, false)))
+        .iter()
+        .map(|p| (*p, true))
+        .chain(denied.iter().map(|p| (*p, false)))
         .collect();
 
     audit::transaction(async || {
+        // Under the lock, with the member's overrides and groups as they are now.
+        let own = access::lock_access(&company, &user, Permission::UsersManage).await?;
+        let current = access::fresh_grants(company.id, member.id).await?;
+        // Grants someone else already gave may stay; new ones must be within the editor's own access.
+        let new_grants = granted
+            .iter()
+            .copied()
+            .filter(|p| current.overrides.get(p) != Some(&true));
+        if let Some(refusal) = own.beyond(new_grants) {
+            invalid!(granted => refusal);
+        }
+        // Lifting a denial of approving gives back the limit the member's groups give.
+        if current.overrides.get(&approve) == Some(&false)
+            && !still_denies_approve
+            && let Some(giving) = &current.group_po_approval_limit
+            && let Some(refusal) = own.beyond_limit(giving)
+        {
+            invalid!(denied => refusal);
+        }
         access::set_overrides(&company, &member, &overrides).await?;
         if !access::has_an_administrator(company.id).await? {
             invalid!(denied => access::NEEDS_AN_ADMINISTRATOR);

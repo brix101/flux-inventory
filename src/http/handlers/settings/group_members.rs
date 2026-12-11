@@ -31,12 +31,22 @@ pub async fn store(
     else {
         invalid!(user_id => "This person isn't a member of this company.");
     };
-    let grantable = access::grantable(&user, company.id).await?;
-    let giving = access::permissions_given_by(company.id, &[group.id]).await?;
-    if let Some(refusal) = access::beyond_own_access(&grantable, giving) {
-        invalid!(user_id => refusal);
-    }
-    if !audit::transaction(async || access::add_to_group(&group, &member).await).await? {
+    let added = audit::transaction(async || {
+        // Under the lock, with the group's permissions and limit as they are now.
+        let own = access::lock_access(&company, &user, Permission::UsersManage).await?;
+        // A group deleted meanwhile is gone (404), not a foreign key error.
+        let group = Group::find_or_fail(group.id).await?;
+        let giving = access::permissions_given_by(company.id, &[group.id]).await?;
+        if let Some(refusal) = own.beyond(giving) {
+            invalid!(user_id => refusal);
+        }
+        if let Some(refusal) = own.groups_beyond_limit(company.id, &[group.id]).await? {
+            invalid!(user_id => refusal);
+        }
+        access::add_to_group(&group, &member).await
+    })
+    .await?;
+    if !added {
         invalid!(user_id => "This person is already in the group.");
     }
 
@@ -55,6 +65,7 @@ pub async fn destroy(
         .await?;
 
     audit::transaction(async || {
+        access::lock_access(&company, &user, Permission::UsersManage).await?;
         access::remove_from_group(&group, &member).await?;
         access::ensure_an_administrator(company.id).await
     })

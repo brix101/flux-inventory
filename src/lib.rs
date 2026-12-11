@@ -1,5 +1,6 @@
 pub mod access;
 mod app;
+pub mod approvals;
 pub mod audit;
 pub mod config;
 pub mod console;
@@ -16,6 +17,8 @@ pub mod money;
 pub mod notes;
 pub mod notifications;
 pub mod numbering;
+pub mod purchase_order_list;
+pub mod purchasing;
 pub mod records;
 pub mod routes;
 #[path = "../database/seeders/mod.rs"]

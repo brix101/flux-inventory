@@ -19,6 +19,7 @@ use crate::export::MAX_ROWS;
 use crate::list::{self, page_size, search_term};
 use crate::models::{Company, CompanyName, CompanyPartner, CompanyPolicy, Partner, PartnerRole, User, ViewableRoles};
 use crate::notes;
+use crate::purchasing;
 use crate::records::RecordType;
 use crate::unique::explain_unique_violation;
 
@@ -99,10 +100,11 @@ struct PartnerDetail {
 impl PartnerDetail {
     async fn load(partner: &Partner, company: &Company) -> laravel::Result<Self> {
         let owner = Company::find_or_fail(partner.owner_company_id).await?;
-        let others: Vec<i64> = CompanyPartner::query()
+        let mut others: Vec<i64> = CompanyPartner::query()
             .filter(CompanyPartner::partner_id.eq(partner.id) & CompanyPartner::company_id.ne(company.id))
             .pluck(CompanyPartner::company_id)
             .await?;
+        others.extend(purchasing::companies_ordering_from(partner.id, company.id).await?);
         let used_by = Company::query()
             .filter(Company::id.is_in(others) & Company::is_active.eq(true))
             .order_by(Company::name)

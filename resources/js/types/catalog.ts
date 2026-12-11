@@ -109,6 +109,8 @@ export interface StockSummary {
     onHand?: string;
     /** On hand − reserved + still to receive; `stock-movements:view`; opens the Moves list. */
     forecast?: string;
+    /** On this company's POs approved in the last 12 months, not cancelled; `purchase-orders:view`; opens the PO list. */
+    purchased?: string;
     unit: string;
 }
 

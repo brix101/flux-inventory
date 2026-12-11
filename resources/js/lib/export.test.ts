@@ -96,4 +96,11 @@ describe('exportErrorMessage', () => {
         expect(exportErrorMessage(401, 'not json')).toBe('Your session has ended. Log in again to export.');
         expect(exportErrorMessage(500, {})).toBe('The export failed. Try again.');
     });
+
+    it('words too many exports itself, whatever the body says', () => {
+        expect(exportErrorMessage(429, { message: 'Too Many Requests' })).toBe(
+            'Too many exports. Try again in a minute.',
+        );
+        expect(exportErrorMessage(429, null)).toBe('Too many exports. Try again in a minute.');
+    });
 });

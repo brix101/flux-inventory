@@ -6,7 +6,7 @@ use serde::Serialize;
 
 use crate::access::{self, Permission};
 use crate::audit::{Audited, Format, Record};
-use crate::models::{Group, Location, User, Warehouse};
+use crate::models::{Group, Location, PurchaseOrder, User, Warehouse};
 use crate::numbering;
 
 #[model(route_key = "code")]
@@ -36,6 +36,8 @@ pub struct Company {
     pub warehouses: HasMany<Warehouse>,
     #[has_many]
     pub locations: HasMany<Location>,
+    #[has_many]
+    pub purchase_orders: HasMany<PurchaseOrder>,
 }
 
 /// A company as a page names it: "Owned by Beta Supply", "Also used by Alpha".

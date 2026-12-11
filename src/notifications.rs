@@ -11,7 +11,7 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::Serialize;
 
-use crate::models::{Company, Notification, NotificationData, NotificationKind, Partner, Product, User};
+use crate::models::{Company, Notification, NotificationData, NotificationKind, Partner, Product, PurchaseOrder, User};
 use crate::records::{RecordType, Target};
 
 /// How long a notification is kept, read or not.
@@ -126,6 +126,11 @@ pub struct NotificationLine {
     pub label: Option<String>,
     /// Empty when `label` is none.
     pub data: NotificationData,
+    /// An `approval_decided` line's decision, "approved" or "refused", kept when the rest is
+    /// redacted: it says nothing about the record. From `data.decision`; rows written before it
+    /// was stored are read by their reason (a refusal always has one).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub decision: Option<&'static str>,
     pub read_at: Option<Timestamp>,
     pub created_at: Timestamp,
 }
@@ -163,6 +168,7 @@ pub async fn lines(user: &User, notifications: Vec<Notification>) -> laravel::Re
                 label
             }
         };
+        let decision = decision_of(&notification);
         lines.push(NotificationLine {
             id: notification.id,
             company: LineCompany {
@@ -174,6 +180,7 @@ pub async fn lines(user: &User, notifications: Vec<Notification>) -> laravel::Re
             kind: notification.kind,
             actor_name: notification.actor_name,
             record_type: notification.record_type,
+            decision,
             data: if label.is_some() {
                 notification.data.0
             } else {
@@ -185,6 +192,19 @@ pub async fn lines(user: &User, notifications: Vec<Notification>) -> laravel::Re
         });
     }
     Ok(lines)
+}
+
+/// See [`NotificationLine::decision`].
+fn decision_of(notification: &Notification) -> Option<&'static str> {
+    (notification.kind == NotificationKind::ApprovalDecided).then(|| {
+        let data = &notification.data.0;
+        match data.decision.as_deref() {
+            Some("approved") => return "approved",
+            Some("refused") => return "refused",
+            _ => {}
+        }
+        if data.reason.is_some() { "refused" } else { "approved" }
+    })
 }
 
 /// The records the notifications point at, by type and id, loaded with one query per type.
@@ -211,6 +231,16 @@ async fn targets_of(notifications: &[Notification]) -> laravel::Result<HashMap<(
     if !partner_ids.is_empty() {
         for partner in Partner::query().filter(Partner::id.is_in(partner_ids)).get().await? {
             targets.insert((RecordType::Partner, partner.id), Target::Partner(partner));
+        }
+    }
+    let order_ids = ids_of(RecordType::PurchaseOrder);
+    if !order_ids.is_empty() {
+        for order in PurchaseOrder::query()
+            .filter(PurchaseOrder::id.is_in(order_ids))
+            .get()
+            .await?
+        {
+            targets.insert((RecordType::PurchaseOrder, order.id), Target::PurchaseOrder(order));
         }
     }
     Ok(targets)

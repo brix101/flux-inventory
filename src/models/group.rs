@@ -1,10 +1,12 @@
 use laravel::db::Value;
 use laravel::model::{BelongsTo, BelongsToMany, HasMany, join_row, model};
+use laravel::numeric::Decimal;
 use laravel::time::Timestamp;
 
 use crate::access::App;
 use crate::audit::{Audited, Format, Record};
 use crate::models::{Company, User};
+use crate::money;
 
 /// An access group in one company, like Odoo's "Sales: Manager". A user's permissions
 /// are everything their groups (and the groups those imply) give.
@@ -18,6 +20,10 @@ pub struct Group {
     pub app: Option<String>,
     #[default]
     pub level: i32,
+    /// The most a member may approve a purchase order for through this group, in the company's
+    /// currency; `None` is no limit. Counts only while the group gives `purchase-orders:approve`
+    /// (`access::Grants::po_approval_limit`).
+    pub po_approval_limit: Option<Decimal>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 
@@ -50,7 +56,12 @@ impl Group {
 }
 
 impl Audited for Group {
-    const TRACKED: &'static [(&'static str, &'static str)] = &[("name", "Name"), ("app", "App"), ("level", "Level")];
+    const TRACKED: &'static [(&'static str, &'static str)] = &[
+        ("name", "Name"),
+        ("app", "App"),
+        ("level", "Level"),
+        ("po_approval_limit", "PO approval limit"),
+    ];
 
     async fn audit_record(&self) -> laravel::Result<Record> {
         Ok(Record::new("group", self.id, self.full_name(), Some(self.company_id)))
@@ -61,8 +72,20 @@ impl Audited for Group {
         Ok(match column {
             "app" => text.map(|key| App::from_key(&key).map_or(key, |app| app.label().to_owned())),
             "level" => text.map(|level| format!("Level {level}")),
+            "po_approval_limit" => match value {
+                Value::Decimal(Some(limit)) => Some(money::amount_text(limit)),
+                _ => text,
+            },
             _ => text,
         })
+    }
+
+    /// An empty limit is no limit, so "50,000.00 → No limit" reads right.
+    fn display_empty(column: &'static str) -> Option<&'static str> {
+        match column {
+            "po_approval_limit" => Some("No limit"),
+            _ => None,
+        }
     }
 }
 

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 
 import {
     Combobox,
@@ -20,8 +20,11 @@ interface Props {
     searchUrl?: string;
     /** Server mode: the saved record, so its name shows before any search. */
     selectedOption?: RecordOption | null;
+    /** Server mode: how a search result reads in the list and once chosen (`productOption`). Keep it stable. */
+    toOption?: (option: RecordOption) => RecordOption;
     value: number | null;
-    onChange: (value: number | null) => void;
+    /** The chosen record's id, and the option as shown (`null` when cleared). */
+    onChange: (value: number | null, option: RecordOption | null) => void;
     id?: string;
     placeholder?: string;
     emptyText?: string;
@@ -50,7 +53,7 @@ function ClientPicker({ options = [], value, onChange, emptyText = 'Nothing foun
             {...rest}
             items={options}
             chosen={options.find((option) => option.value === value) ?? null}
-            onChoose={(option) => onChange(option?.value ?? null)}
+            onChoose={(option) => onChange(option?.value ?? null, option)}
             filter={matches}
             emptyText={emptyText}
         />
@@ -60,6 +63,7 @@ function ClientPicker({ options = [], value, onChange, emptyText = 'Nothing foun
 function ServerPicker({
     searchUrl,
     selectedOption,
+    toOption,
     value,
     onChange,
     emptyText = 'Nothing found.',
@@ -68,7 +72,12 @@ function ServerPicker({
     const [open, setOpen] = useState(false);
     const [term, setTerm] = useState('');
     const [picked, setPicked] = useState<RecordOption | null>(null);
-    const { results, loading, failed } = useRecordSearch(searchUrl, term, open);
+    const search = useRecordSearch(searchUrl, term, open);
+    const { loading, failed } = search;
+    const results = useMemo(
+        () => (toOption ? search.results.map(toOption) : search.results),
+        [search.results, toOption],
+    );
 
     const chosen =
         value === null
@@ -84,7 +93,7 @@ function ServerPicker({
             chosen={chosen}
             onChoose={(option) => {
                 setPicked(option);
-                onChange(option?.value ?? null);
+                onChange(option?.value ?? null, option);
             }}
             filter={null}
             onOpenChange={setOpen}

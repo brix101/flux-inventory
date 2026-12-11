@@ -113,8 +113,8 @@ describe('breadcrumbTrail', () => {
 });
 
 describe('Inventory menu', () => {
-    it('comes before Contacts, then Settings', () => {
-        expect(apps.map((app) => app.key)).toEqual(['inventory', 'contacts', 'settings']);
+    it('comes before Purchase, Contacts, then Settings', () => {
+        expect(apps.map((app) => app.key)).toEqual(['inventory', 'purchase', 'contacts', 'settings']);
     });
 
     it('gates Products and Units of measure on products:view and Categories on categories:view', () => {
@@ -320,6 +320,14 @@ describe('createAction', () => {
             ['Categories', { path: '/categories/create', permission: 'categories:create', label: 'New category' }],
             ['Units of measure', { path: '/units/create', permission: 'catalog:edit', label: 'New unit of measure' }],
             [
+                'Purchase orders',
+                {
+                    path: '/purchase-orders/create',
+                    permission: 'purchase-orders:create',
+                    label: 'New purchase order',
+                },
+            ],
+            [
                 'Contacts',
                 {
                     path: '/contacts/create',
@@ -340,6 +348,7 @@ describe('createAction', () => {
             'customers:create',
             'users:manage',
             'roles:manage',
+            'purchase-orders:create',
         ]);
 
         expect(all.filter(([, path]) => path === null).map(([title]) => title)).toEqual([
@@ -383,6 +392,28 @@ describe('createAction', () => {
 
     it('returns null for an item without a create path', () => {
         expect(createAction(item('Audit log'), can(['audit:view']))).toBeNull();
+    });
+});
+
+describe('Purchase menu', () => {
+    it('shows Purchase orders with purchase-orders:view, and its "+" only with purchase-orders:create', () => {
+        const purchase = (granted: string[]) => visibleApps(apps, can(granted)).find((app) => app.key === 'purchase');
+        const orders = apps.flatMap((app) => app.items).find((entry) => entry.title === 'Purchase orders')!;
+
+        expect(purchase(['purchase-orders:view'])?.items.map((item) => item.title)).toEqual(['Purchase orders']);
+        expect(purchase(['purchase-orders:create'])).toBeUndefined();
+        expect(purchase(['products:view', 'suppliers:view'])).toBeUndefined();
+        expect(createAction(orders, can(['purchase-orders:view']))).toBeNull();
+        expect(createAction(orders, can(['purchase-orders:view', 'purchase-orders:create']))?.path).toBe(
+            '/purchase-orders/create',
+        );
+    });
+
+    it('selects Purchase → Purchase orders for a PO page', () => {
+        const current = findCurrent(apps, '/alpha/purchase-orders/12');
+
+        expect(current?.app.key).toBe('purchase');
+        expect(current?.item.title).toBe('Purchase orders');
     });
 });
 
@@ -517,10 +548,10 @@ describe('quick create with the seeded default groups (tester)', () => {
             .map((entry) => entry.title);
     const entry = (title: string) => apps.flatMap((app) => app.items).find((item) => item.title === title)!;
 
-    it('gives purchase or sales rights alone only the Contacts "+"', () => {
-        expect(plusTitles(holding('purchase_user', 'purchase_manager'))).toEqual(['Contacts']);
+    it('gives purchase rights alone the Purchase orders and Contacts "+", sales rights only the Contacts one', () => {
+        expect(plusTitles(holding('purchase_user', 'purchase_manager'))).toEqual(['Purchase orders', 'Contacts']);
         expect(plusTitles(holding('sales_own', 'sales_all', 'sales_manager'))).toEqual(['Contacts']);
-        expect(plusTitles(holding('purchase_user'))).toEqual(['Contacts']);
+        expect(plusTitles(holding('purchase_user'))).toEqual(['Purchase orders', 'Contacts']);
         expect(plusTitles(holding('sales_own'))).toEqual(['Contacts']);
     });
 
@@ -538,11 +569,12 @@ describe('quick create with the seeded default groups (tester)', () => {
         ).toBe(false);
     });
 
-    it('gives dana in Alpha (Inventory Manager, Purchase User) the catalog and Contacts "+" but none in Settings', () => {
+    it('gives dana in Alpha (Inventory Manager, Purchase User) the catalog, Purchase orders and Contacts "+" but none in Settings', () => {
         expect(plusTitles(holding('inventory_user', 'inventory_manager', 'purchase_user'))).toEqual([
             'Products',
             'Categories',
             'Units of measure',
+            'Purchase orders',
             'Contacts',
         ]);
     });
@@ -556,6 +588,7 @@ describe('quick create with the seeded default groups (tester)', () => {
             'Products',
             'Categories',
             'Units of measure',
+            'Purchase orders',
             'Contacts',
             'Users',
             'Groups',

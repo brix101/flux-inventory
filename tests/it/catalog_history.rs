@@ -292,8 +292,11 @@ fn the_catalog_types_are_filters_and_shared() {
     ] {
         assert!(audit::EVENTS.contains(&event));
     }
-    // Contacts (Sprint 9) are shared too.
-    assert_eq!(audit::SHARED_RECORD_TYPES, ["product", "category", "unit", "partner"]);
+    // Contacts (Sprint 9) and supplier prices (Sprint 14) are shared too.
+    assert_eq!(
+        audit::SHARED_RECORD_TYPES,
+        ["product", "category", "unit", "partner", "supplier_price"]
+    );
 }
 
 #[laravel::test]

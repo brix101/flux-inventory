@@ -36,16 +36,20 @@ pub async fn store(
     if members.len() != form.user_ids.len() {
         invalid!(user_ids => "Some of these people aren't members of this company.");
     }
-    let group = Group::find_or_fail(form.group_id).await?;
-    if form.action == "add" {
-        let grantable = access::grantable(&user, company.id).await?;
-        let giving = access::permissions_given_by(company.id, &[group.id]).await?;
-        if let Some(refusal) = access::beyond_own_access(&grantable, giving) {
-            invalid!(group_id => refusal);
-        }
-    }
 
-    audit::transaction(async || {
+    let group = audit::transaction(async || {
+        // Under the lock, with the group's permissions and limit as they are now.
+        let own = access::lock_access(&company, &user, Permission::UsersManage).await?;
+        let group = Group::find_or_fail(form.group_id).await?;
+        if form.action == "add" {
+            let giving = access::permissions_given_by(company.id, &[group.id]).await?;
+            if let Some(refusal) = own.beyond(giving) {
+                invalid!(group_id => refusal);
+            }
+            if let Some(refusal) = own.groups_beyond_limit(company.id, &[group.id]).await? {
+                invalid!(group_id => refusal);
+            }
+        }
         for member in &members {
             if form.action == "add" {
                 access::add_to_group(&group, member).await?;
@@ -53,7 +57,8 @@ pub async fn store(
                 access::remove_from_group(&group, member).await?;
             }
         }
-        access::ensure_an_administrator(company.id).await
+        access::ensure_an_administrator(company.id).await?;
+        Ok(group)
     })
     .await?;
 

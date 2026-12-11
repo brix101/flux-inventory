@@ -668,6 +668,12 @@ pub const EVENTS: &[&str] = &[
     "partner.hidden",
     "partner.restored",
     "partner.shown",
+    "po.approval_requested",
+    "po.approval_withdrawn",
+    "po.approved",
+    "po.cancelled",
+    "po.refused",
+    "po.reset_to_draft",
     "product.archived",
     "product.hidden",
     "product.image_changed",
@@ -695,7 +701,10 @@ pub const RECORD_TYPES: &[&str] = &[
     "partner_settings",
     "product",
     "product_settings",
+    "purchase_order",
+    "purchase_order_line",
     "stock_move",
+    "supplier_price",
     "unit",
     "user",
     "warehouse",
@@ -718,6 +727,12 @@ pub fn event_label(event: &str) -> &str {
         "partner.hidden" => "Contact hidden in this company",
         "partner.restored" => "Contact restored",
         "partner.shown" => "Contact shown in this company",
+        "po.approval_requested" => "Approval requested",
+        "po.approval_withdrawn" => "Approval request withdrawn",
+        "po.approved" => "Approved",
+        "po.cancelled" => "Cancelled",
+        "po.refused" => "Refused",
+        "po.reset_to_draft" => "Back to draft",
         "product.archived" => "Product archived",
         "product.hidden" => "Hidden in this company",
         "product.image_changed" => "Image changed",
@@ -749,7 +764,10 @@ pub fn record_type_label(record_type: &str) -> &str {
         "partner_settings" => "Contact settings",
         "product" => "Product",
         "product_settings" => "Product settings",
+        "purchase_order" => "Purchase order",
+        "purchase_order_line" => "Purchase order line",
         "stock_move" => "Stock move",
+        "supplier_price" => "Supplier price",
         "unit" => "Unit",
         "user" => "User",
         "warehouse" => "Warehouse",
@@ -759,7 +777,7 @@ pub fn record_type_label(record_type: &str) -> &str {
 
 /// Records every company shares. Their entries are logged in the company the edit was made from,
 /// but show in the record's history in every company.
-pub const SHARED_RECORD_TYPES: &[&str] = &["product", "category", "unit", "partner"];
+pub const SHARED_RECORD_TYPES: &[&str] = &["product", "category", "unit", "partner", "supplier_price"];
 
 /// How many entries a record's history shows.
 pub const HISTORY_LIMIT: u64 = 200;

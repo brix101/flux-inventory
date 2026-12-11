@@ -33,6 +33,11 @@ pub enum NotificationKind {
     Mentioned,
     /// Asked to check a record (Ask to check).
     CheckRequested,
+    /// Asked to approve a document: "Ana asked you to approve PO2600012 (₱75,000.00)".
+    ApprovalRequested,
+    /// The approval one asked for was decided: "Ben approved PO2600012", "Ben refused
+    /// PO2600012: Price too high".
+    ApprovalDecided,
 }
 
 /// What a line shows beside the record's name, whichever the kind uses. Text that reveals the
@@ -56,4 +61,7 @@ pub struct NotificationData {
     /// Why, such as a rejection's reason (Sprint 14).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// An `approval_decided` notification's decision, "approved" or "refused" (Sprint 14).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision: Option<String>,
 }

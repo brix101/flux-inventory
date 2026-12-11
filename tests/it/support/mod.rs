@@ -1,10 +1,11 @@
 use app::models::{
-    AuditLog, Company, CompanyPartner, CompanyUser, Group, GroupUser, Location, Notification, Partner, Product,
-    StockMove, User, Warehouse,
+    AuditLog, Company, CompanyPartner, CompanyUser, Group, GroupUser, Location, Notification, Partner, PoState,
+    Product, PurchaseOrder, PurchaseOrderLine, StockMove, SupplierPrice, Unit, User, Warehouse,
 };
 use app::stock::{self, NewMove};
-use app::{access, audit};
+use app::{access, audit, numbering, purchasing};
 use laravel::model::{create, joined, update};
+use laravel::numeric::Decimal;
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};
 
@@ -423,4 +424,147 @@ fn attribute<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
     let key = format!(" {name}=\"");
     let start = tag.find(&key)? + key.len();
     Some(&tag[start..start + tag[start..].find('"')?])
+}
+
+/// A supplier price owned by `owner` for `supplier` and `product`, in the product's purchase unit,
+/// with no code, minimum or lead time: `supplier_price(&s.alpha, &acme, &bolt, "12.5", "PHP")`.
+/// Change the rest with `update!` inside `audit::transaction`.
+pub async fn supplier_price(
+    owner: &Company,
+    supplier: &Partner,
+    product: &Product,
+    price: &str,
+    currency: &str,
+) -> laravel::Result<SupplierPrice> {
+    let price: Decimal = price.parse().expect("a price");
+    audit::transaction(async || {
+        create!(SupplierPrice {
+            supplier_id: supplier.id,
+            product_id: product.id,
+            unit_category_id: product.unit_category_id,
+            owner_company_id: owner.id,
+            unit_id: product.purchase_unit_id,
+            price: price.clone(),
+            currency: currency,
+        })
+        .await
+    })
+    .await
+}
+
+/// One line of [`purchase_order`]: `quantity` of the product at `unit_price` per unit, in the
+/// product's purchase unit unless [`PoLine::in_unit`] says otherwise.
+pub struct PoLine<'a> {
+    pub product: &'a Product,
+    pub quantity: &'a str,
+    pub unit_price: &'a str,
+    pub unit_id: Option<i64>,
+}
+
+pub fn po_line<'a>(product: &'a Product, quantity: &'a str, unit_price: &'a str) -> PoLine<'a> {
+    PoLine {
+        product,
+        quantity,
+        unit_price,
+        unit_id: None,
+    }
+}
+
+impl PoLine<'_> {
+    pub fn in_unit(mut self, unit_id: i64) -> Self {
+        self.unit_id = Some(unit_id);
+        self
+    }
+}
+
+/// A draft purchase order in `company` from `supplier`, created by `creator`, numbered by
+/// `numbering::next` and totalled by `purchasing::totals`, as the PO page will save one.
+pub async fn purchase_order(
+    company: &Company,
+    supplier: &Partner,
+    creator: &User,
+    lines: Vec<PoLine<'_>>,
+) -> laravel::Result<PurchaseOrder> {
+    let parsed: Vec<(Decimal, Decimal)> = lines
+        .iter()
+        .map(|line| {
+            (
+                line.quantity.parse().expect("a quantity"),
+                line.unit_price.parse().expect("a unit price"),
+            )
+        })
+        .collect();
+    let totals = purchasing::totals(parsed.iter().map(|(quantity, price)| (quantity, price)));
+    audit::transaction(async || {
+        let number = numbering::next(company, PurchaseOrder::NUMBER_CODE).await?;
+        let order = create!(PurchaseOrder {
+            company_id: company.id,
+            number: number,
+            supplier_id: supplier.id,
+            untaxed_total: totals.untaxed_total.clone(),
+            total: totals.total.clone(),
+            created_by: Some(creator.id),
+        })
+        .await?;
+        for (position, ((line, (quantity, unit_price)), line_total)) in
+            lines.iter().zip(&parsed).zip(&totals.lines).enumerate()
+        {
+            let unit = Unit::find_or_fail(line.unit_id.unwrap_or(line.product.purchase_unit_id)).await?;
+            create!(PurchaseOrderLine {
+                company_id: company.id,
+                purchase_order_id: order.id,
+                position: i32::try_from(position).expect("a position"),
+                product_id: line.product.id,
+                unit_category_id: line.product.unit_category_id,
+                description: line.product.name.clone(),
+                quantity: quantity.clone(),
+                unit_id: unit.id,
+                unit_factor: unit.factor.clone(),
+                unit_price: unit_price.clone(),
+                line_total: line_total.clone(),
+            })
+            .await?;
+        }
+        Ok(order)
+    })
+    .await
+}
+
+/// Moves the PO to `state` as the later slices will, stamping what the state needs: approved
+/// (and received) ones get `approved_at` now, a cancelled one `cancelled_at`.
+pub async fn set_po_state(order: &PurchaseOrder, state: PoState) -> laravel::Result<PurchaseOrder> {
+    let mut order = order.clone();
+    let now = laravel::now().timestamp();
+    let approved_at = if PoState::APPROVED.contains(&state) {
+        Some(order.approved_at.unwrap_or(now))
+    } else {
+        order.approved_at
+    };
+    let cancelled_at = (state == PoState::Cancelled).then_some(now);
+    audit::transaction(async || {
+        update!(order {
+            state: state,
+            approved_at: approved_at,
+            cancelled_at: cancelled_at,
+        })
+        .await?;
+        Ok(())
+    })
+    .await?;
+    Ok(order)
+}
+
+/// Gives the company's default group with this key a PO approval limit (`None`: no limit).
+pub async fn set_approval_limit(company: &Company, key: &str, limit: Option<&str>) -> laravel::Result<Group> {
+    let mut group = group(company, key).await?;
+    let limit: Option<Decimal> = limit.map(|limit| limit.parse().expect("a limit"));
+    audit::transaction(async || {
+        update!(group {
+            po_approval_limit: limit.clone()
+        })
+        .await?;
+        Ok(())
+    })
+    .await?;
+    Ok(group)
 }

@@ -16,8 +16,8 @@ pub const STOCK_LOCKS_DATABASE: &str = "flux_stock_locks";
 
 /// The test application on the real database that `STOCK_LOCKS_DATABASE_URL` names, without
 /// `refresh_database`: every connection commits, so two transactions can wait on each other's
-/// locks (`tests/it/stock_locks.rs`, run by `scripts/check-stock-locks.sh`). Its tests start with
-/// [`ensure_throwaway_database`].
+/// locks (`tests/it/stock_locks.rs` and `tests/it/access_locks.rs`, run by
+/// `scripts/check-stock-locks.sh`). Its tests start with [`ensure_throwaway_database`].
 ///
 /// # Panics
 ///

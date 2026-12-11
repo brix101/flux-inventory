@@ -5,8 +5,8 @@ use laravel::event::Dispatcher;
 
 use crate::audit;
 use crate::models::{
-    Category, Company, CompanyPartner, CompanyProduct, Group, Invitation, Location, Partner, Product, StockMove, Unit,
-    Warehouse,
+    Category, Company, CompanyPartner, CompanyProduct, Group, Invitation, Location, Partner, Product, PurchaseOrder,
+    PurchaseOrderLine, StockMove, SupplierPrice, Unit, Warehouse,
 };
 
 pub fn register(events: &mut Dispatcher) {
@@ -22,4 +22,7 @@ pub fn register(events: &mut Dispatcher) {
     audit::listen::<StockMove>(events);
     audit::listen::<Partner>(events);
     audit::listen::<CompanyPartner>(events);
+    audit::listen::<SupplierPrice>(events);
+    audit::listen::<PurchaseOrder>(events);
+    audit::listen::<PurchaseOrderLine>(events);
 }

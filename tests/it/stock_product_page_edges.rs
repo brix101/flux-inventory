@@ -222,7 +222,10 @@ async fn each_stock_button_follows_its_own_permission(app: Application) -> larav
         &s,
         "levels@edge.test",
         &["viewer"],
-        &[(Permission::StockMovementsView, false)],
+        &[
+            (Permission::StockMovementsView, false),
+            (Permission::PurchaseOrdersView, false),
+        ],
     )
     .await?;
     let response = app.get(alpha_page(&bolt)).acting_as(&levels_only).await;
@@ -233,7 +236,10 @@ async fn each_stock_button_follows_its_own_permission(app: Application) -> larav
         &s,
         "moves@edge.test",
         &["viewer"],
-        &[(Permission::StockLevelsView, false)],
+        &[
+            (Permission::StockLevelsView, false),
+            (Permission::PurchaseOrdersView, false),
+        ],
     )
     .await?;
     let response = app.get(alpha_page(&bolt)).acting_as(&moves_only).await;
@@ -250,6 +256,7 @@ async fn each_stock_button_follows_its_own_permission(app: Application) -> larav
         &[
             (Permission::StockLevelsView, false),
             (Permission::StockMovementsView, false),
+            (Permission::PurchaseOrdersView, false),
         ],
     )
     .await?;
@@ -259,6 +266,24 @@ async fn each_stock_button_follows_its_own_permission(app: Application) -> larav
         .assert_ok()
         .assert_inertia()
         .missing("stock");
+
+    // Purchased (Sprint 14) follows `purchase-orders:view` alone.
+    let purchases_only = alpha_member(
+        &s,
+        "purchases@edge.test",
+        &["viewer"],
+        &[
+            (Permission::StockLevelsView, false),
+            (Permission::StockMovementsView, false),
+        ],
+    )
+    .await?;
+    let response = app.get(alpha_page(&bolt)).acting_as(&purchases_only).await;
+    let page = response.assert_ok().assert_inertia();
+    assert_eq!(
+        page.prop("stock"),
+        Some(&json!({ "purchased": "0.000", "unit": "pcs" }))
+    );
 
     Ok(())
 }

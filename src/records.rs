@@ -1,12 +1,12 @@
 //! The records notes and notifications point at, by type and id: how to find one, its label, its
-//! page in a company and who may view it there. Products and contacts now; each later document
-//! (POs, quotations, ...) adds its variant here.
+//! page in a company and who may view it there. Products and contacts are shared; documents
+//! (purchase orders now, quotations later) belong to one company and are only found there.
 
 use laravel::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::access::{self, Grants, Permission};
-use crate::models::{Company, Partner, Product, User};
+use crate::models::{Company, Partner, Product, PurchaseOrder, User};
 
 /// A record type notes and notifications name, stored by its key (`product`, `partner`): the same
 /// keys as the audit log's record types.
@@ -15,15 +15,17 @@ use crate::models::{Company, Partner, Product, User};
 pub enum RecordType {
     Product,
     Partner,
+    PurchaseOrder,
 }
 
 impl RecordType {
-    pub const ALL: [RecordType; 2] = [RecordType::Product, RecordType::Partner];
+    pub const ALL: [RecordType; 3] = [RecordType::Product, RecordType::Partner, RecordType::PurchaseOrder];
 
     pub fn key(self) -> &'static str {
         match self {
             RecordType::Product => "product",
             RecordType::Partner => Partner::RECORD_TYPE,
+            RecordType::PurchaseOrder => PurchaseOrder::RECORD_TYPE,
         }
     }
 
@@ -36,6 +38,7 @@ impl RecordType {
         match self {
             RecordType::Product => "product",
             RecordType::Partner => "contact",
+            RecordType::PurchaseOrder => "purchase order",
         }
     }
 }
@@ -47,6 +50,7 @@ impl RecordType {
 pub enum Target {
     Product(Product),
     Partner(Partner),
+    PurchaseOrder(PurchaseOrder),
 }
 
 impl Target {
@@ -54,6 +58,7 @@ impl Target {
         Ok(match record_type {
             RecordType::Product => Product::find(id).await?.map(Target::Product),
             RecordType::Partner => Partner::find(id).await?.map(Target::Partner),
+            RecordType::PurchaseOrder => PurchaseOrder::find(id).await?.map(Target::PurchaseOrder),
         })
     }
 
@@ -67,6 +72,7 @@ impl Target {
         match self {
             Target::Product(_) => RecordType::Product,
             Target::Partner(_) => RecordType::Partner,
+            Target::PurchaseOrder(_) => RecordType::PurchaseOrder,
         }
     }
 
@@ -74,15 +80,31 @@ impl Target {
         match self {
             Target::Product(product) => product.id,
             Target::Partner(partner) => partner.id,
+            Target::PurchaseOrder(order) => order.id,
         }
     }
 
-    /// The name a notification shows: "Hex bolt M8", "Acme Supply".
+    /// The name a notification shows: "Hex bolt M8", "Acme Supply", "PO2600012".
     pub fn label(&self) -> &str {
         match self {
             Target::Product(product) => &product.name,
             Target::Partner(partner) => &partner.name,
+            Target::PurchaseOrder(order) => &order.number,
         }
+    }
+
+    /// The company a document belongs to; none for shared records (products, contacts).
+    pub fn company_id(&self) -> Option<i64> {
+        match self {
+            Target::Product(_) | Target::Partner(_) => None,
+            Target::PurchaseOrder(order) => Some(order.company_id),
+        }
+    }
+
+    /// Whether the record can be seen from `company` at all: a shared record anywhere, a
+    /// document only in its own company.
+    fn belongs_in(&self, company: &Company) -> bool {
+        self.company_id().is_none_or(|id| id == company.id)
     }
 
     /// The record's page in `company`, which checks permission again.
@@ -91,16 +113,21 @@ impl Target {
     }
 
     /// Whether `user` may view the record in `company`: a product with `products:view`, a contact
-    /// by role ([`Partner::can_view`]). [`viewers`] decides the same way for many users at once.
+    /// by role ([`Partner::can_view`]), a purchase order only in its own company with
+    /// `purchase-orders:view`. [`viewers`] decides the same way for many users at once.
     pub async fn can_view(&self, user: &User, company: &Company) -> laravel::Result<bool> {
         match self {
             Target::Product(_) => access::allows(user, company, Permission::ProductsView).await,
             Target::Partner(partner) => partner.can_view(user, company).await,
+            Target::PurchaseOrder(_) if !self.belongs_in(company) => Ok(false),
+            Target::PurchaseOrder(_) => access::allows(user, company, Permission::PurchaseOrdersView).await,
         }
     }
 
-    /// Refuses (403) a user who may not view the record in `company`.
+    /// Refuses a user who may not view the record in `company`: 404 for another company's
+    /// document (its existence stays hidden), 403 otherwise.
     pub async fn ensure_can_view(&self, user: &User, company: &Company) -> laravel::Result<()> {
+        laravel::abort_unless(self.belongs_in(company), 404)?;
         laravel::abort_unless(self.can_view(user, company).await?, 403)
     }
 
@@ -109,6 +136,7 @@ impl Target {
         match self {
             Target::Product(_) => allows(Permission::ProductsView),
             Target::Partner(partner) => partner.roles().into_iter().any(|role| allows(role.view_permission())),
+            Target::PurchaseOrder(_) => allows(Permission::PurchaseOrdersView),
         }
     }
 }
@@ -118,6 +146,7 @@ pub fn url(company: &Company, record_type: RecordType, id: i64) -> String {
     match record_type {
         RecordType::Product => format!("/{}/products/{id}", company.code),
         RecordType::Partner => format!("/{}/contacts/{id}", company.code),
+        RecordType::PurchaseOrder => format!("/{}/purchase-orders/{id}", company.code),
     }
 }
 
@@ -125,6 +154,9 @@ pub fn url(company: &Company, record_type: RecordType, id: i64) -> String {
 /// pickers offer. Super admins count only when they are members. A fixed number of queries,
 /// whatever the company's size.
 pub async fn viewers(company: &Company, target: &Target) -> laravel::Result<Vec<User>> {
+    if !target.belongs_in(company) {
+        return Ok(Vec::new());
+    }
     let members = company
         .users()
         .query()

@@ -11,6 +11,7 @@ import {
     ImagePlusIcon,
     LockIcon,
     PencilIcon,
+    ShoppingCartIcon,
     Trash2Icon,
     UserCheckIcon,
 } from 'lucide-react';
@@ -21,6 +22,7 @@ import { MoneyInput } from '@/components/fields/money-input';
 import { QuantityInput } from '@/components/fields/quantity-input';
 import { RecordPicker } from '@/components/fields/record-picker';
 import { HistoryPanel } from '@/components/history-panel';
+import { SupplierPricesTab } from '@/components/products/supplier-prices-tab';
 import { ProductImage } from '@/components/product-image';
 import { AskToCheckDialog } from '@/components/record/ask-to-check-dialog';
 import { RecordHeader } from '@/components/record/record-header';
@@ -38,6 +40,7 @@ import { Input } from '@/components/ui/input';
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
 import { Spinner } from '@/components/ui/spinner';
 import { Textarea } from '@/components/ui/textarea';
+import { useCan } from '@/hooks/use-can';
 import { useRecordSave } from '@/hooks/use-record-save';
 import { useSaveShortcut } from '@/hooks/use-save-shortcut';
 import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
@@ -60,6 +63,7 @@ import type {
     UnitOption,
 } from '@/types/catalog';
 import type { Note } from '@/types/notes';
+import type { SupplierPriceRow } from '@/types/purchasing';
 
 interface Props {
     company: Company;
@@ -77,6 +81,8 @@ interface Props {
     stock?: StockSummary;
     /** Left out without `products:edit`; `null` when there's no price here or no cost. */
     margin?: Margin | null;
+    /** The Purchase tab's rows (deferred); left out without `suppliers:view`. */
+    supplierPrices?: SupplierPriceRow[];
 }
 
 interface ProductData {
@@ -157,6 +163,7 @@ export default function ProductForm(props: Props) {
 function ProductRecord(props: Props & { base: string; title: string }) {
     const { company, product, settings, can, base, title } = props;
     const confirm = useConfirm();
+    const allows = useCan();
     const [asking, setAsking] = useState(false);
     const productForm = useProductForm(props);
     const settingsForm = useSettingsForm(settings);
@@ -230,6 +237,8 @@ function ProductRecord(props: Props & { base: string; title: string }) {
         { form: settingsForm, editable: settingsEditable, save: saveSettings },
     ]);
     const showsSettings = !!product && !!settings;
+    // The rows are deferred: the permission tells whether they're coming.
+    const showsPurchase = !!product && allows('suppliers:view');
     // The SKU, name and barcode sit above the tabs: their errors open no tab.
     const generalFields = fieldsExcept(productForm.data, SHEET_FIELDS);
     const generalInvalid = hasFieldErrors(productForm.errors, generalFields);
@@ -237,6 +246,7 @@ function ProductRecord(props: Props & { base: string; title: string }) {
     const tabs = useRecordTabs([
         { value: 'general', invalid: generalInvalid },
         ...(showsSettings ? [{ value: 'settings', invalid: settingsInvalid }] : []),
+        ...(showsPurchase ? [{ value: 'purchase', invalid: false }] : []),
     ]);
     // After a Save that came back with errors, the first part with them opens.
     const save = () => void record.save().finally(tabs.saved);
@@ -372,6 +382,27 @@ function ProductRecord(props: Props & { base: string; title: string }) {
                                       },
                                   ]
                                 : []),
+                            ...(product && showsPurchase
+                                ? [
+                                      {
+                                          value: 'purchase',
+                                          label: 'Purchase',
+                                          dirty: false,
+                                          invalid: false,
+                                          content: (
+                                              <SupplierPricesTab
+                                                  company={company}
+                                                  product={product}
+                                                  units={props.units}
+                                                  prices={props.supplierPrices}
+                                                  editable={allows('suppliers:edit')}
+                                                  changeOwner={can.changeOwner}
+                                                  locked={record.running}
+                                              />
+                                          ),
+                                      },
+                                  ]
+                                : []),
                         ]}
                     />
                 </CardContent>
@@ -382,7 +413,7 @@ function ProductRecord(props: Props & { base: string; title: string }) {
 
 /**
  * Odoo-style counts above the form, each opening its list filtered to the product. Later sprints
- * add Purchased (11), Sold (15) and Used in (23) to this row.
+ * add Sold (18) and Used in (26) to this row.
  */
 function SummaryButtons({ base, product, stock }: { base: string; product: ProductDetail; stock: StockSummary }) {
     const buttons = [
@@ -399,6 +430,13 @@ function SummaryButtons({ base, product, stock }: { base: string; product: Produ
             icon: ArrowRightLeftIcon,
             value: stock.forecast,
             label: 'Forecast',
+        },
+        stock.purchased !== undefined && {
+            key: 'purchased',
+            href: `${base}/purchase-orders?product=${product.id}`,
+            icon: ShoppingCartIcon,
+            value: stock.purchased,
+            label: 'Purchased',
         },
     ].filter((button) => button !== false);
 

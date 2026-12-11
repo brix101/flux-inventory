@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Proves the stock engine's locks against a real database (Sprint 8): creates a throwaway
-# database, flux_stock_locks, on the server that .env's DATABASE_URL points at (same user and
-# password), migrates it, runs the ignored test in tests/it/stock_locks.rs against it, and drops
-# it again, even when something fails. It never touches the database DATABASE_URL names.
+# Proves the stock engine's locks (Sprint 8) and the company access lock (Sprint 14) against a
+# real database: creates a throwaway database, flux_stock_locks, on the server that .env's
+# DATABASE_URL points at (same user and password), migrates it, runs the ignored tests in
+# tests/it/stock_locks.rs and tests/it/access_locks.rs against it, and drops it again, even when
+# something fails. It never touches the database DATABASE_URL names.
 #
 # DATABASE_URL is read the way the app reads it: from the shell when set there, otherwise the
 # first DATABASE_URL line of .env. Its server must be local (localhost or 127.0.0.1).
@@ -52,5 +53,7 @@ if [[ "$(psql "$locks_url" -tAc "select to_regclass('stock_moves') is not null")
     exit 1
 fi
 
-echo "Running the lock check on $LOCKS_DB."
+echo "Running the lock checks on $LOCKS_DB."
 STOCK_LOCKS_DATABASE_URL="$locks_url" cargo test --test it stock_locks:: -- --ignored --test-threads=1 --nocapture
+# The company access lock (access::lock_access): group, member and override saves queue up.
+STOCK_LOCKS_DATABASE_URL="$locks_url" cargo test --test it access_locks:: -- --ignored --test-threads=1 --nocapture

@@ -2,11 +2,14 @@ use laravel::auth::{Authenticate, RedirectIfAuthenticated};
 use laravel::http::middleware::{PreventRequestForgery, Throttle, ValidateSignature};
 use laravel::prelude::*;
 
+use crate::http::handlers::approvers;
+use crate::http::handlers::supplier_prices;
 use crate::http::handlers::{
     categories, check_requests, dashboard, home, invitation_logins, invitations, location_archives, locations, notes,
     partner_archives, partner_company_archives, partner_exports, partner_searches, partner_settings, partners,
     passwords, product_archives, product_company_archives, product_exports, product_images, product_searches,
-    product_settings, products, record_viewers, sessions, settings, stock_adjustments, stock_level_exports,
+    product_settings, products, purchase_order_cancellations, purchase_order_exports, purchase_order_line_defaults,
+    purchase_order_totals, purchase_orders, record_viewers, sessions, settings, stock_adjustments, stock_level_exports,
     stock_levels, stock_move_exports, stock_moves, stock_receipts, stock_transfers, units, warehouse_archives,
     warehouses,
 };
@@ -68,6 +71,17 @@ pub fn routes(route: &mut Router) {
                     route.post("/products/{product}/image", product_images::store);
                     route.delete("/products/{product}/image", product_images::destroy);
                     route.get("/products/{product}/image/{size}", product_images::show);
+                    // A supplier price has no relationship to scope by (see `SupplierPrice`): the
+                    // handlers check it belongs to the product.
+                    route.post("/products/{product}/supplier-prices", supplier_prices::store);
+                    route.put(
+                        "/products/{product}/supplier-prices/{supplier_price}",
+                        supplier_prices::update,
+                    );
+                    route.delete(
+                        "/products/{product}/supplier-prices/{supplier_price}",
+                        supplier_prices::destroy,
+                    );
                 });
 
                 route.get("/contacts", partners::index);
@@ -99,6 +113,11 @@ pub fn routes(route: &mut Router) {
                 route
                     .get("/record-viewers", record_viewers::index)
                     .middleware(Throttle::per_minute(60).bucket("record-viewers"));
+                // Who Request approval may pick, for a document named by type and id like the
+                // record viewers.
+                route
+                    .get("/approvers", approvers::index)
+                    .middleware(Throttle::per_minute(60).bucket("approvers"));
 
                 route.get("/notifications", notifications::index);
                 route
@@ -141,6 +160,24 @@ pub fn routes(route: &mut Router) {
                 route.post("/stock/receipts", stock_receipts::store);
                 route.post("/stock/adjustments", stock_adjustments::store);
                 route.post("/stock/transfers", stock_transfers::store);
+
+                route.get("/purchase-orders", purchase_orders::index);
+                route
+                    .get("/purchase-orders/export", purchase_order_exports::index)
+                    .middleware(exports_limit());
+                route.get("/purchase-orders/create", purchase_orders::create);
+                route.get("/purchase-orders/line-defaults", purchase_order_line_defaults::show);
+                route
+                    .post("/purchase-orders/totals", purchase_order_totals::store)
+                    .middleware(Throttle::per_minute(60).bucket("purchase-order-totals"));
+                route.post("/purchase-orders", purchase_orders::store);
+                // No delete: a cancelled PO keeps its number (decided 2026-12-10).
+                route.get("/purchase-orders/{purchase_order}", purchase_orders::edit);
+                route.put("/purchase-orders/{purchase_order}", purchase_orders::update);
+                route.post(
+                    "/purchase-orders/{purchase_order}/cancellation",
+                    purchase_order_cancellations::store,
+                );
 
                 route.get("/locations", locations::index);
                 route.get("/locations/create", locations::create);

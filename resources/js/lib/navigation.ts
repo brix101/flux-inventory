@@ -1,4 +1,11 @@
-import { ContactRoundIcon, LayoutDashboardIcon, PackageIcon, SettingsIcon, type LucideIcon } from 'lucide-react';
+import {
+    ContactRoundIcon,
+    LayoutDashboardIcon,
+    PackageIcon,
+    SettingsIcon,
+    ShoppingCartIcon,
+    type LucideIcon,
+} from 'lucide-react';
 
 /** A menu page. `path` is relative to the company (`/settings/users`). */
 export interface NavItem {
@@ -86,6 +93,23 @@ export const apps: NavApp[] = [
                 permission: 'locations:view',
                 group: 'Configuration',
                 aliases: ['/warehouses'],
+            },
+        ],
+    },
+    {
+        key: 'purchase',
+        label: 'Purchase',
+        icon: ShoppingCartIcon,
+        items: [
+            {
+                title: 'Purchase orders',
+                path: '/purchase-orders',
+                permission: 'purchase-orders:view',
+                create: {
+                    path: '/purchase-orders/create',
+                    permission: 'purchase-orders:create',
+                    label: 'New purchase order',
+                },
             },
         ],
     },

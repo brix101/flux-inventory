@@ -2,11 +2,12 @@ use laravel::auth::Authenticated;
 use laravel::db::{self, col};
 use laravel::inertia::{self, Page, props};
 use laravel::model::{create, update};
+use laravel::numeric::Decimal;
 use laravel::prelude::*;
 use laravel::validation::invalid;
 use serde::Serialize;
 
-use crate::access::{self, App, Permission};
+use crate::access::{self, App, ApprovalLimit, Permission};
 use crate::audit;
 use crate::http::handlers::settings::{GroupSummary, apps, company_groups, parse_permissions, permission_catalogue};
 use crate::list::{GroupCount, GroupHeader, group_key, headers, page_size};
@@ -17,8 +18,7 @@ use crate::models::{Company, CompanyPolicy, Group, GroupPermission, User};
 pub struct GroupForm {
     #[validate(required, max_length(100))]
     name: String,
-    #[validate(one_of("inventory", "purchase", "sales", "settings"))]
-    app: Option<String>,
+    app: Option<App>,
     #[serde(default)]
     #[validate(min_value(0), max_value(99))]
     level: i32,
@@ -32,6 +32,22 @@ pub struct GroupForm {
         each(exists(Group::id, filter = Group::company_id.eq(route::<Company>("company")))),
     )]
     implies: Vec<i64>,
+    /// The most a member may approve a purchase order for through this group, in the company's
+    /// currency; empty is no limit. Counts only while the group gives `purchase-orders:approve`.
+    #[validate(decimal(0, 2), min_value(0), max_value(999999999999.99), label = "PO approval limit")]
+    po_approval_limit: Option<Decimal>,
+}
+
+impl GroupForm {
+    fn app_key(&self) -> Option<&'static str> {
+        self.app.map(App::key)
+    }
+
+    fn limit(&self) -> ApprovalLimit {
+        self.po_approval_limit
+            .clone()
+            .map_or(ApprovalLimit::Unlimited, ApprovalLimit::UpTo)
+    }
 }
 
 #[laravel::query]
@@ -192,6 +208,7 @@ pub async fn create(user: Authenticated<User>, company: Company) -> laravel::Res
         props! {
             "company" => company,
             "group" => None::<GroupSummary>,
+            "poApprovalLimit" => None::<Decimal>,
             "groupPermissions" => Vec::<String>::new(),
             "implies" => Vec::<i64>::new(),
             "members" => Vec::<Member>::new(),
@@ -210,16 +227,19 @@ pub async fn store(
 ) -> laravel::Result<Redirect> {
     user.authorize(CompanyPolicy::allows, (&company, &Permission::RolesManage))
         .await?;
-    let permissions = checked_permissions(&form)?;
-    ensure_unique_name(&company, &form, None).await?;
-    ensure_within_own_access(&user, &company, None, &form, &permissions).await?;
+    ensure_an_app_or_none(&form)?;
+    let permissions = parsed_permissions(&form)?;
 
     let group = audit::transaction(async || {
+        let own = access::lock_access(&company, &user, Permission::RolesManage).await?;
+        ensure_unique_name(&company, &form, None).await?;
+        ensure_within_own_access(&own, &company, None, &form, &permissions).await?;
         let group = create!(Group {
             company_id: company.id,
             name: &form.name,
-            app: form.app.as_deref(),
+            app: form.app_key(),
             level: form.level,
+            po_approval_limit: form.po_approval_limit.clone(),
         })
         .await?;
         access::set_group_permissions(&group, &permissions).await?;
@@ -262,6 +282,7 @@ pub async fn edit(user: Authenticated<User>, company: Company, group: Group) -> 
             "history" => inertia::defer(async move || audit::history(company_id, "group", group_id).await).rescue(),
             "company" => company,
             "group" => Some(GroupSummary::from(&group)),
+            "poApprovalLimit" => group.po_approval_limit.as_ref().map(|limit| limit.with_scale(2)),
             "groupPermissions" => group_permissions,
             "implies" => implies,
             "members" => members.into_iter().map(to_member).collect::<Vec<_>>(),
@@ -281,16 +302,20 @@ pub async fn update(
 ) -> laravel::Result<Redirect> {
     user.authorize(CompanyPolicy::allows, (&company, &Permission::RolesManage))
         .await?;
-    let permissions = checked_permissions(&form)?;
-    ensure_unique_name(&company, &form, Some(group.id)).await?;
-    ensure_within_own_access(&user, &company, Some(&group), &form, &permissions).await?;
+    ensure_an_app_or_none(&form)?;
+    let permissions = parsed_permissions(&form)?;
 
     let group = audit::transaction(async || {
-        let mut group = group;
+        let own = access::lock_access(&company, &user, Permission::RolesManage).await?;
+        // As the group is now, under the lock: another save may have changed it since it was bound.
+        let mut group = Group::find_or_fail(group.id).await?;
+        ensure_unique_name(&company, &form, Some(group.id)).await?;
+        ensure_within_own_access(&own, &company, Some(&group), &form, &permissions).await?;
         update!(group {
             name: &form.name,
-            app: form.app.as_deref(),
+            app: form.app_key(),
             level: form.level,
+            po_approval_limit: form.po_approval_limit.clone(),
         })
         .await?;
         access::set_group_permissions(&group, &permissions).await?;
@@ -314,6 +339,8 @@ pub async fn destroy(user: Authenticated<User>, company: Company, group: Group) 
 
     let name = group.full_name();
     audit::transaction(async || {
+        access::lock_access(&company, &user, Permission::RolesManage).await?;
+        let group = Group::find_or_fail(group.id).await?;
         access::delete_group(group).await?;
         access::ensure_an_administrator(company.id).await
     })
@@ -324,7 +351,15 @@ pub async fn destroy(user: Authenticated<User>, company: Company, group: Group) 
     Ok(Redirect::to(format!("/{}/settings/groups", company.code)))
 }
 
-fn checked_permissions(form: &GroupForm) -> laravel::Result<Vec<Permission>> {
+/// Refuses "general", which holds permissions but isn't an app a group belongs to.
+fn ensure_an_app_or_none(form: &GroupForm) -> laravel::Result<()> {
+    if form.app == Some(App::General) {
+        invalid!(app => "Pick one of the apps, or none.");
+    }
+    Ok(())
+}
+
+fn parsed_permissions(form: &GroupForm) -> laravel::Result<Vec<Permission>> {
     match parse_permissions(&form.permissions) {
         Ok(permissions) => Ok(permissions),
         Err(name) => invalid!(permissions => format!("Unknown permission {name}.")),
@@ -333,13 +368,18 @@ fn checked_permissions(form: &GroupForm) -> laravel::Result<Vec<Permission>> {
 
 /// Refuses permissions and implied groups the editor doesn't hold themselves. What the group
 /// already gives may stay, so an editor can still rename a group that gives more than they have.
+/// Runs under [`access::lock_access`], with the group as it is now.
 async fn ensure_within_own_access(
-    editor: &User,
+    own: &access::OwnAccess,
     company: &Company,
     group: Option<&Group>,
     form: &GroupForm,
     permissions: &[Permission],
 ) -> laravel::Result<()> {
+    // A group deleted meanwhile is refused, not a foreign key error.
+    if !access::groups_still_exist(company.id, &form.implies).await? {
+        invalid!(implies => access::GROUP_GONE);
+    }
     let (current_permissions, current_implies) = match group {
         Some(group) => (
             group.permissions().pluck(GroupPermission::permission).await?,
@@ -347,13 +387,11 @@ async fn ensure_within_own_access(
         ),
         None => (Vec::new(), Vec::new()),
     };
-    let grantable = access::grantable(editor, company.id).await?;
-
     let added = permissions
         .iter()
         .copied()
         .filter(|p| !current_permissions.iter().any(|name| name == p.name()));
-    if let Some(refusal) = access::beyond_own_access(&grantable, added) {
+    if let Some(refusal) = own.beyond(added) {
         invalid!(permissions => refusal);
     }
 
@@ -364,15 +402,32 @@ async fn ensure_within_own_access(
         .filter(|id| !current_implies.contains(id) && Some(*id) != group.map(|g| g.id))
         .collect();
     let giving = access::permissions_given_by(company.id, &added_implies).await?;
-    if let Some(refusal) = access::beyond_own_access(&grantable, giving) {
+    if let Some(refusal) = own.beyond(giving) {
+        invalid!(implies => refusal);
+    }
+
+    // The limit is checked when the group starts giving approve or its limit changes; one it
+    // already gives may stay, like its permissions.
+    let approve = Permission::PurchaseOrdersApprove;
+    let gave_approve = current_permissions.iter().any(|name| name == approve.name());
+    let limit_changed = group.is_none_or(|group| group.po_approval_limit != form.po_approval_limit);
+    if permissions.contains(&approve) && (!gave_approve || limit_changed) {
+        if own.po_approval_limit().is_none() {
+            invalid!(po_approval_limit => access::CANT_SET_A_LIMIT);
+        }
+        if let Some(refusal) = own.beyond_limit(&form.limit()) {
+            invalid!(po_approval_limit => refusal);
+        }
+    }
+    if let Some(refusal) = own.groups_beyond_limit(company.id, &added_implies).await? {
         invalid!(implies => refusal);
     }
     Ok(())
 }
 
 async fn ensure_unique_name(company: &Company, form: &GroupForm, except: Option<i64>) -> laravel::Result<()> {
-    let app = match &form.app {
-        Some(app) => Group::app.eq(app.as_str()),
+    let app = match form.app_key() {
+        Some(app) => Group::app.eq(app),
         None => Group::app.is_null(),
     };
     let taken = Group::query()

@@ -12,7 +12,9 @@ use serde::Serialize;
 use crate::access::Permission;
 use crate::audit;
 use crate::list::{GroupCount, group_key, headers, page_size};
-use crate::models::{Company, CompanyPolicy, CompanyProduct, Product, Unit, UnitCategory, User};
+use crate::models::{
+    Company, CompanyPolicy, CompanyProduct, Product, PurchaseOrderLine, SupplierPrice, Unit, UnitCategory, User,
+};
 use crate::unique::explain_unique_violation;
 
 #[laravel::input]
@@ -208,15 +210,14 @@ pub async fn update(
         invalid!(unit => "Reference units can't be changed.");
     }
     ensure_valid_factor(&form.factor)?;
-    let changes_meaning = form.factor != unit.factor || form.unit_category_id != unit.unit_category_id;
-    if changes_meaning && is_in_use(unit.id).await? {
-        invalid!(factor => "Products use this unit, so its factor and category can't change. Make a new unit instead.");
-    }
+    ensure_meaning_kept(&unit, &form).await?;
     let unit_id = unit.id;
     ensure_unique_name(&form, Some(unit_id)).await?;
 
     let saved = audit::transaction(async || {
-        let mut unit = unit;
+        // A supplier price or PO line saved meanwhile may have started using it.
+        let mut unit = lock_unit(unit_id).await?;
+        ensure_meaning_kept(&unit, &form).await?;
         update!(unit {
             unit_category_id: form.unit_category_id,
             name: &form.name,
@@ -239,12 +240,15 @@ pub async fn destroy(user: Authenticated<User>, company: Company, unit: Unit) ->
     if unit.is_reference {
         invalid!(unit => "Reference units can't be deleted.");
     }
-    if is_in_use(unit.id).await? {
-        invalid!(unit => "Products use this unit, so it can't be deleted.");
-    }
+    ensure_not_in_use(unit.id).await?;
 
     let name = unit.name.clone();
-    audit::transaction(async || unit.delete().await).await?;
+    audit::transaction(async || {
+        let unit = lock_unit(unit.id).await?;
+        ensure_not_in_use(unit.id).await?;
+        unit.delete().await
+    })
+    .await?;
 
     inertia::flash("toast", format!("Unit {name} deleted."))?;
 
@@ -281,6 +285,31 @@ async fn unit_categories() -> laravel::Result<Vec<UnitCategoryOption>> {
         .collect())
 }
 
+/// Locks the unit `FOR UPDATE`, so a supplier price or PO line naming it (they lock it `FOR SHARE`)
+/// either commits first and shows in [`is_in_use`], or waits and then sees the change.
+async fn lock_unit(unit_id: i64) -> laravel::Result<Unit> {
+    Unit::query()
+        .filter(Unit::id.eq(unit_id))
+        .lock_for_update()
+        .first_or_fail()
+        .await
+}
+
+async fn ensure_meaning_kept(unit: &Unit, form: &UnitForm) -> laravel::Result<()> {
+    let changes_meaning = form.factor != unit.factor || form.unit_category_id != unit.unit_category_id;
+    if changes_meaning && is_in_use(unit.id).await? {
+        invalid!(factor => "Products use this unit, so its factor and category can't change. Make a new unit instead.");
+    }
+    Ok(())
+}
+
+async fn ensure_not_in_use(unit_id: i64) -> laravel::Result<()> {
+    if is_in_use(unit_id).await? {
+        invalid!(unit => "Products use this unit, so it can't be deleted.");
+    }
+    Ok(())
+}
+
 /// A unit is in use once a product or a company's product settings point at it.
 async fn is_in_use(unit_id: i64) -> laravel::Result<bool> {
     let on_products = Product::query()
@@ -290,8 +319,23 @@ async fn is_in_use(unit_id: i64) -> laravel::Result<bool> {
     if on_products {
         return Ok(true);
     }
-    CompanyProduct::query()
+    let in_settings = CompanyProduct::query()
         .filter(CompanyProduct::purchase_unit_id.eq(unit_id))
+        .exists()
+        .await?;
+    if in_settings {
+        return Ok(true);
+    }
+    // PO lines keep their unit's factor, but the unit's name and category still describe them.
+    let on_supplier_prices = SupplierPrice::query()
+        .filter(SupplierPrice::unit_id.eq(unit_id))
+        .exists()
+        .await?;
+    if on_supplier_prices {
+        return Ok(true);
+    }
+    PurchaseOrderLine::query()
+        .filter(PurchaseOrderLine::unit_id.eq(unit_id))
         .exists()
         .await
 }

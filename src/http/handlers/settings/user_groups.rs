@@ -29,24 +29,31 @@ pub async fn update(
     user.authorize(CompanyPolicy::allows, (&company, &Permission::UsersManage))
         .await?;
 
-    let current = Group::query()
-        .filter(Group::company_id.eq(company.id))
-        .has_where(Group::users, User::id.eq(member.id))
-        .pluck(Group::id)
-        .await?;
-    let added: Vec<i64> = form
-        .group_ids
-        .iter()
-        .copied()
-        .filter(|id| !current.contains(id))
-        .collect();
-    let grantable = access::grantable(&user, company.id).await?;
-    let giving = access::permissions_given_by(company.id, &added).await?;
-    if let Some(refusal) = access::beyond_own_access(&grantable, giving) {
-        invalid!(group_ids => refusal);
-    }
-
     audit::transaction(async || {
+        // Under the lock, with the member's groups and what they give as they are now.
+        let own = access::lock_access(&company, &user, Permission::UsersManage).await?;
+        // A group deleted meanwhile is refused, not a foreign key error.
+        if !access::groups_still_exist(company.id, &form.group_ids).await? {
+            invalid!(group_ids => access::GROUP_GONE);
+        }
+        let current = Group::query()
+            .filter(Group::company_id.eq(company.id))
+            .has_where(Group::users, User::id.eq(member.id))
+            .pluck(Group::id)
+            .await?;
+        let added: Vec<i64> = form
+            .group_ids
+            .iter()
+            .copied()
+            .filter(|id| !current.contains(id))
+            .collect();
+        let giving = access::permissions_given_by(company.id, &added).await?;
+        if let Some(refusal) = own.beyond(giving) {
+            invalid!(group_ids => refusal);
+        }
+        if let Some(refusal) = own.groups_beyond_limit(company.id, &added).await? {
+            invalid!(group_ids => refusal);
+        }
         access::set_user_groups(&company, &member, &form.group_ids).await?;
         access::ensure_an_administrator(company.id).await
     })
