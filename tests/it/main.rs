@@ -22,6 +22,8 @@ mod check_requests_edges;
 mod companies;
 mod company_settings;
 mod company_settings_edges;
+mod document_number_settings;
+mod document_number_settings_edges;
 mod document_numbers;
 mod document_numbers_edges;
 mod exports;

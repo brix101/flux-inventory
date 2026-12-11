@@ -1,12 +1,15 @@
 import { describe, expect, it } from 'vite-plus/test';
 
 import {
+    asNumber,
     checkDigits,
     checkNextNumber,
     checkPrefixPattern,
     fieldHint,
     fillPrefix,
     formatNumber,
+    numberPreview,
+    prefixesReadAlike,
     previewNumber,
     sameSeries,
     wholeNumber,
@@ -129,5 +132,64 @@ describe('fieldHint', () => {
         expect(fieldHint(undefined, true, check)).toBe('Pick from 1 to 10 digits.');
         expect(fieldHint(undefined, false, check)).toBeNull();
         expect(fieldHint(undefined, true, () => null)).toBeNull();
+    });
+});
+
+describe('prefixesReadAlike', () => {
+    it('matches equal prefixes and one followed only by digits, ignoring case', () => {
+        expect(prefixesReadAlike('PO26', 'po26')).toBe(true);
+        expect(prefixesReadAlike('PO-', 'PO-26')).toBe(true);
+        expect(prefixesReadAlike('PO-26', 'PO-')).toBe(true);
+    });
+
+    it('tells apart prefixes that differ by more than digits', () => {
+        expect(prefixesReadAlike('PO-', 'PO/')).toBe(false);
+        expect(prefixesReadAlike('PO', 'POS')).toBe(false);
+        expect(prefixesReadAlike('PO26', 'REQ26')).toBe(false);
+    });
+});
+
+describe('numberPreview', () => {
+    const base = {
+        pattern: 'P{yy}',
+        savedPattern: 'P{yy}',
+        today: '2026-06-01',
+        digits: 5,
+        nextNumber: 42,
+        numberChanged: false,
+        savedNextNumber: 42,
+    };
+
+    it('shows the next number of the saved series', () => {
+        expect(numberPreview(base)).toBe('Next: P2600042');
+        expect(numberPreview({ ...base, digits: 3 })).toBe('Next: P26042');
+    });
+
+    it('shows a typed next number', () => {
+        expect(numberPreview({ ...base, nextNumber: 100, numberChanged: true })).toBe('Next: P2600100');
+    });
+
+    it('shows only the format for another series', () => {
+        expect(numberPreview({ ...base, pattern: 'PO/{yy}/', digits: 4 })).toBe('Format: PO/26/0001');
+    });
+
+    it('shows a dash while something typed is refused', () => {
+        expect(numberPreview({ ...base, pattern: 'p' })).toBe('—');
+        expect(numberPreview({ ...base, digits: 11 })).toBe('—');
+        expect(numberPreview({ ...base, nextNumber: 0, numberChanged: true })).toBe('—');
+    });
+
+    it('shows a dash when another check refuses the row', () => {
+        expect(numberPreview({ ...base, refused: true })).toBe('—');
+        expect(numberPreview({ ...base, nextNumber: 100, numberChanged: true, refused: true })).toBe('—');
+        expect(numberPreview({ ...base, refused: false })).toBe('Next: P2600042');
+    });
+});
+
+describe('asNumber', () => {
+    it('sends a whole number as a number and anything else as typed', () => {
+        expect(asNumber(' 42 ')).toBe(42);
+        expect(asNumber('4.5')).toBe('4.5');
+        expect(asNumber('')).toBe('');
     });
 });

@@ -98,6 +98,12 @@ export function wholeNumber(value: string): number {
     return /^\s*\d+\s*$/.test(value) ? Number(value) : Number.NaN;
 }
 
+/** What Save sends for a number field: the whole number, or the text as typed for the server's message. */
+export function asNumber(value: string): number | string {
+    const number = wholeNumber(value);
+    return Number.isNaN(number) ? value : number;
+}
+
 /**
  * The message under a field: the server's after a save, else the instant check's while the field
  * differs from what was saved (no noise on a fresh page).
@@ -108,4 +114,48 @@ export function fieldHint(
     check: () => string | null,
 ): string | null {
     return serverError ?? (changed ? check() : null);
+}
+
+/**
+ * Whether numbers of two filled-in prefixes could print the same text, ignoring case: equal, or one
+ * is the other followed only by digits (`PO-` with 2600001 and `PO-26` with 00001 both give
+ * `PO-2600001`). Mirrors `numbering::prefixes_can_read_alike`.
+ */
+export function prefixesReadAlike(a: string, b: string): boolean {
+    const followedByDigits = (long: string, short: string) =>
+        long.startsWith(short) && /^[0-9]*$/.test(long.slice(short.length));
+    const [x, y] = [a.toLowerCase(), b.toLowerCase()];
+    return followedByDigits(x, y) || followedByDigits(y, x);
+}
+
+/** What a sequence's preview needs: the pattern and numbers as typed, and the saved ones. */
+export interface PreviewInput {
+    /** The pattern as typed, trimmed. */
+    pattern: string;
+    savedPattern: string;
+    today: string;
+    digits: number;
+    nextNumber: number;
+    /** The next number differs from the saved one. */
+    numberChanged: boolean;
+    /** The saved pattern's next number today. */
+    savedNextNumber: number;
+    /** A check beyond the pattern and numbers refuses them (another type's prefix, a number going back). */
+    refused?: boolean;
+}
+
+/**
+ * "Next: P2600042" for the saved prefix (or a typed next number); "Format: XYZ2600001" while the
+ * pattern fills in another prefix, whose counter the page doesn't know until it's saved; a dash
+ * while something typed is refused, so it never shows a number the server would refuse.
+ */
+export function numberPreview(input: PreviewInput): string {
+    const { pattern, savedPattern, today, digits, nextNumber, numberChanged, savedNextNumber, refused } = input;
+    if (refused || checkPrefixPattern(pattern) || checkDigits(digits)) return '—';
+    if (numberChanged && checkNextNumber(nextNumber)) return '—';
+    if (numberChanged) return `Next: ${previewNumber(pattern, today, nextNumber, digits)}`;
+    if (sameSeries(pattern, savedPattern, today)) {
+        return `Next: ${previewNumber(pattern, today, savedNextNumber, digits)}`;
+    }
+    return `Format: ${previewNumber(pattern, today, 1, digits)}`;
 }

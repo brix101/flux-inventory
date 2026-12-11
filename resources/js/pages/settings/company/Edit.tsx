@@ -6,6 +6,7 @@ import { HistoryPanel } from '@/components/history-panel';
 import { RecordHeader } from '@/components/record/record-header';
 import { RECORD_CARD, RECORD_CARD_HEADER, RecordPage } from '@/components/record/record-page';
 import { EnterSubmits, SaveActions, UnsavedBadge } from '@/components/record/save-actions';
+import { DocumentNumbersCard } from '@/components/settings/document-numbers-card';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
@@ -14,28 +15,37 @@ import { useRecordSave } from '@/hooks/use-record-save';
 import { useSaveShortcut } from '@/hooks/use-save-shortcut';
 import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
 import { AppLayout } from '@/layouts/app-layout';
+import {
+    changedDocumentRows,
+    documentRows,
+    keepRowEdits,
+    type DocumentRowData,
+    type DocumentRows,
+} from '@/lib/document-numbers';
 import { keepEdits, submitPart, type SaveResult } from '@/lib/record-save';
 import {
+    asNumber,
     checkDigits,
     checkNextNumber,
     checkPrefixPattern,
     fieldHint,
     fillPrefix,
     NEXT_NUMBER_MAX,
+    numberPreview,
     PADDING_DIGITS,
     PREFIX_PATTERN_MAX_CHARS,
-    previewNumber,
     sameSeries,
     wholeNumber,
 } from '@/lib/sku-format';
 import type { Company, HistoryEntry } from '@/types';
-import type { ProductNumbering } from '@/types/settings';
+import type { DocumentNumbering, ProductNumbering } from '@/types/settings';
 
 interface Props {
     company: Company;
     /** The company's local date (`2026-06-01`), which the previews fill in. */
     today: string;
     products: ProductNumbering;
+    documentNumbers: DocumentNumbering[];
     history?: HistoryEntry[];
 }
 
@@ -44,19 +54,24 @@ interface SettingsData {
     sku_prefix: string;
     sku_padding: string;
     next_sku_number: string;
+    document_numbers: DocumentRows;
 }
 
-function settingsData({ products }: Props): SettingsData {
+function settingsData({ products, documentNumbers }: Props): SettingsData {
     return {
         sku_prefix: products.skuPrefix,
         sku_padding: String(products.skuPadding),
         next_sku_number: String(products.nextSkuNumber),
+        document_numbers: documentRows(documentNumbers),
     };
 }
 
-/** What Save sends: every card's fields, the next number only when changed (the server keeps it otherwise). */
+/**
+ * What Save sends: the Products card's fields, its next number only when changed (the server keeps
+ * it otherwise), and only the changed document number rows with only their changed fields.
+ */
 function request(data: SettingsData, baseline: SettingsData) {
-    const asNumber = (value: string) => (Number.isNaN(wholeNumber(value)) ? value : wholeNumber(value));
+    const documentNumbers = changedDocumentRows(data.document_numbers, baseline.document_numbers);
 
     return {
         sku_prefix: data.sku_prefix,
@@ -64,7 +79,17 @@ function request(data: SettingsData, baseline: SettingsData) {
         ...(data.next_sku_number !== baseline.next_sku_number && {
             next_sku_number: data.next_sku_number.trim() === '' ? null : asNumber(data.next_sku_number),
         }),
+        ...(documentNumbers && { document_numbers: documentNumbers }),
     };
+}
+
+/** The Products card differs from what was loaded or last saved. */
+function productsChanged(data: SettingsData, baseline: SettingsData): boolean {
+    return (
+        data.sku_prefix !== baseline.sku_prefix ||
+        data.sku_padding !== baseline.sku_padding ||
+        data.next_sku_number !== baseline.next_sku_number
+    );
 }
 
 export default function CompanySettings(props: Props) {
@@ -76,7 +101,7 @@ export default function CompanySettings(props: Props) {
 }
 
 function CompanySettingsRecord(props: Props) {
-    const { company, history, products } = props;
+    const { company, history, products, documentNumbers, today } = props;
     const can = useCan();
     const confirm = useConfirm();
     const editable = can('settings:edit');
@@ -107,12 +132,19 @@ function CompanySettingsRecord(props: Props) {
         });
         return submitPart((options) => form.put(`/${company.code}/settings/company`, options), {
             preserveScroll: true,
-            // The next number is the new prefix's now: take the server's values for every field
-            // not touched while it saved.
+            // The next numbers are the new prefixes' now: take the server's values for every field
+            // (each document row's too) not touched while it saved.
             onSuccess: (page) => {
-                if (!('products' in page.props)) return;
+                if (!('products' in page.props) || !('documentNumbers' in page.props)) return;
                 const saved = settingsData(page.props as unknown as Props);
-                form.setData((current) => keepEdits(current, sent, saved));
+                form.setData((current) => ({
+                    ...keepEdits(current, sent, saved),
+                    document_numbers: keepRowEdits(
+                        current.document_numbers,
+                        sent.document_numbers,
+                        saved.document_numbers,
+                    ),
+                }));
                 form.setDefaults(saved);
                 baseline.current = saved;
             },
@@ -123,6 +155,15 @@ function CompanySettingsRecord(props: Props) {
     const save = () => void record.save();
     useUnsavedChanges(record.dirty);
     useSaveShortcut(save, record.dirty && !record.running);
+
+    const setDocumentField = (code: string, field: keyof DocumentRowData, value: string) =>
+        form.setData((data) => ({
+            ...data,
+            document_numbers: {
+                ...data.document_numbers,
+                [code]: { ...data.document_numbers[code], [field]: value },
+            },
+        }));
 
     const submit = (event: React.FormEvent) => {
         event.preventDefault();
@@ -154,6 +195,18 @@ function CompanySettingsRecord(props: Props) {
             <form onSubmit={submit} className="contents">
                 <fieldset disabled={!editable || record.running} className="contents">
                     <ProductsCard {...props} form={form} baseline={baseline.current} editable={editable} />
+                    <DocumentNumbersCard
+                        numberings={documentNumbers}
+                        today={today}
+                        rows={form.data.document_numbers}
+                        baseline={baseline.current.document_numbers}
+                        errors={form.errors as Record<string, string | undefined>}
+                        editable={editable}
+                        dirty={
+                            changedDocumentRows(form.data.document_numbers, baseline.current.document_numbers) !== null
+                        }
+                        onChange={setDocumentField}
+                    />
                     <EnterSubmits />
                 </fieldset>
             </form>
@@ -208,7 +261,7 @@ function ProductsCard({ products, today, form, baseline, editable }: ProductsCar
     const pattern = data.sku_prefix.trim();
     const digits = wholeNumber(data.sku_padding);
     const nextNumber = wholeNumber(data.next_sku_number);
-    const hint = (field: keyof SettingsData, check: () => string | null) =>
+    const hint = (field: 'sku_prefix' | 'sku_padding' | 'next_sku_number', check: () => string | null) =>
         fieldHint(errors[field], data[field] !== baseline[field], check);
     const prefixError = hint('sku_prefix', () => checkPrefixPattern(pattern));
     const digitsError = hint('sku_padding', () => checkDigits(digits));
@@ -219,7 +272,7 @@ function ProductsCard({ products, today, form, baseline, editable }: ProductsCar
             <CardHeader className={RECORD_CARD_HEADER}>
                 <CardTitle className="flex flex-wrap items-center gap-2">
                     Products
-                    <UnsavedBadge show={form.isDirty} />
+                    <UnsavedBadge show={productsChanged(data, baseline)} />
                 </CardTitle>
                 <CardDescription>Every new product gets the next SKU when it's created.</CardDescription>
             </CardHeader>
@@ -231,6 +284,7 @@ function ProductsCard({ products, today, form, baseline, editable }: ProductsCar
                         value={data.sku_prefix}
                         onChange={(event) => form.setData('sku_prefix', event.target.value)}
                         aria-invalid={!!prefixError || undefined}
+                        aria-describedby={prefixError ? 'sku_prefix_error' : undefined}
                         maxLength={PREFIX_PATTERN_MAX_CHARS}
                         placeholder={products.defaultSkuPrefix}
                         autoComplete="off"
@@ -257,7 +311,7 @@ function ProductsCard({ products, today, form, baseline, editable }: ProductsCar
                         The count restarts whenever the filled-in prefix changes, so <code>{'{yy}'}</code> restarts it
                         each year.
                     </FieldDescription>
-                    <FieldError>{prefixError}</FieldError>
+                    <FieldError id="sku_prefix_error">{prefixError}</FieldError>
                 </Field>
                 <Field data-invalid={!!digitsError}>
                     <FieldLabel htmlFor="sku_padding">Digits</FieldLabel>
@@ -271,12 +325,13 @@ function ProductsCard({ products, today, form, baseline, editable }: ProductsCar
                         value={data.sku_padding}
                         onChange={(event) => form.setData('sku_padding', event.target.value)}
                         aria-invalid={!!digitsError || undefined}
+                        aria-describedby={digitsError ? 'sku_padding_error' : undefined}
                         required
                     />
                     <FieldDescription>
                         {PADDING_DIGITS.min} to {PADDING_DIGITS.max}; a number outgrowing them gets more.
                     </FieldDescription>
-                    <FieldError>{digitsError}</FieldError>
+                    <FieldError id="sku_padding_error">{digitsError}</FieldError>
                 </Field>
                 <Field data-invalid={!!nextError}>
                     <FieldLabel htmlFor="next_sku_number">Next number</FieldLabel>
@@ -290,56 +345,35 @@ function ProductsCard({ products, today, form, baseline, editable }: ProductsCar
                         value={data.next_sku_number}
                         onChange={(event) => form.setData('next_sku_number', event.target.value)}
                         aria-invalid={!!nextError || undefined}
+                        aria-describedby={nextError ? 'next_sku_number_error' : undefined}
                         required
                     />
                     <FieldDescription>
                         Above the highest existing SKU of this prefix
                         {checkPrefixPattern(pattern) === null && ` (${fillPrefix(pattern, today)})`}.
                     </FieldDescription>
-                    <FieldError>{nextError}</FieldError>
+                    <FieldError id="next_sku_number_error">{nextError}</FieldError>
                 </Field>
                 <Field>
                     <FieldLabel htmlFor="sku_preview">Preview</FieldLabel>
                     <output id="sku_preview" className="flex h-8 items-center font-mono font-medium tabular-nums">
-                        {preview(
-                            products,
-                            today,
-                            { ...data, sku_prefix: pattern },
-                            baseline,
-                            digits,
-                            nextNumber,
-                            editable,
-                        )}
+                        {editable
+                            ? numberPreview({
+                                  pattern,
+                                  savedPattern: products.skuPrefix,
+                                  today,
+                                  digits,
+                                  nextNumber,
+                                  numberChanged: data.next_sku_number !== baseline.next_sku_number,
+                                  savedNextNumber: products.nextSkuNumber,
+                              })
+                            : `Next: ${products.nextSku}`}
                     </output>
                 </Field>
                 <SharingNote products={products} today={today} />
             </CardContent>
         </Card>
     );
-}
-
-/**
- * "Next: P2600042" for the saved prefix (or a typed next number); "Format: XYZ2600001" while the
- * pattern fills in another prefix, whose counter the page doesn't know until it's saved.
- */
-function preview(
-    products: ProductNumbering,
-    today: string,
-    data: SettingsData,
-    baseline: SettingsData,
-    digits: number,
-    nextNumber: number,
-    editable: boolean,
-): string {
-    if (!editable) return `Next: ${products.nextSku}`;
-    if (checkPrefixPattern(data.sku_prefix) || checkDigits(digits)) return '—';
-    const numberChanged = data.next_sku_number !== baseline.next_sku_number;
-    if (numberChanged && checkNextNumber(nextNumber)) return '—';
-    if (numberChanged) return `Next: ${previewNumber(data.sku_prefix, today, nextNumber, digits)}`;
-    if (sameSeries(data.sku_prefix, products.skuPrefix, today)) {
-        return `Next: ${previewNumber(data.sku_prefix, today, products.nextSkuNumber, digits)}`;
-    }
-    return `Format: ${previewNumber(data.sku_prefix, today, 1, digits)}`;
 }
 
 /** Who else counts in the saved prefix's series. */

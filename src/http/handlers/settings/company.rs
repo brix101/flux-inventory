@@ -1,11 +1,14 @@
 //! Settings → Company: the company's own settings, one card each. Name, code, currency and
-//! timezone are shown, not edited here. The Products card holds the SKU sequence (Sprint 13).
+//! timezone are shown, not edited here. The Products card holds the SKU sequence, the Document
+//! numbers card each document type's sequence (Sprint 13).
+
+use std::collections::BTreeMap;
 
 use laravel::auth::Authenticated;
 use laravel::inertia::{self, Page, props};
 use laravel::model::update;
 use laravel::prelude::*;
-use laravel::validation::{Field, InvalidInput, RuleError, Sometimes, ValidatesRequest, ValidationRule};
+use laravel::validation::{Field, InputValue, InvalidInput, RuleError, Sometimes, ValidatesRequest, ValidationRule};
 use serde::Serialize;
 
 use crate::access::Permission;
@@ -36,6 +39,56 @@ pub struct CompanySettingsForm {
         invalid = "Pick a number from 1 to 999,999,999.",
     )]
     next_sku_number: Sometimes<i64>,
+    // Document numbers card: only the changed rows, keyed by code, each with only its changed
+    // fields. `bail` stops at a bad key, so no error is ever keyed by a code the client made up.
+    #[validate(bail, DocumentCodes, invalid = "Unknown document type.")]
+    document_numbers: Option<BTreeMap<String, DocumentNumberRow>>,
+}
+
+/// A changed row of the Document numbers card; fields left out stay as they are. A `label` or
+/// anything else sent is ignored.
+#[laravel::input]
+pub struct DocumentNumberRow {
+    #[validate(
+        required.message("Enter a prefix."),
+        PrefixPattern,
+        invalid = "Use capital letters, digits, - / . _ and {year}, {yy}, {month}.",
+    )]
+    prefix: Sometimes<String>,
+    #[validate(
+        required.message("Pick from 1 to 10 digits."),
+        min_value(1).message("Pick from 1 to 10 digits."),
+        max_value(10).message("Pick from 1 to 10 digits."),
+        invalid = "Pick from 1 to 10 digits.",
+    )]
+    padding: Sometimes<i16>,
+    #[validate(
+        required.message("Enter the next number."),
+        min_value(1).message("Pick a number from 1 to 999,999,999."),
+        max_value(999_999_999).message("Pick a number from 1 to 999,999,999."),
+        invalid = "Pick a number from 1 to 999,999,999.",
+    )]
+    next_number: Sometimes<i64>,
+}
+
+/// The Document numbers map: an object of registered codes (`numbering::DOCUMENT_TYPES`), at most
+/// one row per type. The message never repeats a key the client sent.
+pub struct DocumentCodes;
+
+impl ValidationRule for DocumentCodes {
+    async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
+        let rows = match field.value {
+            None | Some(InputValue::Null) => return Ok(()),
+            Some(InputValue::Object(rows)) => rows,
+            Some(_) => return Err(field.reject("Unknown document type.")),
+        };
+        if rows.len() > numbering::DOCUMENT_TYPES.len()
+            || rows.keys().any(|code| numbering::document_type(code).is_none())
+        {
+            return Err(field.reject("Unknown document type."));
+        }
+        Ok(())
+    }
 }
 
 const DIGITS_MESSAGE: &str = "Pick from 1 to 10 digits.";
@@ -102,6 +155,7 @@ pub async fn edit(user: Authenticated<User>, company: Company) -> laravel::Resul
             .map(|other| other.name)
             .collect(),
     };
+    let document_numbers = numbering::document_numberings(&company).await?;
     let company_id = company.id;
 
     Ok(inertia::render(
@@ -115,6 +169,7 @@ pub async fn edit(user: Authenticated<User>, company: Company) -> laravel::Resul
             // The company's local date, which the patterns' previews fill in.
             "today" => numbering::company_today(&company).to_string(),
             "products" => products,
+            "documentNumbers" => document_numbers,
             "company" => company,
         },
     ))
@@ -129,6 +184,8 @@ pub async fn update(
         .await?;
     let mut errors = InvalidInput::new();
     let next_sku_number = check_products(&form, &mut errors);
+    let document_numbers = document_number_changes(&form);
+    numbering::check_document_number_changes(&document_numbers, &mut errors);
     if !errors.is_empty() {
         return Err(errors.into());
     }
@@ -141,7 +198,20 @@ pub async fn update(
             .filter(Company::id.eq(company_id))
             .first_or_fail()
             .await?;
-        save_products(&mut company, &form, next_sku_number).await
+        // Both cards' database checks run even when the first refuses, so one Save shows every
+        // problem; any refusal rolls the whole save back.
+        let mut errors = InvalidInput::new();
+        collect_invalid(save_products(&mut company, &form, next_sku_number).await, &mut errors)?;
+        if !document_numbers.is_empty() {
+            collect_invalid(
+                numbering::save_document_numbers(&company, &document_numbers).await,
+                &mut errors,
+            )?;
+        }
+        if !errors.is_empty() {
+            return Err(errors.into());
+        }
+        Ok(())
     })
     .await?;
 
@@ -165,6 +235,37 @@ fn check_products(form: &CompanySettingsForm, errors: &mut InvalidInput) -> Opti
         errors.add("next_sku_number", NEXT_NUMBER_MESSAGE);
     }
     number
+}
+
+/// Moves a refused save's field errors into `errors`; any other error is returned as it is.
+fn collect_invalid(result: laravel::Result<()>, errors: &mut InvalidInput) -> laravel::Result<()> {
+    let Err(error) = result else {
+        return Ok(());
+    };
+    let Some(invalid) = error.downcast_ref::<InvalidInput>() else {
+        return Err(error);
+    };
+    for (field, messages) in invalid.errors() {
+        for message in messages {
+            errors.add(field.clone(), message.clone());
+        }
+    }
+    Ok(())
+}
+
+/// The Document numbers card's changed rows, as the engine takes them (codes already checked
+/// against the registry by `DocumentCodes`).
+fn document_number_changes(form: &CompanySettingsForm) -> Vec<numbering::DocumentNumberChange> {
+    form.document_numbers
+        .iter()
+        .flatten()
+        .map(|(code, row)| numbering::DocumentNumberChange {
+            code: code.clone(),
+            prefix: row.prefix.present().cloned(),
+            padding: row.padding.present().copied(),
+            next_number: row.next_number.present().copied(),
+        })
+        .collect()
 }
 
 /// Saves the Products card on the locked company: the pattern and digits, then the next number
