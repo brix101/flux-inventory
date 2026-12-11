@@ -10,25 +10,27 @@ interface Props {
     /** Some card the user may edit has changes. */
     dirty: boolean;
     running: boolean;
+    /** Another step on the page runs (an approval step, Cancel): both buttons wait, without the spinner. */
+    waiting?: boolean;
     onSave: () => void;
     onDiscard: () => void;
 }
 
 /** The record header's Save and Discard (Create on a new record), for `useRecordSave`. */
-export function SaveActions({ isNew, dirty, running, onSave, onDiscard }: Props) {
+export function SaveActions({ isNew, dirty, running, waiting = false, onSave, onDiscard }: Props) {
     const shortcut = useShortcutLabel();
     const label = isNew ? 'Create' : 'Save';
 
     return (
         <>
             {!isNew && dirty && (
-                <Button type="button" variant="ghost" disabled={running} onClick={onDiscard}>
+                <Button type="button" variant="ghost" disabled={running || waiting} onClick={onDiscard}>
                     Discard
                 </Button>
             )}
             <Button
                 type="button"
-                disabled={running || (!isNew && !dirty)}
+                disabled={running || waiting || (!isNew && !dirty)}
                 aria-busy={running}
                 aria-keyshortcuts="Control+S Meta+S"
                 title={`${label} (${shortcut})`}

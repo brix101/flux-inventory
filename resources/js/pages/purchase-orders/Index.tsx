@@ -9,6 +9,7 @@ import { ListPage } from '@/components/list/list-page';
 import { ListToolbar } from '@/components/list/list-toolbar';
 import { PageNumbers } from '@/components/list/pagination';
 import { Button } from '@/components/ui/button';
+import { useCan } from '@/hooks/use-can';
 import { formatDate } from '@/lib/history';
 import { nextSort, recordUrl, visitList } from '@/lib/list-query';
 import { formatMoney } from '@/lib/money';
@@ -61,6 +62,7 @@ export default function PurchaseOrdersIndex({
     productFilter,
     canCreate,
 }: Props) {
+    const can = useCan();
     const path = `/${company.code}/purchase-orders`;
     const sort = filters.sort ?? '-created';
     const change = useCallback(
@@ -131,7 +133,17 @@ export default function PurchaseOrdersIndex({
             ? [{ type: 'select' as const, key: 'product', label: 'Product', options: [productFilter] }]
             : []),
         { type: 'select', key: 'to_approve', label: 'To approve', options: [{ value: '1', label: 'Yes' }] },
-        { type: 'select', key: 'waiting_for_me', label: 'Waiting for me', options: [{ value: '1', label: 'Yes' }] },
+        // Only for approvers; kept while it's on (a shared link), so its chip can be cleared.
+        ...(can('purchase-orders:approve') || filters.waiting_for_me
+            ? [
+                  {
+                      type: 'select' as const,
+                      key: 'waiting_for_me',
+                      label: 'Waiting for me',
+                      options: [{ value: '1', label: 'Yes' }],
+                  },
+              ]
+            : []),
     ];
     const filtering = Boolean(
         filters.search ||

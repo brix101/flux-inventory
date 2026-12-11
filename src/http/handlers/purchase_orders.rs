@@ -11,6 +11,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use laravel::auth::Authenticated;
+use laravel::db::Json;
 use laravel::http::Method;
 use laravel::inertia::{self, Page, props};
 use laravel::model::{create, update};
@@ -308,7 +309,7 @@ pub async fn store(
             untaxed_total: checked.totals.untaxed_total.clone(),
             total: checked.totals.total.clone(),
             created_by: Some(user.id),
-            lines_changed_by: Some(user.id),
+            editor_ids: Json(vec![user.id]),
         })
         .await?;
         write_lines(&order, checked, Vec::new()).await?;
@@ -410,18 +411,17 @@ pub async fn update(
         lock_supplier(&company, supplier_id, Some(order.supplier_id)).await?;
         let existing = lines_of(order.id).await?;
         let checked = check_lines(&company, supplier_id, Some(order.supplier_id), lines, &existing).await?;
-        let lines_changed_by = if supplier_id != order.supplier_id || checked.changes(&existing) {
-            Some(user.id)
-        } else {
-            order.lines_changed_by
-        };
+        let mut editor_ids = order.editor_ids.0.clone();
+        if (supplier_id != order.supplier_id || checked.changes(&existing)) && !editor_ids.contains(&user.id) {
+            editor_ids.push(user.id);
+        }
         update!(order {
             supplier_id: supplier_id,
             expected_date: form.expected_date,
             notes: form.notes.as_deref(),
             untaxed_total: checked.totals.untaxed_total.clone(),
             total: checked.totals.total.clone(),
-            lines_changed_by: lines_changed_by,
+            editor_ids: Json(editor_ids),
         })
         .await?;
         write_lines(&order, checked, existing).await?;

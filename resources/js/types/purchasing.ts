@@ -44,23 +44,6 @@ export interface LineDefaults {
     leadTimeDays: number | null;
 }
 
-/** One PO line as the page shows it. */
-export interface PurchaseOrderLine {
-    id: number;
-    position: number;
-    productId: number;
-    productName: string;
-    description: string;
-    supplierCode: string | null;
-    quantity: string;
-    unitId: number;
-    unitName: string;
-    unitPrice: string;
-    /** Calculated by the server. */
-    lineTotal: string;
-    receivedQuantity: string;
-}
-
 /**
  * A line as the form sends it: no totals (the server ignores any). `id` is null for a new line;
  * an id from another PO is refused.
@@ -98,26 +81,6 @@ export interface Approval {
     decidedAt: string | null;
     /** The refusal's reason, shown on the draft until it's requested again. */
     decisionNote: string | null;
-}
-
-/** A purchase order as its page shows it. */
-export interface PurchaseOrderDetail {
-    id: number;
-    number: string;
-    supplier: { id: number; name: string };
-    state: PoState;
-    expectedDate: string | null;
-    notes: string | null;
-    untaxedTotal: string;
-    total: string;
-    createdBy: string | null;
-    createdAt: string;
-    approvedAt: string | null;
-    cancelledBy: string | null;
-    cancelledAt: string | null;
-    cancelReason: string | null;
-    lines: PurchaseOrderLine[];
-    approval: Approval | null;
 }
 
 /** The live totals preview (`POST /{company}/purchase-orders/totals`): the same calculation as Save. */
@@ -191,6 +154,10 @@ export interface ApprovalBarData {
     canWithdraw: boolean;
     /** Why the viewer can't approve the draft at once, in their words. */
     reasons: ApprovalReason[];
+    /** Why the draft can't go for approval yet ("Add a line first."), for those who could take a step. */
+    notReady: string | null;
+    /** The document's version the page shows, sent with Approve or Request approval (`version`). */
+    version: string;
 }
 
 /** Someone Request approval may pick (`GET /{company}/approvers`). */

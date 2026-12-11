@@ -178,11 +178,12 @@ pub fn routes(route: &mut Router) {
                     "/purchase-orders/{purchase_order}/cancellation",
                     purchase_order_cancellations::store,
                 );
-                route.post("/purchase-orders/{purchase_order}/draft", purchase_order_drafts::store);
-                // Approve at once or request (`POST`), decide (`PUT`), withdraw (`DELETE`).
+                // Approve at once or request (`POST`), decide (`PUT`), withdraw (`DELETE`), and Back
+                // to draft: one count per user.
                 route
                     .middleware(Throttle::per_minute(30).bucket("po-approvals"))
                     .group(|route| {
+                        route.post("/purchase-orders/{purchase_order}/draft", purchase_order_drafts::store);
                         route.post(
                             "/purchase-orders/{purchase_order}/approval",
                             purchase_order_approvals::store,

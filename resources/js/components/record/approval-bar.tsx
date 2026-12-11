@@ -27,8 +27,12 @@ interface Props {
     /** "purchase order". */
     noun: string;
     bar: ApprovalBarData;
-    /** While the page has unsaved edits or is saving: every step waits. */
-    disabled?: boolean;
+    /** The page has unsaved edits: every step waits, and the bar says why. */
+    dirty?: boolean;
+    /** The page is saving, or another step on it runs (Cancel, Back to draft): every step waits. */
+    running?: boolean;
+    /** Told when a step starts and ends, so the page's Save, Ctrl/⌘+S and menu wait for it. */
+    onRunningChange?: (running: boolean) => void;
 }
 
 /**
@@ -36,8 +40,22 @@ interface Props {
  * Approve or Request approval on a draft, Approve and Refuse on a waiting one, Withdraw for the
  * requester (or an editor). A refused draft shows the reason until approval is requested again.
  * Shows nothing when there is nothing to say or do.
+ *
+ * Each step sends what the page showed (the document's `version`, or the open request's
+ * `approval_id`), so one taken on a stale page is refused ("... changed since you opened it.
+ * Reload.") instead of acting on something the user hasn't seen.
  */
-export function ApprovalBar({ type, id, url, label, noun, bar, disabled = false }: Props) {
+export function ApprovalBar({
+    type,
+    id,
+    url,
+    label,
+    noun,
+    bar,
+    dirty = false,
+    running = false,
+    onRunningChange,
+}: Props) {
     const company = useCompany();
     const confirm = useConfirm();
     const [requesting, setRequesting] = useState(false);
@@ -48,19 +66,26 @@ export function ApprovalBar({ type, id, url, label, noun, bar, disabled = false 
     const refused = approval?.state === 'refused';
     const headline = approvalHeadline(approval, bar.requestedByMe);
     const offersDraftStep = !open && (bar.canApprove || bar.canRequest);
+    const offersStep = offersDraftStep || (open && (bar.canDecide || bar.canWithdraw));
+    const notReady = !open && !offersDraftStep ? bar.notReady : null;
 
-    if (!headline && !offersDraftStep) {
+    if (!headline && !offersDraftStep && !notReady) {
         return null;
     }
 
-    const visit = (method: 'post' | 'put' | 'delete', data: Record<string, string> = {}) => {
-        if (busy || disabled) return;
-        setBusy(true);
+    const stepRunning = (next: boolean) => {
+        setBusy(next);
+        onRunningChange?.(next);
+    };
+
+    const visit = (method: 'post' | 'put' | 'delete', data: Record<string, string | number>) => {
+        if (busy || dirty || running) return;
         router.visit(url, {
             method,
             data,
             preserveScroll: true,
             errorBag: 'approval',
+            onStart: () => stepRunning(true),
             onHttpException: (response) => {
                 toast.error(approvalError(response.status));
                 return false;
@@ -72,7 +97,7 @@ export function ApprovalBar({ type, id, url, label, noun, bar, disabled = false 
             onError: (errors) => {
                 if (errors.approval) toast.error(errors.approval);
             },
-            onFinish: () => setBusy(false),
+            onFinish: () => stepRunning(false),
         });
     };
 
@@ -82,10 +107,10 @@ export function ApprovalBar({ type, id, url, label, noun, bar, disabled = false 
             description: `${label} goes back to draft, and the approvers’ notifications are cleared.`,
             confirmLabel: 'Withdraw',
         });
-        if (confirmed) visit('delete');
+        if (confirmed && approval) visit('delete', { approval_id: approval.id });
     };
 
-    const locked = busy || disabled;
+    const locked = busy || dirty || running;
     const reasons = approval && (open || refused) ? approvalReasonsLine(approval) : '';
 
     return (
@@ -122,6 +147,8 @@ export function ApprovalBar({ type, id, url, label, noun, bar, disabled = false 
                             </p>
                         )}
                     </>
+                ) : notReady ? (
+                    <p className="text-muted-foreground">{notReady}</p>
                 ) : bar.reasons.length > 0 ? (
                     <p className="text-muted-foreground">
                         Needs approval: {bar.reasons.map((reason) => reason.text).join(' · ')}
@@ -129,6 +156,8 @@ export function ApprovalBar({ type, id, url, label, noun, bar, disabled = false 
                 ) : (
                     bar.canApprove && <p className="text-muted-foreground">You can approve this {noun}.</p>
                 )}
+                {headline && notReady && <p className="text-muted-foreground">{notReady}</p>}
+                {dirty && offersStep && <p className="text-muted-foreground">Save or discard your changes first</p>}
             </div>
 
             <div className="flex shrink-0 flex-wrap gap-2">
@@ -142,13 +171,16 @@ export function ApprovalBar({ type, id, url, label, noun, bar, disabled = false 
                         <Button variant="outline" disabled={locked} onClick={() => setRefusing(true)}>
                             Refuse
                         </Button>
-                        <Button disabled={locked} onClick={() => visit('put', { decision: 'approve' })}>
+                        <Button
+                            disabled={locked}
+                            onClick={() => approval && visit('put', { decision: 'approve', approval_id: approval.id })}
+                        >
                             Approve
                         </Button>
                     </>
                 )}
                 {!open && bar.canApprove && (
-                    <Button disabled={locked} onClick={() => visit('post')}>
+                    <Button disabled={locked} onClick={() => visit('post', { version: bar.version })}>
                         Approve
                     </Button>
                 )}
@@ -166,16 +198,22 @@ export function ApprovalBar({ type, id, url, label, noun, bar, disabled = false 
                 label={label}
                 noun={noun}
                 reasons={bar.reasons}
+                version={bar.version}
                 open={requesting}
                 onOpenChange={setRequesting}
+                onRunningChange={stepRunning}
             />
-            <RefuseDialog
-                url={url}
-                label={label}
-                requester={approval?.requestedBy ?? null}
-                open={refusing}
-                onOpenChange={setRefusing}
-            />
+            {open && (
+                <RefuseDialog
+                    url={url}
+                    label={label}
+                    approvalId={approval.id}
+                    requester={approval.requestedBy}
+                    open={refusing}
+                    onOpenChange={setRefusing}
+                    onRunningChange={stepRunning}
+                />
+            )}
         </section>
     );
 }

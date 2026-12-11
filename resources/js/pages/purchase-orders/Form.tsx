@@ -1,6 +1,6 @@
-import { useForm } from '@inertiajs/react';
+import { router, useForm } from '@inertiajs/react';
 import { BanIcon, LockIcon, Undo2Icon, UserCheckIcon } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import { useConfirm } from '@/components/confirm-dialog';
@@ -11,7 +11,7 @@ import { LinesTable, useTotalsPreview } from '@/components/purchasing/lines-tabl
 import { ApprovalBar } from '@/components/record/approval-bar';
 import { AskToCheckDialog } from '@/components/record/ask-to-check-dialog';
 import { RecordHeader } from '@/components/record/record-header';
-import { confirmThenToggle, RecordMenu, type RecordMenuItem } from '@/components/record/record-menu';
+import { RecordMenu, type RecordMenuItem } from '@/components/record/record-menu';
 import { RecordPager, useBackToList } from '@/components/record/record-pager';
 import { RECORD_CARD, RECORD_CARD_HEADER, RecordPage } from '@/components/record/record-page';
 import { EnterSubmits, SaveActions, UnsavedBadge } from '@/components/record/save-actions';
@@ -35,6 +35,7 @@ import { useRecordSave } from '@/hooks/use-record-save';
 import { useSaveShortcut } from '@/hooks/use-save-shortcut';
 import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
 import { AppLayout } from '@/layouts/app-layout';
+import { approvalError } from '@/lib/approvals';
 import { formatDate, formatDateTime } from '@/lib/history';
 import { draftOf, linesPayload, withSupplierChanged, type LineDraft } from '@/lib/purchase-lines';
 import { submitPart, type SaveResult } from '@/lib/record-save';
@@ -139,6 +140,8 @@ function PurchaseOrderRecord(props: Props & { base: string; title: string }) {
     const [asking, setAsking] = useState(false);
     const [cancelling, setCancelling] = useState(false);
     const [cancelRunning, setCancelRunning] = useState(false);
+    const [approvalRunning, setApprovalRunning] = useState(false);
+    const [draftRunning, setDraftRunning] = useState(false);
     const form = useForm<OrderData>(formData(order));
     const errors = form.errors as Partial<Record<string, string>>;
 
@@ -193,12 +196,31 @@ function PurchaseOrderRecord(props: Props & { base: string; title: string }) {
         });
     };
 
+    // The server sent a newer PO without a state change (an approval step refused as stale, someone
+    // else's save): with no edits here, show it, so the next step acts on what is on screen.
+    const version = approval?.version;
+    const shownVersion = useRef(version);
+    useEffect(() => {
+        if (version === shownVersion.current) return;
+        shownVersion.current = version;
+        if (!form.isDirty && !form.processing) {
+            const next = formData(order);
+            form.setData(next);
+            form.setDefaults(next);
+        }
+    }, [version, order, form]);
+
     const record = useRecordSave([
         { form, editable: linesEditable || headerEditable, always: !order, save: saveOrder },
     ]);
-    const save = () => void record.save();
+    // A step besides Save (an approval step, Back to draft, Cancel): Save, the fields and the menu wait.
+    const stepRunning = cancelRunning || approvalRunning || draftRunning;
+    const busy = record.running || stepRunning;
+    const save = () => {
+        if (!stepRunning) void record.save();
+    };
     useUnsavedChanges(record.dirty);
-    useSaveShortcut(save, record.dirty && !record.running && !cancelRunning);
+    useSaveShortcut(save, record.dirty && !busy);
 
     const submit = (event: React.FormEvent) => {
         event.preventDefault();
@@ -240,12 +262,33 @@ function PurchaseOrderRecord(props: Props & { base: string; title: string }) {
                             icon: Undo2Icon,
                             disabled: record.dirty,
                             hint: record.dirty ? 'Save or discard your changes first' : undefined,
-                            onSelect: confirmThenToggle(confirm, `${base}/${order.id}/draft`, true, {
-                                title: `Set ${order.number} back to draft?`,
-                                description:
-                                    'Its supplier and lines can change again, and it needs approving again before it’s ordered.',
-                                confirmLabel: 'Back to draft',
-                            }),
+                            onSelect: async () => {
+                                const confirmed = await confirm({
+                                    title: `Set ${order.number} back to draft?`,
+                                    description:
+                                        'Its supplier and lines can change again, and it needs approving again before it’s ordered.',
+                                    confirmLabel: 'Back to draft',
+                                });
+                                if (!confirmed) return;
+                                router.post(
+                                    `${base}/${order.id}/draft`,
+                                    {},
+                                    {
+                                        preserveScroll: true,
+                                        onStart: () => setDraftRunning(true),
+                                        onFinish: () => setDraftRunning(false),
+                                        onHttpException: (response) => {
+                                            toast.error(approvalError(response.status));
+                                            return false;
+                                        },
+                                        onNetworkError: () => {
+                                            toast.error(approvalError(0));
+                                            return false;
+                                        },
+                                        onError: (errors) => toast.error(Object.values(errors)[0]),
+                                    },
+                                );
+                            },
                         },
                     ]
                   : []),
@@ -281,11 +324,12 @@ function PurchaseOrderRecord(props: Props & { base: string; title: string }) {
                                     isNew={!order}
                                     dirty={record.dirty}
                                     running={record.running}
+                                    waiting={stepRunning}
                                     onSave={save}
                                     onDiscard={record.discard}
                                 />
                             )}
-                            {order && <RecordMenu disabled={record.running} items={menuItems} />}
+                            {order && <RecordMenu disabled={busy} items={menuItems} />}
                             {order && (
                                 <AskToCheckDialog
                                     type="purchase_order"
@@ -323,7 +367,8 @@ function PurchaseOrderRecord(props: Props & { base: string; title: string }) {
                 )
             }
         >
-            {order && approval && (
+            {/* A cancelled PO has moved on: no approval bar (a received one keeps "Approved by"). */}
+            {order && approval && state !== 'cancelled' && (
                 <ApprovalBar
                     type="purchase_order"
                     id={order.id}
@@ -331,7 +376,9 @@ function PurchaseOrderRecord(props: Props & { base: string; title: string }) {
                     label={order.number}
                     noun="purchase order"
                     bar={approval}
-                    disabled={record.dirty || record.running || cancelRunning}
+                    dirty={record.dirty}
+                    running={record.running || cancelRunning || draftRunning}
+                    onRunningChange={setApprovalRunning}
                 />
             )}
             {topErrors.length > 0 && (
@@ -359,7 +406,7 @@ function PurchaseOrderRecord(props: Props & { base: string; title: string }) {
                     </div>
                 </CardHeader>
                 <form onSubmit={submit}>
-                    <fieldset disabled={record.running} className="contents">
+                    <fieldset disabled={busy} className="contents">
                         <CardContent className="@container flex flex-col gap-4">
                             {/* With facts (a saved PO) the fields stack on the left and the facts sit on the right. */}
                             <div
@@ -387,7 +434,7 @@ function PurchaseOrderRecord(props: Props & { base: string; title: string }) {
                                                 }))
                                             }
                                             placeholder="Search suppliers"
-                                            disabled={!linesEditable || record.running}
+                                            disabled={!linesEditable || busy}
                                             invalid={!!errors.supplier_id}
                                         />
                                         <FieldError>{errors.supplier_id}</FieldError>
@@ -417,7 +464,7 @@ function PurchaseOrderRecord(props: Props & { base: string; title: string }) {
                         <EnterSubmits />
                     </fieldset>
                 </form>
-                <fieldset disabled={record.running} className="contents">
+                <fieldset disabled={busy} className="contents">
                     <LinesTable
                         lines={form.data.lines}
                         onChange={(update) => form.setData((data) => ({ ...data, lines: update(data.lines) }))}
@@ -425,7 +472,7 @@ function PurchaseOrderRecord(props: Props & { base: string; title: string }) {
                         productSearchUrl={`/${company.code}/products/search`}
                         fillIn={fillIn}
                         editable={linesEditable}
-                        disabled={record.running}
+                        disabled={busy}
                         addBlockedBy={form.data.supplier_id === null ? 'Pick the supplier first' : null}
                         currency={company.currency}
                         lineTotals={lineTotals}

@@ -393,6 +393,7 @@ async fn a_request_notifies_only_eligible_approvers_here(_app: Application) -> l
             Request {
                 note: Some("  Urgent: stock runs out Friday  ".into()),
                 approver_id: None,
+                ..Request::default()
             },
         )
         .await?,
@@ -432,7 +433,7 @@ async fn a_request_notifies_only_eligible_approvers_here(_app: Application) -> l
     );
 
     // Ben decides: Dana hears, and Ana's request is marked read.
-    approvals::approve::<PurchaseOrder>(&ben, &s.alpha, order.id).await?;
+    approvals::approve::<PurchaseOrder>(&ben, &s.alpha, order.id, None).await?;
     assert!(requests_for(&ana).await.iter().all(|n| n.read_at.is_some()));
     let decided: Vec<_> = notifications_of(&dana)
         .await?
@@ -461,7 +462,7 @@ async fn a_request_notifies_only_eligible_approvers_here(_app: Application) -> l
     );
 
     // Approving it again is refused.
-    let (field, message) = refusal(approvals::approve::<PurchaseOrder>(&ana, &s.alpha, order.id).await);
+    let (field, message) = refusal(approvals::approve::<PurchaseOrder>(&ana, &s.alpha, order.id, None).await);
     assert_eq!(field, "approval");
     assert_eq!(message, "This purchase order isn't waiting for approval.");
     let (field, _) = refusal(submit(&ana, &s.alpha, &order).await);
@@ -483,6 +484,7 @@ async fn a_chosen_approver_is_the_only_one_notified(_app: Application) -> larave
     let pick = |approver_id| Request {
         note: None,
         approver_id: Some(approver_id),
+        ..Request::default()
     };
 
     // Someone who can't approve it, or isn't in Alpha, is refused.
@@ -500,7 +502,7 @@ async fn a_chosen_approver_is_the_only_one_notified(_app: Application) -> larave
     assert!(requests_for(&ana).await.is_empty());
     assert_eq!(approval_of(&order).await.approver_id, Some(ben.id));
     // Another eligible approver may still decide.
-    approvals::approve::<PurchaseOrder>(&ana, &s.alpha, order.id).await?;
+    approvals::approve::<PurchaseOrder>(&ana, &s.alpha, order.id, None).await?;
     assert_eq!(reload(&order).await.state, PoState::Approved);
     assert!(requests_for(&ben).await.iter().all(|n| n.read_at.is_some()));
     Ok(())
@@ -541,18 +543,18 @@ async fn the_requester_and_creator_cannot_decide_their_own(_app: Application) ->
     let order = order_of(&s.alpha, &acme, &bolt, &dana, "60000").await;
     requested(submit(&other_user, &s.alpha, &order).await?);
     assert_eq!(
-        status(approvals::approve::<PurchaseOrder>(&other_user, &s.alpha, order.id).await),
+        status(approvals::approve::<PurchaseOrder>(&other_user, &s.alpha, order.id, None).await),
         403
     );
     assert_eq!(
-        status(approvals::approve::<PurchaseOrder>(&dana, &s.alpha, order.id).await),
+        status(approvals::approve::<PurchaseOrder>(&dana, &s.alpha, order.id, None).await),
         403
     );
     assert_eq!(
-        status(approvals::refuse::<PurchaseOrder>(&dana, &s.alpha, order.id, "No").await),
+        status(approvals::refuse::<PurchaseOrder>(&dana, &s.alpha, order.id, None, "No").await),
         403
     );
-    approvals::approve::<PurchaseOrder>(&ana, &s.alpha, order.id).await?;
+    approvals::approve::<PurchaseOrder>(&ana, &s.alpha, order.id, None).await?;
     Ok(())
 }
 
@@ -569,18 +571,19 @@ async fn refusing_needs_a_reason_and_sends_it_back_to_draft(_app: Application) -
     requested(submit(&dana, &s.alpha, &order).await?);
 
     for blank in ["", "   ", "\u{200B}"] {
-        let (field, message) = refusal(approvals::refuse::<PurchaseOrder>(&ana, &s.alpha, order.id, blank).await);
+        let (field, message) = refusal(approvals::refuse::<PurchaseOrder>(&ana, &s.alpha, order.id, None, blank).await);
         assert_eq!((field.as_str(), message.as_str()), ("decision_note", "Give a reason."));
     }
-    let (field, _) = refusal(approvals::refuse::<PurchaseOrder>(&ana, &s.alpha, order.id, "Price \u{202E}high").await);
+    let (field, _) =
+        refusal(approvals::refuse::<PurchaseOrder>(&ana, &s.alpha, order.id, None, "Price \u{202E}high").await);
     assert_eq!(field, "decision_note");
     let (field, message) =
-        refusal(approvals::refuse::<PurchaseOrder>(&ana, &s.alpha, order.id, &"x".repeat(501)).await);
+        refusal(approvals::refuse::<PurchaseOrder>(&ana, &s.alpha, order.id, None, &"x".repeat(501)).await);
     assert_eq!(message, "The reason may have at most 500 characters.");
     assert_eq!(field, "decision_note");
     assert_eq!(reload(&order).await.state, PoState::ToApprove);
 
-    approvals::refuse::<PurchaseOrder>(&ana, &s.alpha, order.id, " Price too high ").await?;
+    approvals::refuse::<PurchaseOrder>(&ana, &s.alpha, order.id, None, " Price too high ").await?;
     let order = reload(&order).await;
     assert_eq!(order.state, PoState::Draft);
     let approval = approval_of(&order).await;
@@ -629,11 +632,11 @@ async fn withdrawing_takes_it_back_to_draft(_app: Application) -> laravel::Resul
     let looker = member_in(&s.alpha, "Lo Oker", "looker@approvals.test", &[]).await?;
     add_to(&viewer, &looker).await?;
     assert_eq!(
-        status(approvals::withdraw::<PurchaseOrder>(&looker, &s.alpha, order.id).await),
+        status(approvals::withdraw::<PurchaseOrder>(&looker, &s.alpha, order.id, None).await),
         403
     );
 
-    approvals::withdraw::<PurchaseOrder>(&dana, &s.alpha, order.id).await?;
+    approvals::withdraw::<PurchaseOrder>(&dana, &s.alpha, order.id, None).await?;
     let order = reload(&order).await;
     assert_eq!(order.state, PoState::Draft);
     let approval = approval_of(&order).await;
@@ -655,13 +658,13 @@ async fn withdrawing_takes_it_back_to_draft(_app: Application) -> laravel::Resul
             .event,
         "po.approval_withdrawn"
     );
-    let (field, _) = refusal(approvals::withdraw::<PurchaseOrder>(&dana, &s.alpha, order.id).await);
+    let (field, _) = refusal(approvals::withdraw::<PurchaseOrder>(&dana, &s.alpha, order.id, None).await);
     assert_eq!(field, "approval");
 
     // Someone with edit may withdraw another's request.
     requested(submit(&dana, &s.alpha, &order).await?);
     let editor = member_in(&s.alpha, "Ed Itor", "editor@approvals.test", &["purchase_user"]).await?;
-    approvals::withdraw::<PurchaseOrder>(&editor, &s.alpha, order.id).await?;
+    approvals::withdraw::<PurchaseOrder>(&editor, &s.alpha, order.id, None).await?;
     Ok(())
 }
 
@@ -678,7 +681,7 @@ async fn closed_purchase_orders_take_no_approval_steps(_app: Application) -> lar
     set_po_state(&cancelled, PoState::Cancelled).await?;
     let (field, _) = refusal(submit(&ana, &s.alpha, &cancelled).await);
     assert_eq!(field, "approval");
-    let (field, _) = refusal(approvals::approve::<PurchaseOrder>(&ana, &s.alpha, cancelled.id).await);
+    let (field, _) = refusal(approvals::approve::<PurchaseOrder>(&ana, &s.alpha, cancelled.id, None).await);
     assert_eq!(field, "approval");
     Ok(())
 }
@@ -724,11 +727,11 @@ async fn another_companys_po_is_never_reached(_app: Application) -> laravel::Res
 
     // From Alpha, Beta's PO is not found.
     assert_eq!(
-        status(approvals::approve::<PurchaseOrder>(&ana, &s.alpha, beta_order.id).await),
+        status(approvals::approve::<PurchaseOrder>(&ana, &s.alpha, beta_order.id, None).await),
         404
     );
     assert_eq!(
-        status(approvals::withdraw::<PurchaseOrder>(&ana, &s.alpha, beta_order.id).await),
+        status(approvals::withdraw::<PurchaseOrder>(&ana, &s.alpha, beta_order.id, None).await),
         404
     );
     assert_eq!(
@@ -740,7 +743,7 @@ async fn another_companys_po_is_never_reached(_app: Application) -> laravel::Res
     join(&s.beta, &dana).await?;
     put_in_groups(&s.beta, &dana, &["inventory_user"]).await?;
     assert_eq!(
-        status(approvals::approve::<PurchaseOrder>(&dana, &s.beta, beta_order.id).await),
+        status(approvals::approve::<PurchaseOrder>(&dana, &s.beta, beta_order.id, None).await),
         403
     );
     assert_eq!(reload(&beta_order).await.state, PoState::ToApprove);
@@ -808,7 +811,7 @@ async fn approval_lines_are_redacted_without_view_but_keep_the_decision(_app: Ap
     } = setup().await?;
     let order = order_of(&s.alpha, &acme, &bolt, &dana, "75000").await;
     requested(submit(&dana, &s.alpha, &order).await?);
-    approvals::refuse::<PurchaseOrder>(&ana, &s.alpha, order.id, "Price too high").await?;
+    approvals::refuse::<PurchaseOrder>(&ana, &s.alpha, order.id, None, "Price too high").await?;
 
     let shown = notifications::lines(&dana, notifications_of(&dana).await?).await?;
     let line = serde_json::to_value(&shown[0]).unwrap();

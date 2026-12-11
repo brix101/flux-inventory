@@ -24,15 +24,20 @@ interface Props {
     url: string;
     /** The document's number, such as "PO2600012". */
     label: string;
+    /** The open request the page shows: a stale page (withdrawn and asked again since) is refused. */
+    approvalId: number;
     /** Who asked, for the description; `null` when the account is gone. */
     requester: string | null;
     open: boolean;
     onOpenChange: (open: boolean) => void;
+    /** Told when the refusal starts and ends, so the page waits for it. */
+    onRunningChange?: (running: boolean) => void;
 }
 
 interface RefuseData {
     decision: 'refuse';
     decision_note: string;
+    approval_id: number;
 }
 
 /**
@@ -60,10 +65,12 @@ export function RefuseDialog({ open, onOpenChange, ...props }: Props) {
 function RefuseForm({
     url,
     label,
+    approvalId,
     requester,
+    onRunningChange,
     onClose,
 }: Omit<Props, 'open' | 'onOpenChange'> & { onClose: () => void }) {
-    const form = useForm<RefuseData>({ decision: 'refuse', decision_note: '' });
+    const form = useForm<RefuseData>({ decision: 'refuse', decision_note: '', approval_id: approvalId });
     const length = approvalNoteLength(form.data.decision_note);
     const tooLong = length > APPROVAL_NOTE_MAX_CHARS;
     const blank = length === 0;
@@ -81,6 +88,8 @@ function RefuseForm({
         form.put(url, {
             preserveScroll: true,
             errorBag: 'approval',
+            onStart: () => onRunningChange?.(true),
+            onFinish: () => onRunningChange?.(false),
             onHttpException: (response) => refuse(approvalError(response.status)),
             onNetworkError: () => refuse(approvalError(0)),
             onError: (errors) => {

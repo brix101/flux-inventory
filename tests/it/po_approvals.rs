@@ -8,6 +8,7 @@ use crate::support::{
     supplier, two_companies,
 };
 use app::access::{self, Permission};
+use app::approvals::Approvable;
 use app::audit;
 use app::models::{
     Approval, ApprovalState, Group, GroupUser, NotificationKind, Partner, PoState, Product, PurchaseOrder,
@@ -115,6 +116,16 @@ async fn approval_of(order: &PurchaseOrder) -> Approval {
         .expect("the approval")
 }
 
+/// What the PO page sends with Approve or Request approval: the approval bar's version of the PO.
+async fn version(order: &PurchaseOrder) -> (&'static str, String) {
+    ("version", Approvable::version(&reload(order).await))
+}
+
+/// What the PO page sends with Approve, Refuse or Withdraw: the open request it showed (0: none).
+async fn seen(order: &PurchaseOrder) -> (&'static str, String) {
+    ("approval_id", reload(order).await.approval_id.unwrap_or(0).to_string())
+}
+
 /// The approval bar's props on the PO page, as `user` sees it.
 async fn bar(app: &Application, user: &User, order: &PurchaseOrder) -> Value {
     let response = app.get(page_url(order)).acting_as(user).await;
@@ -143,14 +154,15 @@ fn changed(entry: &app::models::AuditLog, field: &str) -> (Option<String>, Optio
     (change.old.clone(), change.new.clone())
 }
 
-/// Request approval as `user`, from the PO page.
+/// Request approval as `user`, from the PO page: it must wait (not approved at once).
 async fn request(app: &Application, user: &User, order: &PurchaseOrder) {
     app.post(approval_url("alpha", order))
         .acting_as(user)
         .from(&page_url(order))
-        .form([("note", "Urgent".to_owned())])
+        .form([version(order).await, ("note", "Urgent".to_owned())])
         .await
         .assert_redirect();
+    assert_eq!(reload(order).await.state, PoState::ToApprove, "the request waits");
 }
 
 // --- Request approval and approve at once ------------------------------------------------------
@@ -163,7 +175,11 @@ async fn request_approval_over_the_limit_waits_and_notifies_the_approvers(app: A
     app.post(approval_url("alpha", &order))
         .acting_as(&w.dana)
         .from(&page_url(&order))
-        .form([("note", "  Urgent  ".to_owned()), ("approver_id", String::new())])
+        .form([
+            version(&order).await,
+            ("note", "  Urgent  ".to_owned()),
+            ("approver_id", String::new()),
+        ])
         .follow_redirects()
         .await
         .assert_ok()
@@ -226,6 +242,7 @@ async fn approve_at_once_within_the_limit(app: Application) -> laravel::Result<(
         .acting_as(&w.dana)
         .from(&page_url(&anas))
         .follow_redirects()
+        .form([version(&anas).await])
         .await
         .assert_ok()
         .assert_inertia()
@@ -267,7 +284,7 @@ async fn approving_a_waiting_po_notifies_the_requester(app: Application) -> lara
     app.put(approval_url("alpha", &order))
         .acting_as(&w.ana)
         .from(&page_url(&order))
-        .form([("decision", "approve".to_owned())])
+        .form([seen(&order).await, ("decision", "approve".to_owned())])
         .follow_redirects()
         .await
         .assert_ok()
@@ -296,7 +313,11 @@ async fn refusing_needs_a_reason_and_shows_it_on_the_draft(app: Application) -> 
     app.put(approval_url("alpha", &order))
         .acting_as(&w.ana)
         .from(&page_url(&order))
-        .form([("decision", "refuse".to_owned()), ("decision_note", "   ".to_owned())])
+        .form([
+            seen(&order).await,
+            ("decision", "refuse".to_owned()),
+            ("decision_note", "   ".to_owned()),
+        ])
         .await
         .assert_invalid_in("approval", &["decision_note"]);
     assert_eq!(reload(&order).await.state, PoState::ToApprove);
@@ -305,6 +326,7 @@ async fn refusing_needs_a_reason_and_shows_it_on_the_draft(app: Application) -> 
         .acting_as(&w.ana)
         .from(&page_url(&order))
         .form([
+            seen(&order).await,
             ("decision", "refuse".to_owned()),
             ("decision_note", "Price too high".to_owned()),
         ])
@@ -329,7 +351,7 @@ async fn refusing_needs_a_reason_and_shows_it_on_the_draft(app: Application) -> 
     app.put(approval_url("alpha", &order))
         .acting_as(&w.ana)
         .from(&page_url(&order))
-        .form([("decision", "maybe".to_owned())])
+        .form([seen(&order).await, ("decision", "maybe".to_owned())])
         .await
         .assert_invalid_in("approval", &["decision"]);
 
@@ -346,6 +368,7 @@ async fn the_requester_withdraws_and_the_po_is_a_plain_draft(app: Application) -
         .acting_as(&w.dana)
         .from(&page_url(&order))
         .follow_redirects()
+        .form([seen(&order).await])
         .await
         .assert_ok()
         .assert_inertia()
@@ -373,6 +396,7 @@ async fn each_step_refuses_a_po_that_isnt_where_it_applies(app: Application) -> 
     app.post(approval_url("alpha", &empty))
         .acting_as(&w.ana)
         .from(&page_url(&empty))
+        .form([version(&empty).await])
         .await
         .assert_invalid_in("approval", &["approval"]);
     assert_eq!(reload(&empty).await.state, PoState::Draft);
@@ -380,24 +404,27 @@ async fn each_step_refuses_a_po_that_isnt_where_it_applies(app: Application) -> 
     app.put(approval_url("alpha", &draft))
         .acting_as(&w.ana)
         .from(&page_url(&draft))
-        .form([("decision", "approve".to_owned())])
+        .form([seen(&draft).await, ("decision", "approve".to_owned())])
         .await
         .assert_invalid_in("approval", &["approval"]);
     app.delete(approval_url("alpha", &draft))
         .acting_as(&w.ana)
         .from(&page_url(&draft))
+        .form([seen(&draft).await])
         .await
         .assert_invalid_in("approval", &["approval"]);
     // Asking again once approved.
     app.post(approval_url("alpha", &draft))
         .acting_as(&w.ana)
         .from(&page_url(&draft))
+        .form([version(&draft).await])
         .await
         .assert_redirect();
     assert_eq!(reload(&draft).await.state, PoState::Approved);
     app.post(approval_url("alpha", &draft))
         .acting_as(&w.ana)
         .from(&page_url(&draft))
+        .form([version(&draft).await])
         .await
         .assert_invalid_in("approval", &["approval"]);
     assert_eq!(reload(&draft).await.state, PoState::Approved);
@@ -407,7 +434,7 @@ async fn each_step_refuses_a_po_that_isnt_where_it_applies(app: Application) -> 
     app.post(approval_url("alpha", &big))
         .acting_as(&w.dana)
         .from(&page_url(&big))
-        .form([("approver_id", w.vic.id.to_string())])
+        .form([version(&big).await, ("approver_id", w.vic.id.to_string())])
         .await
         .assert_invalid_in("approval", &["approver_id"]);
     assert_eq!(reload(&big).await.state, PoState::Draft);
@@ -424,12 +451,18 @@ async fn another_companys_po_is_out_of_reach(app: Application) -> laravel::Resul
 
     // Through Alpha's URL the PO isn't Alpha's: 404.
     for response in [
-        app.post(approval_url("alpha", &beta_po)).acting_as(&w.ana).await,
+        app.post(approval_url("alpha", &beta_po))
+            .acting_as(&w.ana)
+            .form([version(&beta_po).await])
+            .await,
         app.put(approval_url("alpha", &beta_po))
             .acting_as(&w.ana)
-            .form([("decision", "approve".to_owned())])
+            .form([seen(&beta_po).await, ("decision", "approve".to_owned())])
             .await,
-        app.delete(approval_url("alpha", &beta_po)).acting_as(&w.ana).await,
+        app.delete(approval_url("alpha", &beta_po))
+            .acting_as(&w.ana)
+            .form([seen(&beta_po).await])
+            .await,
         app.post(format!("/alpha/purchase-orders/{}/draft", beta_po.id))
             .acting_as(&w.ana)
             .await,
@@ -438,8 +471,14 @@ async fn another_companys_po_is_out_of_reach(app: Application) -> laravel::Resul
     }
     // Through Beta's URL Ana isn't a member.
     for response in [
-        app.post(approval_url("beta", &beta_po)).acting_as(&w.ana).await,
-        app.delete(approval_url("beta", &beta_po)).acting_as(&w.ana).await,
+        app.post(approval_url("beta", &beta_po))
+            .acting_as(&w.ana)
+            .form([version(&beta_po).await])
+            .await,
+        app.delete(approval_url("beta", &beta_po))
+            .acting_as(&w.ana)
+            .form([seen(&beta_po).await])
+            .await,
         app.post(format!("/beta/purchase-orders/{}/draft", beta_po.id))
             .acting_as(&w.ana)
             .await,
@@ -469,15 +508,17 @@ async fn a_viewer_can_take_no_step(app: Application) -> laravel::Result<()> {
 
     app.post(approval_url("alpha", &draft))
         .acting_as(&w.vic)
+        .form([version(&draft).await])
         .await
         .assert_forbidden();
     app.put(approval_url("alpha", &waiting))
         .acting_as(&w.vic)
-        .form([("decision", "approve".to_owned())])
+        .form([seen(&waiting).await, ("decision", "approve".to_owned())])
         .await
         .assert_forbidden();
     app.delete(approval_url("alpha", &waiting))
         .acting_as(&w.vic)
+        .form([seen(&waiting).await])
         .await
         .assert_forbidden();
     assert_eq!(reload(&draft).await.state, PoState::Draft);
@@ -498,15 +539,17 @@ async fn a_member_without_view_is_refused_before_the_form_is_read(app: Applicati
 
     app.post(approval_url("alpha", &draft))
         .acting_as(&outsider)
+        .form([version(&draft).await])
         .await
         .assert_forbidden();
     app.put(approval_url("alpha", &draft))
         .acting_as(&outsider)
-        .form([("decision", "nonsense".to_owned())])
+        .form([seen(&draft).await, ("decision", "nonsense".to_owned())])
         .await
         .assert_forbidden();
     app.delete(approval_url("alpha", &draft))
         .acting_as(&outsider)
+        .form([seen(&draft).await])
         .await
         .assert_forbidden();
 
@@ -522,12 +565,16 @@ async fn deciding_needs_a_covering_limit_and_not_your_own(app: Application) -> l
     request(&app, &dana2, &anas).await;
     app.put(approval_url("alpha", &anas))
         .acting_as(&w.dana)
-        .form([("decision", "approve".to_owned())])
+        .form([seen(&anas).await, ("decision", "approve".to_owned())])
         .await
         .assert_forbidden();
     app.put(approval_url("alpha", &anas))
         .acting_as(&w.dana)
-        .form([("decision", "refuse".to_owned()), ("decision_note", "No".to_owned())])
+        .form([
+            seen(&anas).await,
+            ("decision", "refuse".to_owned()),
+            ("decision_note", "No".to_owned()),
+        ])
         .await
         .assert_forbidden();
     assert_eq!(reload(&anas).await.state, PoState::ToApprove);
@@ -536,6 +583,7 @@ async fn deciding_needs_a_covering_limit_and_not_your_own(app: Application) -> l
     app.delete(approval_url("alpha", &anas))
         .acting_as(&w.dana)
         .from(&page_url(&anas))
+        .form([seen(&anas).await])
         .await
         .assert_redirect();
     assert_eq!(reload(&anas).await.state, PoState::Draft);
@@ -553,18 +601,21 @@ async fn the_thirty_first_step_in_a_minute_is_refused(app: Application) -> larav
         app.post(approval_url("alpha", &empty))
             .acting_as(&w.ana)
             .from(&page_url(&empty))
+            .form([version(&empty).await])
             .await
             .assert_invalid_in("approval", &["approval"]);
     }
     app.delete(approval_url("alpha", &empty))
         .acting_as(&w.ana)
         .from(&page_url(&empty))
+        .form([seen(&empty).await])
         .await
         .assert_status(429);
     // Another user has their own count.
     app.post(approval_url("alpha", &empty))
         .acting_as(&w.dana)
         .from(&page_url(&empty))
+        .form([version(&empty).await])
         .await
         .assert_invalid_in("approval", &["approval"]);
 
@@ -580,7 +631,7 @@ async fn back_to_draft_clears_the_approval_and_needs_approving_again(app: Applic
     request(&app, &w.dana, &order).await;
     app.put(approval_url("alpha", &order))
         .acting_as(&w.ana)
-        .form([("decision", "approve".to_owned())])
+        .form([seen(&order).await, ("decision", "approve".to_owned())])
         .await
         .assert_redirect();
     let approved = reload(&order).await;
@@ -646,6 +697,7 @@ async fn back_to_draft_only_from_approved_with_nothing_received(app: Application
     let received = w.po(&w.ana, "100").await;
     app.post(approval_url("alpha", &received))
         .acting_as(&w.ana)
+        .form([version(&received).await])
         .await
         .assert_redirect();
     let mut line = PurchaseOrderLine::query()
@@ -670,6 +722,7 @@ async fn back_to_draft_only_from_approved_with_nothing_received(app: Application
     let approved = w.po(&w.ana, "100").await;
     app.post(approval_url("alpha", &approved))
         .acting_as(&w.ana)
+        .form([version(&approved).await])
         .await
         .assert_redirect();
     app.post(url(&approved)).acting_as(&w.vic).await.assert_forbidden();
@@ -709,12 +762,13 @@ async fn cancelling_a_waiting_po_closes_its_request(app: Application) -> laravel
     app.put(approval_url("alpha", &order))
         .acting_as(&w.ana)
         .from(&page_url(&order))
-        .form([("decision", "approve".to_owned())])
+        .form([seen(&order).await, ("decision", "approve".to_owned())])
         .await
         .assert_invalid_in("approval", &["approval"]);
     app.delete(approval_url("alpha", &order))
         .acting_as(&w.dana)
         .from(&page_url(&order))
+        .form([seen(&order).await])
         .await
         .assert_invalid_in("approval", &["approval"]);
     assert_eq!(reload(&order).await.state, PoState::Cancelled);
@@ -742,6 +796,7 @@ async fn waiting_for_me_lists_what_the_user_could_decide(app: Application) -> la
     let beta_po = purchase_order(&w.s.beta, &w.acme, &bea2, vec![po_line(&w.bolt, "1", "999999")]).await?;
     app.post(approval_url("beta", &beta_po))
         .acting_as(&bea2)
+        .form([version(&beta_po).await])
         .await
         .assert_redirect();
     assert_eq!(reload(&beta_po).await.state, PoState::ToApprove);
@@ -767,7 +822,7 @@ async fn waiting_for_me_lists_what_the_user_could_decide(app: Application) -> la
     };
     let url = "/alpha/purchase-orders?waiting_for_me=1";
 
-    // Dana: only Ana's small one (the big one is over her limit, her own isn't hers to decide).
+    // Dana: only Rex's small one (the big one is over her limit, her own isn't hers to decide).
     assert_eq!(listed(&w.dana, url).await, numbers(&[&small]));
     // Ana: everything waiting in Alpha (no limit, approve-own), never the draft or Beta's.
     assert_eq!(listed(&w.ana, url).await, numbers(&[&small, &big, &danas]));
@@ -797,11 +852,336 @@ async fn waiting_for_me_lists_what_the_user_could_decide(app: Application) -> la
         purchase_order_list::describe(&w.s.alpha, &query).await?,
         "Waiting for me"
     );
-    let sheet = app::http::handlers::purchase_order_exports::sheet(&w.s.alpha, &query).await?;
+    let sheet = app::http::handlers::purchase_order_exports::sheet(&w.s.alpha, &query, None).await?;
     assert!(sheet.rows.is_empty());
     let waiting = purchase_order_list::waiting_for_me(&w.dana, &w.s.alpha, &query).await?;
-    let sheet = app::http::handlers::purchase_order_exports::sheet_of(&w.s.alpha, &query, waiting).await?;
+    let sheet = app::http::handlers::purchase_order_exports::sheet(&w.s.alpha, &query, waiting).await?;
     assert_eq!(sheet.rows.len(), 1);
+
+    Ok(())
+}
+
+// --- Review fixes (2026-12-11): every editor is "own", stale pages, Back to draft's throttle ------
+
+/// The PO page's Save with every line as saved, the first line's price set to `price` when given.
+async fn save_lines(app: &Application, user: &User, order: &PurchaseOrder, price: Option<&str>) {
+    let order = reload(order).await;
+    let lines: Vec<Value> = PurchaseOrderLine::query()
+        .filter(PurchaseOrderLine::purchase_order_id.eq(order.id))
+        .order_by(PurchaseOrderLine::position)
+        .get()
+        .await
+        .expect("lines")
+        .iter()
+        .enumerate()
+        .map(|(index, line)| {
+            json!({
+                "id": line.id,
+                "product_id": line.product_id,
+                "quantity": line.quantity.to_string(),
+                "unit_id": line.unit_id,
+                "unit_price": match (index, price) {
+                    (0, Some(price)) => price.to_owned(),
+                    _ => line.unit_price.to_string(),
+                },
+            })
+        })
+        .collect();
+    app.put(page_url(&order))
+        .acting_as(user)
+        .json(json!({ "supplier_id": order.supplier_id, "lines": lines }))
+        .await
+        .assert_redirect();
+}
+
+#[laravel::test]
+async fn everyone_who_changed_the_lines_since_the_last_approval_counts_as_own(app: Application) -> laravel::Result<()> {
+    let w = setup().await?;
+    let rex = requester(&w.s.alpha).await?;
+    let order = w.po(&rex, "10000").await;
+
+    // Dana approves Rex's PO at once: it isn't hers. Approving empties the editors.
+    app.post(approval_url("alpha", &order))
+        .acting_as(&w.dana)
+        .form([version(&order).await])
+        .await
+        .assert_redirect();
+    assert_eq!(reload(&order).await.state, PoState::Approved);
+    assert!(reload(&order).await.editor_ids.0.is_empty());
+
+    // Back to draft; Dana raises the price, then Ana changes it again after her.
+    app.post(format!("/alpha/purchase-orders/{}/draft", order.id))
+        .acting_as(&w.dana)
+        .json(json!({}))
+        .await
+        .assert_redirect();
+    save_lines(&app, &w.dana, &order, Some("12000")).await;
+    save_lines(&app, &w.ana, &order, Some("11000")).await;
+    assert_eq!(reload(&order).await.editor_ids.0, [w.dana.id, w.ana.id]);
+
+    // Dana is still among its editors: she can't approve it at once.
+    let for_dana = bar(&app, &w.dana, &order).await;
+    assert_eq!(for_dana["canApprove"], false);
+    assert_eq!(for_dana["canRequest"], true);
+    assert_eq!(for_dana["reasons"][0]["text"], "Your own purchase order");
+    request(&app, &w.dana, &order).await;
+    assert_eq!(bar(&app, &w.dana, &order).await["canDecide"], false);
+
+    // Ana (approve-own) decides it; the editors are empty again.
+    app.put(approval_url("alpha", &order))
+        .acting_as(&w.ana)
+        .form([seen(&order).await, ("decision", "approve".to_owned())])
+        .await
+        .assert_redirect();
+    let approved = reload(&order).await;
+    assert_eq!(approved.state, PoState::Approved);
+    assert!(approved.editor_ids.0.is_empty());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_step_taken_on_a_stale_page_is_refused(app: Application) -> laravel::Result<()> {
+    let w = setup().await?;
+    let stale = "This purchase order changed since you opened it. Reload.";
+    let rex = requester(&w.s.alpha).await?;
+
+    // Approve at once: the bar's version, then someone saves the PO before Dana clicks.
+    let order = w.po(&rex, "10000").await;
+    let shown = bar(&app, &w.dana, &order).await["version"].clone();
+    assert_eq!(shown.as_str(), Some(version(&order).await.1.as_str()));
+    save_lines(&app, &rex, &order, Some("49000")).await;
+    let before = entries(PurchaseOrder::RECORD_TYPE, order.id).await?.len();
+    app.post(approval_url("alpha", &order))
+        .acting_as(&w.dana)
+        .from(&page_url(&order))
+        .form([("version", shown.as_str().unwrap_or_default().to_owned())])
+        .await
+        .assert_invalid_in("approval", &["approval"]);
+    app.post(approval_url("alpha", &order))
+        .acting_as(&w.dana)
+        .json(json!({ "version": shown }))
+        .await
+        .assert_status(422)
+        .assert_json_path("errors.approval.0", stale);
+    let order = reload(&order).await;
+    assert_eq!(order.state, PoState::Draft);
+    assert!(order.approval_id.is_none());
+    assert_eq!(entries(PurchaseOrder::RECORD_TYPE, order.id).await?.len(), before);
+    // With the version shown now, it goes through.
+    app.post(approval_url("alpha", &order))
+        .acting_as(&w.dana)
+        .form([version(&order).await])
+        .await
+        .assert_redirect();
+    assert_eq!(reload(&order).await.state, PoState::Approved);
+
+    // Decide and withdraw: the page showed a request since withdrawn and asked again.
+    let waiting = w.po(&rex, "60000").await;
+    request(&app, &rex, &waiting).await;
+    let first = seen(&waiting).await;
+    app.delete(approval_url("alpha", &waiting))
+        .acting_as(&rex)
+        .form([first.clone()])
+        .await
+        .assert_redirect();
+    request(&app, &rex, &waiting).await;
+    let open = reload(&waiting).await.approval_id;
+    for response in [
+        app.put(approval_url("alpha", &waiting))
+            .acting_as(&w.ana)
+            .from(&page_url(&waiting))
+            .form([first.clone(), ("decision", "approve".to_owned())])
+            .await,
+        app.put(approval_url("alpha", &waiting))
+            .acting_as(&w.ana)
+            .from(&page_url(&waiting))
+            .form([
+                first.clone(),
+                ("decision", "refuse".to_owned()),
+                ("decision_note", "Too dear".to_owned()),
+            ])
+            .await,
+        app.delete(approval_url("alpha", &waiting))
+            .acting_as(&rex)
+            .from(&page_url(&waiting))
+            .form([first.clone()])
+            .await,
+    ] {
+        response.assert_invalid_in("approval", &["approval"]);
+    }
+    app.put(approval_url("alpha", &waiting))
+        .acting_as(&w.ana)
+        .json(json!({ "approval_id": open.map(|id| id - 1), "decision": "approve" }))
+        .await
+        .assert_status(422)
+        .assert_json_path("errors.approval.0", stale);
+    let still = reload(&waiting).await;
+    assert_eq!(still.state, PoState::ToApprove);
+    assert_eq!(still.approval_id, open);
+    assert_eq!(approval_of(&still).await.state, ApprovalState::Open);
+
+    // The open request the page showed: Ana approves it.
+    app.put(approval_url("alpha", &waiting))
+        .acting_as(&w.ana)
+        .form([seen(&waiting).await, ("decision", "approve".to_owned())])
+        .await
+        .assert_redirect();
+    assert_eq!(reload(&waiting).await.state, PoState::Approved);
+
+    // What the page shows is required.
+    let draft = w.po(&rex, "100").await;
+    app.post(approval_url("alpha", &draft))
+        .acting_as(&w.ana)
+        .from(&page_url(&draft))
+        .await
+        .assert_invalid_in("approval", &["version"]);
+    request(&app, &rex, &w.po(&rex, "60000").await).await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn back_to_draft_shares_the_approval_steps_throttle(app: Application) -> laravel::Result<()> {
+    let w = setup().await?;
+    let draft = w.po(&w.ana, "100").await;
+    let url = format!("/alpha/purchase-orders/{}/draft", draft.id);
+
+    app.freeze_time();
+    for _ in 0..30 {
+        app.post(&url)
+            .acting_as(&w.ana)
+            .json(json!({}))
+            .await
+            .assert_invalid(&["state"]);
+    }
+    app.post(&url)
+        .acting_as(&w.ana)
+        .json(json!({}))
+        .await
+        .assert_status(429);
+    app.post(approval_url("alpha", &draft))
+        .acting_as(&w.ana)
+        .form([version(&draft).await])
+        .await
+        .assert_status(429);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn notes_over_500_characters_are_refused_before_the_engine(app: Application) -> laravel::Result<()> {
+    let w = setup().await?;
+    let order = w.po(&w.dana, "60000").await;
+
+    app.post(approval_url("alpha", &order))
+        .acting_as(&w.dana)
+        .from(&page_url(&order))
+        .form([version(&order).await, ("note", "x".repeat(501))])
+        .await
+        .assert_invalid_in("approval", &["note"]);
+    assert_eq!(reload(&order).await.state, PoState::Draft);
+
+    request(&app, &w.dana, &order).await;
+    app.put(approval_url("alpha", &order))
+        .acting_as(&w.ana)
+        .from(&page_url(&order))
+        .form([
+            seen(&order).await,
+            ("decision", "refuse".to_owned()),
+            ("decision_note", "x".repeat(501)),
+        ])
+        .await
+        .assert_invalid_in("approval", &["decision_note"]);
+    assert_eq!(reload(&order).await.state, PoState::ToApprove);
+
+    // 500 is fine.
+    app.put(approval_url("alpha", &order))
+        .acting_as(&w.ana)
+        .form([
+            seen(&order).await,
+            ("decision", "refuse".to_owned()),
+            ("decision_note", "x".repeat(500)),
+        ])
+        .await
+        .assert_redirect();
+    assert_eq!(reload(&order).await.state, PoState::Draft);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_draft_without_lines_tells_who_could_act_to_add_one(app: Application) -> laravel::Result<()> {
+    let w = setup().await?;
+    let empty = purchase_order(&w.s.alpha, &w.acme, &w.dana, Vec::new()).await?;
+
+    let for_dana = bar(&app, &w.dana, &empty).await;
+    assert_eq!(for_dana["notReady"], "Add a line first.");
+    assert_eq!(for_dana["canApprove"], false);
+    assert_eq!(for_dana["canRequest"], false);
+    // A viewer can take no step, so isn't told.
+    assert_eq!(bar(&app, &w.vic, &empty).await["notReady"], Value::Null);
+    // With a line, nothing is missing.
+    let order = w.po(&w.dana, "100").await;
+    assert_eq!(bar(&app, &w.dana, &order).await["notReady"], Value::Null);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn approving_at_once_keeps_the_note_in_history(app: Application) -> laravel::Result<()> {
+    let w = setup().await?;
+    let order = w.po(&w.ana, "100").await;
+
+    app.post(approval_url("alpha", &order))
+        .acting_as(&w.ana)
+        .form([version(&order).await, ("note", "  Ordered by phone  ".to_owned())])
+        .await
+        .assert_redirect();
+    let approved = entry(&reload(&order).await, "po.approved").await;
+    assert_eq!(approved.user_id, Some(w.ana.id));
+    assert_eq!(changed(&approved, "Note"), (None, Some("Ordered by phone".to_owned())));
+    assert_eq!(changed(&approved, "State").1.as_deref(), Some("Approved"));
+
+    // Without a note there is no Note change.
+    let plain = w.po(&w.ana, "100").await;
+    app.post(approval_url("alpha", &plain))
+        .acting_as(&w.ana)
+        .form([version(&plain).await])
+        .await
+        .assert_redirect();
+    let entry = entry(&plain, "po.approved").await;
+    assert!(entry.changes.0.iter().all(|change| change.field != "Note"));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn withdrawing_without_the_right_is_403_whatever_the_state(app: Application) -> laravel::Result<()> {
+    let w = setup().await?;
+    let approved = w.po(&w.ana, "100").await;
+    app.post(approval_url("alpha", &approved))
+        .acting_as(&w.ana)
+        .form([version(&approved).await])
+        .await
+        .assert_redirect();
+    let draft = w.po(&w.ana, "100").await;
+
+    for order in [&approved, &draft] {
+        app.delete(approval_url("alpha", order))
+            .acting_as(&w.vic)
+            .from(&page_url(order))
+            .form([seen(order).await])
+            .await
+            .assert_forbidden();
+    }
+    // Someone who may withdraw still reads where it stands.
+    app.delete(approval_url("alpha", &approved))
+        .acting_as(&w.dana)
+        .from(&page_url(&approved))
+        .form([seen(&approved).await])
+        .await
+        .assert_invalid_in("approval", &["approval"]);
 
     Ok(())
 }

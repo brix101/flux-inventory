@@ -111,7 +111,7 @@ fn query(value: Value) -> PurchaseOrderListQuery {
 }
 
 async fn export_rows(company: &Company, value: Value) -> laravel::Result<Vec<Vec<Data>>> {
-    let sheet = purchase_order_exports::sheet(company, &query(value)).await?;
+    let sheet = purchase_order_exports::sheet(company, &query(value), None).await?;
     let bytes = export::workbook(&sheet, &export::timezone(company))?;
     Ok(read_sheet(&bytes))
 }
@@ -642,7 +642,7 @@ async fn export_cells_hold_numbers_dates_and_names_as_the_page_shows_them(app: A
     let plain = order(&t.s.alpha, &t.bolt_works, &t.s.alpha_user, &t.bolt, "7").await?;
     set_po_state(&plain, PoState::Cancelled).await?;
 
-    let sheet = purchase_order_exports::sheet(&t.s.alpha, &query(json!({ "sort": "created" }))).await?;
+    let sheet = purchase_order_exports::sheet(&t.s.alpha, &query(json!({ "sort": "created" })), None).await?;
     let bytes = export::workbook(&sheet, &export::timezone(&t.s.alpha))?;
     let rows = read_sheet(&bytes);
     assert_eq!(rows.len(), 3);

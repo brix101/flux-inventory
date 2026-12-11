@@ -4,7 +4,9 @@
 //! `approvals`; these handlers pass it only the route's company and PO id, and what the user typed.
 //!
 //! Every input is the named form `approval`, so a refusal ("Add a line first.") never mixes with
-//! the PO page's own form errors.
+//! the PO page's own form errors. Each also says what the page showed (the PO's version, or the
+//! open request's id), so a step taken on a stale page is refused instead of acting on a PO the
+//! user hasn't seen. The engine checks it under the PO's lock.
 
 use laravel::auth::Authenticated;
 use laravel::inertia;
@@ -15,27 +17,39 @@ use crate::access::Permission;
 use crate::approvals::{self, Submitted};
 use crate::models::{Company, CompanyPolicy, PurchaseOrder, User};
 
-/// Approve at once, or Request approval with an optional note and approver.
+/// Approve at once, or Request approval with an optional note and approver. `version` is the
+/// approval bar's (`approvals::Bar::version`). The note's length is checked again, trimmed, by the
+/// engine (`approvals::MAX_NOTE_CHARS`, 500).
 #[laravel::input]
 #[validate(form = "approval")]
 pub struct RequestForm {
+    #[validate(max_length(500))]
     note: Option<String>,
     approver_id: Option<i64>,
+    #[validate(required, max_length(64))]
+    version: String,
 }
 
 /// Approve or Refuse the open request; a refusal needs its reason (`decision_note`).
+/// `approval_id` is the open request the page showed.
 #[laravel::input]
 #[validate(form = "approval")]
 pub struct DecisionForm {
     #[validate(required, one_of("approve", "refuse"))]
     decision: String,
+    #[validate(max_length(500))]
     decision_note: Option<String>,
+    #[validate(required)]
+    approval_id: i64,
 }
 
-/// Withdraw sends nothing; the struct names the form its refusals come back in.
+/// Withdraw sends the open request the page showed.
 #[laravel::input]
 #[validate(form = "approval")]
-pub struct WithdrawalForm {}
+pub struct WithdrawalForm {
+    #[validate(required)]
+    approval_id: i64,
+}
 
 /// Someone who may not view this company's POs is refused before the form is read.
 async fn may_view(request: &Request) -> laravel::Result<bool> {
@@ -53,9 +67,18 @@ impl ValidatesRequest for RequestForm {
     }
 }
 
+/// Deciding needs approve on top of view, before the form is read.
 impl ValidatesRequest for DecisionForm {
     async fn authorize(request: &Request) -> laravel::Result<bool> {
-        may_view(request).await
+        if !may_view(request).await? {
+            return Ok(false);
+        }
+        let Some(user) = request.user::<User>().await? else {
+            return Ok(false);
+        };
+        let company: Company = request.model("company").await?;
+        user.can(CompanyPolicy::allows, (&company, &Permission::PurchaseOrdersApprove))
+            .await
     }
 }
 
@@ -86,6 +109,7 @@ pub async fn store(
     let request = approvals::Request {
         note: form.note,
         approver_id: form.approver_id,
+        version: Some(form.version),
     };
     let submitted = approvals::submit::<PurchaseOrder>(&user, &company, purchase_order.id, request).await?;
 
@@ -120,10 +144,10 @@ pub async fn update(
     let number = &purchase_order.number;
     let toast = if form.decision == "refuse" {
         let reason = form.decision_note.unwrap_or_default();
-        approvals::refuse::<PurchaseOrder>(&user, &company, purchase_order.id, &reason).await?;
+        approvals::refuse::<PurchaseOrder>(&user, &company, purchase_order.id, Some(form.approval_id), &reason).await?;
         format!("Purchase order {number} refused.")
     } else {
-        approvals::approve::<PurchaseOrder>(&user, &company, purchase_order.id).await?;
+        approvals::approve::<PurchaseOrder>(&user, &company, purchase_order.id, Some(form.approval_id)).await?;
         format!("Purchase order {number} approved.")
     };
     inertia::flash("toast", toast)?;
@@ -137,12 +161,12 @@ pub async fn destroy(
     user: Authenticated<User>,
     company: Company,
     purchase_order: PurchaseOrder,
-    Valid(_): Valid<WithdrawalForm>,
+    Valid(form): Valid<WithdrawalForm>,
 ) -> laravel::Result<Redirect> {
     user.authorize(CompanyPolicy::allows, (&company, &Permission::PurchaseOrdersView))
         .await?;
 
-    approvals::withdraw::<PurchaseOrder>(&user, &company, purchase_order.id).await?;
+    approvals::withdraw::<PurchaseOrder>(&user, &company, purchase_order.id, Some(form.approval_id)).await?;
     inertia::flash(
         "toast",
         format!("Approval request for {} withdrawn.", purchase_order.number),

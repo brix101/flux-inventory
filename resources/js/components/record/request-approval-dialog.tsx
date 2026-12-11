@@ -33,13 +33,18 @@ interface Props {
     noun: string;
     /** Why the viewer can't approve it themselves, in their words. */
     reasons: ApprovalReason[];
+    /** The document's version the page shows (`ApprovalBarData.version`): a stale page is refused. */
+    version: string;
     open: boolean;
     onOpenChange: (open: boolean) => void;
+    /** Told when the request starts and ends, so the page waits for it. */
+    onRunningChange?: (running: boolean) => void;
 }
 
 interface RequestData {
     note: string;
     approver_id: number | null;
+    version: string;
 }
 
 /**
@@ -107,12 +112,14 @@ function RequestForm({
     label,
     noun,
     reasons,
+    version,
+    onRunningChange,
     onClose,
 }: Omit<Props, 'open' | 'onOpenChange'> & { onClose: () => void }) {
     const company = useCompany();
     const { approvers, loading, failed } = useApprovers(approversUrl(company.code, type, id));
     const people = approvers.map((approver) => ({ value: approver.id, label: approver.name }));
-    const form = useForm<RequestData>({ note: '', approver_id: null });
+    const form = useForm<RequestData>({ note: '', approver_id: null, version });
     const length = approvalNoteLength(form.data.note);
     const tooLong = length > APPROVAL_NOTE_MAX_CHARS;
     const nobody = !loading && !failed && people.length === 0;
@@ -130,6 +137,8 @@ function RequestForm({
         form.post(url, {
             preserveScroll: true,
             errorBag: 'approval',
+            onStart: () => onRunningChange?.(true),
+            onFinish: () => onRunningChange?.(false),
             onHttpException: (response) => refuse(approvalError(response.status)),
             onNetworkError: () => refuse(approvalError(0)),
             onError: (errors) => {

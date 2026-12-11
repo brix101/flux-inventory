@@ -17,6 +17,7 @@ use app::models::{
     PoState, Product, PurchaseOrder, PurchaseOrderLine, User,
 };
 use app::notifications;
+use laravel::db::Json;
 use laravel::model::{create, update};
 use laravel::numeric::Decimal;
 use laravel::testing::prelude::*;
@@ -245,7 +246,7 @@ async fn exactly_the_limit_counts_in_the_eligible_list_and_waiting_for_me(_app: 
     assert!(waiting(&w.dana, &w.s.alpha).await.is_empty());
     assert_eq!(waiting(&w.ana, &w.s.alpha).await, vec![over.id]);
     assert_eq!(
-        status(approvals::approve::<PurchaseOrder>(&w.dana, &w.s.alpha, over.id).await),
+        status(approvals::approve::<PurchaseOrder>(&w.dana, &w.s.alpha, over.id, None).await),
         403
     );
     Ok(())
@@ -295,7 +296,7 @@ async fn an_implied_group_gives_its_limit(_app: Application) -> laravel::Result<
         Submitted::Approved
     ));
     requested(submit(&senior, &w.s.alpha, &more).await?);
-    approvals::approve::<PurchaseOrder>(&lead, &w.s.alpha, more.id).await?;
+    approvals::approve::<PurchaseOrder>(&lead, &w.s.alpha, more.id, None).await?;
     assert!(matches!(
         submit(&lead, &w.s.alpha, &big_one).await?,
         Submitted::Approved
@@ -317,11 +318,11 @@ async fn a_deny_override_keeps_an_approver_off_every_list(_app: Application) -> 
     let bar = approvals::bar(&boss, &w.s.alpha, &reload(&order).await).await?;
     assert!(!bar.can_decide);
     assert_eq!(
-        status(approvals::approve::<PurchaseOrder>(&boss, &w.s.alpha, order.id).await),
+        status(approvals::approve::<PurchaseOrder>(&boss, &w.s.alpha, order.id, None).await),
         403
     );
     assert_eq!(
-        status(approvals::refuse::<PurchaseOrder>(&boss, &w.s.alpha, order.id, "No").await),
+        status(approvals::refuse::<PurchaseOrder>(&boss, &w.s.alpha, order.id, None, "No").await),
         403
     );
     // Picking them is refused too.
@@ -334,6 +335,7 @@ async fn a_deny_override_keeps_an_approver_off_every_list(_app: Application) -> 
             Request {
                 note: None,
                 approver_id: Some(boss.id),
+                ..Request::default()
             },
         )
         .await,
@@ -368,10 +370,10 @@ async fn an_alpha_limit_never_applies_in_beta(_app: Application) -> laravel::Res
     // Within her Alpha limit, over her Beta one.
     assert_eq!(waiting(&w.dana, &w.s.beta).await, vec![small.id]);
     assert_eq!(
-        status(approvals::approve::<PurchaseOrder>(&w.dana, &w.s.beta, mid.id).await),
+        status(approvals::approve::<PurchaseOrder>(&w.dana, &w.s.beta, mid.id, None).await),
         403
     );
-    approvals::approve::<PurchaseOrder>(&w.dana, &w.s.beta, small.id).await?;
+    approvals::approve::<PurchaseOrder>(&w.dana, &w.s.beta, small.id, None).await?;
     // And Beta's waiting POs never show in her Alpha list.
     assert!(!waiting(&w.dana, &w.s.alpha).await.contains(&mid.id));
     Ok(())
@@ -414,7 +416,7 @@ async fn the_eligible_list_holds_only_this_companys_approvers_who_may_view(_app:
 
     // A member super admin may decide, and so may the creator's manager with approve-own.
     requested(submit(&w.rey, &w.s.alpha, &order).await?);
-    approvals::approve::<PurchaseOrder>(&member_admin, &w.s.alpha, order.id).await?;
+    approvals::approve::<PurchaseOrder>(&member_admin, &w.s.alpha, order.id, None).await?;
     Ok(())
 }
 
@@ -429,7 +431,7 @@ async fn approve_own_lets_the_creator_decide_someone_elses_request(_app: Applica
     );
     requested(submit(&w.rey, &w.s.alpha, &order).await?);
     assert_eq!(waiting(&w.ana, &w.s.alpha).await, vec![order.id]);
-    approvals::approve::<PurchaseOrder>(&w.ana, &w.s.alpha, order.id).await?;
+    approvals::approve::<PurchaseOrder>(&w.ana, &w.s.alpha, order.id, None).await?;
 
     // Dana created one and Rey asks: Dana (no approve-own) is never offered, though within her
     // limit, and she can't decide it; nor can Rey.
@@ -443,14 +445,14 @@ async fn approve_own_lets_the_creator_decide_someone_elses_request(_app: Applica
     assert!(names.contains(&"Rey Quest".to_owned()), "{names:?}");
     assert!(!waiting(&w.dana, &w.s.alpha).await.contains(&danas.id));
     assert_eq!(
-        status(approvals::approve::<PurchaseOrder>(&w.dana, &w.s.alpha, danas.id).await),
+        status(approvals::approve::<PurchaseOrder>(&w.dana, &w.s.alpha, danas.id, None).await),
         403
     );
     assert_eq!(
-        status(approvals::approve::<PurchaseOrder>(&small, &w.s.alpha, danas.id).await),
+        status(approvals::approve::<PurchaseOrder>(&small, &w.s.alpha, danas.id, None).await),
         403
     );
-    approvals::approve::<PurchaseOrder>(&w.rey, &w.s.alpha, danas.id).await?;
+    approvals::approve::<PurchaseOrder>(&w.rey, &w.s.alpha, danas.id, None).await?;
     Ok(())
 }
 
@@ -480,6 +482,7 @@ async fn a_chosen_approver_must_be_eligible_and_a_refused_pick_writes_nothing(
                 Request {
                     note: Some("Please".into()),
                     approver_id: Some(pick),
+                    ..Request::default()
                 },
             )
             .await,
@@ -505,13 +508,13 @@ async fn steps_on_a_closed_request_are_refused_and_write_nothing(_app: Applicati
     // Withdrawn: approve, refuse and withdraw again are refused.
     let withdrawn = order(&w, &w.s.alpha, &w.rey, "75000").await;
     requested(submit(&w.rey, &w.s.alpha, &withdrawn).await?);
-    approvals::withdraw::<PurchaseOrder>(&w.rey, &w.s.alpha, withdrawn.id).await?;
+    approvals::withdraw::<PurchaseOrder>(&w.rey, &w.s.alpha, withdrawn.id, None).await?;
     let before = written().await;
-    let (field, message) = refusal(approvals::approve::<PurchaseOrder>(&w.ana, &w.s.alpha, withdrawn.id).await);
+    let (field, message) = refusal(approvals::approve::<PurchaseOrder>(&w.ana, &w.s.alpha, withdrawn.id, None).await);
     assert_eq!((field.as_str(), message.as_str()), ("approval", not_waiting));
-    let (field, _) = refusal(approvals::refuse::<PurchaseOrder>(&w.ana, &w.s.alpha, withdrawn.id, "No").await);
+    let (field, _) = refusal(approvals::refuse::<PurchaseOrder>(&w.ana, &w.s.alpha, withdrawn.id, None, "No").await);
     assert_eq!(field, "approval");
-    let (field, _) = refusal(approvals::withdraw::<PurchaseOrder>(&w.ana, &w.s.alpha, withdrawn.id).await);
+    let (field, _) = refusal(approvals::withdraw::<PurchaseOrder>(&w.ana, &w.s.alpha, withdrawn.id, None).await);
     assert_eq!(field, "approval");
     assert_eq!(written().await, before);
     assert_eq!(approval_of(&withdrawn).await.state, ApprovalState::Withdrawn);
@@ -523,9 +526,9 @@ async fn steps_on_a_closed_request_are_refused_and_write_nothing(_app: Applicati
     audit::transaction(async || approvals::close_open_request(&locked, &w.ana).await).await?;
     set_po_state(&locked, PoState::Cancelled).await?;
     let before = written().await;
-    let (field, _) = refusal(approvals::refuse::<PurchaseOrder>(&w.ana, &w.s.alpha, cancelled.id, "No").await);
+    let (field, _) = refusal(approvals::refuse::<PurchaseOrder>(&w.ana, &w.s.alpha, cancelled.id, None, "No").await);
     assert_eq!(field, "approval");
-    let (field, _) = refusal(approvals::approve::<PurchaseOrder>(&w.ana, &w.s.alpha, cancelled.id).await);
+    let (field, _) = refusal(approvals::approve::<PurchaseOrder>(&w.ana, &w.s.alpha, cancelled.id, None).await);
     assert_eq!(field, "approval");
     let (field, _) = refusal(submit(&w.ana, &w.s.alpha, &cancelled).await);
     assert_eq!(field, "approval");
@@ -535,22 +538,22 @@ async fn steps_on_a_closed_request_are_refused_and_write_nothing(_app: Applicati
     // Refused: approving or refusing again is refused; it's a draft again.
     let refused = order(&w, &w.s.alpha, &w.rey, "75000").await;
     requested(submit(&w.rey, &w.s.alpha, &refused).await?);
-    approvals::refuse::<PurchaseOrder>(&w.ana, &w.s.alpha, refused.id, "Too dear").await?;
+    approvals::refuse::<PurchaseOrder>(&w.ana, &w.s.alpha, refused.id, None, "Too dear").await?;
     let before = written().await;
-    let (field, _) = refusal(approvals::approve::<PurchaseOrder>(&w.ana, &w.s.alpha, refused.id).await);
+    let (field, _) = refusal(approvals::approve::<PurchaseOrder>(&w.ana, &w.s.alpha, refused.id, None).await);
     assert_eq!(field, "approval");
-    let (field, _) = refusal(approvals::refuse::<PurchaseOrder>(&w.ana, &w.s.alpha, refused.id, "Again").await);
+    let (field, _) = refusal(approvals::refuse::<PurchaseOrder>(&w.ana, &w.s.alpha, refused.id, None, "Again").await);
     assert_eq!(field, "approval");
     assert_eq!(written().await, before);
 
     // Approved: approve, refuse and withdraw are refused, and so is asking again.
     let approved = order(&w, &w.s.alpha, &w.rey, "75000").await;
     requested(submit(&w.rey, &w.s.alpha, &approved).await?);
-    approvals::approve::<PurchaseOrder>(&w.ana, &w.s.alpha, approved.id).await?;
+    approvals::approve::<PurchaseOrder>(&w.ana, &w.s.alpha, approved.id, None).await?;
     let before = written().await;
-    let (field, _) = refusal(approvals::approve::<PurchaseOrder>(&w.ana, &w.s.alpha, approved.id).await);
+    let (field, _) = refusal(approvals::approve::<PurchaseOrder>(&w.ana, &w.s.alpha, approved.id, None).await);
     assert_eq!(field, "approval");
-    let (field, _) = refusal(approvals::withdraw::<PurchaseOrder>(&w.rey, &w.s.alpha, approved.id).await);
+    let (field, _) = refusal(approvals::withdraw::<PurchaseOrder>(&w.rey, &w.s.alpha, approved.id, None).await);
     assert_eq!(field, "approval");
     let (field, _) = refusal(submit(&w.rey, &w.s.alpha, &approved).await);
     assert_eq!(field, "approval");
@@ -558,7 +561,7 @@ async fn steps_on_a_closed_request_are_refused_and_write_nothing(_app: Applicati
 
     // A draft that was never asked has nothing to decide; closing nothing is fine.
     let draft = order(&w, &w.s.alpha, &w.rey, "75000").await;
-    let (field, _) = refusal(approvals::approve::<PurchaseOrder>(&w.ana, &w.s.alpha, draft.id).await);
+    let (field, _) = refusal(approvals::approve::<PurchaseOrder>(&w.ana, &w.s.alpha, draft.id, None).await);
     assert_eq!(field, "approval");
     let before = written().await;
     audit::transaction(async || approvals::close_open_request(&draft, &w.ana).await).await?;
@@ -572,7 +575,7 @@ async fn a_refused_po_can_be_asked_again_with_a_new_request(_app: Application) -
     let order = order(&w, &w.s.alpha, &w.rey, "75000").await;
     requested(submit(&w.rey, &w.s.alpha, &order).await?);
     let first = approval_of(&order).await;
-    approvals::refuse::<PurchaseOrder>(&w.ana, &w.s.alpha, order.id, "Too dear").await?;
+    approvals::refuse::<PurchaseOrder>(&w.ana, &w.s.alpha, order.id, None, "Too dear").await?;
 
     requested(submit(&w.rey, &w.s.alpha, &order).await?);
     let second = approval_of(&order).await;
@@ -599,7 +602,7 @@ async fn a_decision_settles_only_its_own_documents_requests(_app: Application) -
     let second = order(&w, &w.s.alpha, &w.rey, "80000").await;
     requested(submit(&w.rey, &w.s.alpha, &first).await?);
     requested(submit(&w.rey, &w.s.alpha, &second).await?);
-    approvals::approve::<PurchaseOrder>(&w.ana, &w.s.alpha, first.id).await?;
+    approvals::approve::<PurchaseOrder>(&w.ana, &w.s.alpha, first.id, None).await?;
     for n in requests_for(&w.ana).await {
         if n.record_id == first.id {
             assert!(n.read_at.is_some());
@@ -650,7 +653,7 @@ async fn a_tampered_total_changes_no_list_or_bar(app: Application) -> laravel::R
     assert_eq!(approval_of(&order).await.amount, d("60000.00"));
     assert!(waiting(&w.dana, &w.s.alpha).await.is_empty());
     assert_eq!(
-        status(approvals::approve::<PurchaseOrder>(&w.dana, &w.s.alpha, order.id).await),
+        status(approvals::approve::<PurchaseOrder>(&w.dana, &w.s.alpha, order.id, None).await),
         403
     );
     Ok(())
@@ -682,10 +685,10 @@ async fn a_line_changed_behind_a_waiting_request_is_judged_on_the_lines_when_dec
     // lines: Dana (50,000.00) is refused, never approving 90,000.00.
     assert_eq!(waiting(&w.dana, &w.s.alpha).await, vec![order.id]);
     assert_eq!(
-        status(approvals::approve::<PurchaseOrder>(&w.dana, &w.s.alpha, order.id).await),
+        status(approvals::approve::<PurchaseOrder>(&w.dana, &w.s.alpha, order.id, None).await),
         403
     );
-    approvals::approve::<PurchaseOrder>(&w.ana, &w.s.alpha, order.id).await?;
+    approvals::approve::<PurchaseOrder>(&w.ana, &w.s.alpha, order.id, None).await?;
     Ok(())
 }
 
@@ -722,6 +725,7 @@ async fn a_request_note_is_trimmed_capped_and_refuses_hidden_characters(_app: Ap
     let ask = |note: &str| Request {
         note: Some(note.to_owned()),
         approver_id: None,
+        ..Request::default()
     };
     let before = written().await;
     for bad in ["x".repeat(501), "Stock \u{202E}out".to_owned(), "a\u{0}b".to_owned()] {
@@ -742,7 +746,7 @@ async fn a_request_note_is_trimmed_capped_and_refuses_hidden_characters(_app: Ap
         approval_of(&order).await.request_note.map(|n| n.chars().count()),
         Some(500)
     );
-    approvals::withdraw::<PurchaseOrder>(&w.rey, &w.s.alpha, order.id).await?;
+    approvals::withdraw::<PurchaseOrder>(&w.rey, &w.s.alpha, order.id, None).await?;
     requested(approvals::submit::<PurchaseOrder>(&w.rey, &w.s.alpha, order.id, ask(" \u{200B} ")).await?);
     assert_eq!(approval_of(&order).await.request_note, None);
     Ok(())
@@ -775,7 +779,7 @@ async fn each_step_writes_one_entry_and_a_refused_step_none(_app: Application) -
     // Refused steps write nothing.
     let before = written().await;
     assert_eq!(status(submit(&looker, &w.s.alpha, &order).await), 403);
-    let (field, _) = refusal(approvals::approve::<PurchaseOrder>(&w.ana, &w.s.alpha, order.id).await);
+    let (field, _) = refusal(approvals::approve::<PurchaseOrder>(&w.ana, &w.s.alpha, order.id, None).await);
     assert_eq!(field, "approval");
     assert_eq!(written().await, before);
 
@@ -789,6 +793,7 @@ async fn each_step_writes_one_entry_and_a_refused_step_none(_app: Application) -
             Request {
                 note: Some("Runs out Friday".into()),
                 approver_id: None,
+                ..Request::default()
             },
         )
         .await?,
@@ -803,25 +808,25 @@ async fn each_step_writes_one_entry_and_a_refused_step_none(_app: Application) -
 
     let before = written().await;
     assert_eq!(
-        status(approvals::approve::<PurchaseOrder>(&w.dana, &w.s.alpha, order.id).await),
+        status(approvals::approve::<PurchaseOrder>(&w.dana, &w.s.alpha, order.id, None).await),
         403
     );
     assert_eq!(
-        status(approvals::withdraw::<PurchaseOrder>(&looker, &w.s.alpha, order.id).await),
+        status(approvals::withdraw::<PurchaseOrder>(&looker, &w.s.alpha, order.id, None).await),
         403
     );
-    let (field, _) = refusal(approvals::refuse::<PurchaseOrder>(&w.ana, &w.s.alpha, order.id, " ").await);
+    let (field, _) = refusal(approvals::refuse::<PurchaseOrder>(&w.ana, &w.s.alpha, order.id, None, " ").await);
     assert_eq!(field, "decision_note");
     assert_eq!(written().await, before);
 
     audit::act_as(&w.ana);
-    approvals::refuse::<PurchaseOrder>(&w.ana, &w.s.alpha, order.id, "Too dear").await?;
+    approvals::refuse::<PurchaseOrder>(&w.ana, &w.s.alpha, order.id, None, "Too dear").await?;
     assert_eq!(count().await, start + 2);
     let entry = last().await;
     assert_eq!((entry.event.as_str(), entry.user_id), ("po.refused", Some(w.ana.id)));
 
     requested(submit(&w.rey, &w.s.alpha, &order).await?);
-    approvals::withdraw::<PurchaseOrder>(&w.rey, &w.s.alpha, order.id).await?;
+    approvals::withdraw::<PurchaseOrder>(&w.rey, &w.s.alpha, order.id, None).await?;
     assert_eq!(count().await, start + 4);
     let entry = last().await;
     assert_eq!(entry.event, "po.approval_withdrawn");
@@ -831,7 +836,7 @@ async fn each_step_writes_one_entry_and_a_refused_step_none(_app: Application) -
     audit::act_as(&w.rey);
     requested(submit(&w.rey, &w.s.alpha, &order).await?);
     audit::act_as(&w.ana);
-    approvals::approve::<PurchaseOrder>(&w.ana, &w.s.alpha, order.id).await?;
+    approvals::approve::<PurchaseOrder>(&w.ana, &w.s.alpha, order.id, None).await?;
     assert_eq!(count().await, start + 6);
     let entry = last().await;
     assert_eq!((entry.event.as_str(), entry.user_id), ("po.approved", Some(w.ana.id)));
@@ -896,7 +901,7 @@ async fn waiting_for_me_holds_only_what_the_user_may_decide_now(_app: Applicatio
     assert!(waiting(&blind, &w.s.alpha).await.is_empty());
 
     // Once decided, it leaves everyone's list.
-    approvals::approve::<PurchaseOrder>(&w.ana, &w.s.alpha, danas.id).await?;
+    approvals::approve::<PurchaseOrder>(&w.ana, &w.s.alpha, danas.id, None).await?;
     assert!(waiting(&w.rey, &w.s.alpha).await.is_empty());
     Ok(())
 }
@@ -924,6 +929,7 @@ async fn an_approver_who_lost_view_reads_a_redacted_line(app: Application) -> la
             Request {
                 note: Some("Secret supplier deal".into()),
                 approver_id: None,
+                ..Request::default()
             },
         )
         .await?,
@@ -966,7 +972,7 @@ async fn lines_say_who_asked_and_who_decided(_app: Application) -> laravel::Resu
     assert_eq!(line["company"]["currency"], "PHP");
     assert!(line.get("decision").is_none());
 
-    approvals::approve::<PurchaseOrder>(&w.ana, &w.s.alpha, order.id).await?;
+    approvals::approve::<PurchaseOrder>(&w.ana, &w.s.alpha, order.id, None).await?;
     let decided: Vec<Notification> = notifications_of(&w.rey)
         .await?
         .into_iter()
@@ -1063,14 +1069,18 @@ async fn the_61st_approvers_request_in_a_minute_gets_429(app: Application) -> la
 }
 
 // ---------------------------------------------------------------------------------------------
-// Review fixes (2026-12-11): last editor is "own", stale requests, reason wording, super admins
+// Review fixes (2026-12-11): every editor since the last approval is "own", stale requests, reason
+// wording, super admins
 // ---------------------------------------------------------------------------------------------
 
-async fn lines_changed_by(order: &PurchaseOrder, user: &User) -> PurchaseOrder {
+/// The PO with `user` added to its editors, as a save changing its lines does.
+async fn edited_by(order: &PurchaseOrder, user: &User) -> PurchaseOrder {
     let mut order = reload(order).await;
+    let mut editor_ids = order.editor_ids.0.clone();
+    editor_ids.push(user.id);
     audit::transaction(async || {
         update!(order {
-            lines_changed_by: Some(user.id)
+            editor_ids: Json(editor_ids.clone())
         })
         .await
     })
@@ -1080,13 +1090,13 @@ async fn lines_changed_by(order: &PurchaseOrder, user: &User) -> PurchaseOrder {
 }
 
 #[laravel::test]
-async fn whoever_last_changed_the_lines_needs_approve_own(_app: Application) -> laravel::Result<()> {
+async fn anyone_who_changed_the_lines_needs_approve_own(_app: Application) -> laravel::Result<()> {
     let w = world().await?;
     let carl = member_in(&w.s.alpha, "Carl Diaz", "carl@edges.test", &["purchase_user"]).await?;
 
     // Dana (50,000.00, no approve-own) edited Carl's 10,000.00 draft: she can't approve it at once.
     let edited = order(&w, &w.s.alpha, &carl, "10000").await;
-    let edited = lines_changed_by(&edited, &w.dana).await;
+    let edited = edited_by(&edited, &w.dana).await;
     let codes: Vec<String> = approvals::bar(&w.dana, &w.s.alpha, &edited)
         .await?
         .reasons
@@ -1099,7 +1109,7 @@ async fn whoever_last_changed_the_lines_needs_approve_own(_app: Application) -> 
 
     // Ana (approve-own) edited another of Carl's: she approves at once.
     let anas_edit = order(&w, &w.s.alpha, &carl, "10000").await;
-    let anas_edit = lines_changed_by(&anas_edit, &w.ana).await;
+    let anas_edit = edited_by(&anas_edit, &w.ana).await;
     assert!(matches!(
         submit(&w.ana, &w.s.alpha, &anas_edit).await?,
         Submitted::Approved
@@ -1107,7 +1117,7 @@ async fn whoever_last_changed_the_lines_needs_approve_own(_app: Application) -> 
 
     // Carl asks for one Dana edited: Dana is never offered, never sees it waiting, can't decide it.
     let asked = order(&w, &w.s.alpha, &carl, "10000").await;
-    let asked = lines_changed_by(&asked, &w.dana).await;
+    let asked = edited_by(&asked, &w.dana).await;
     requested(submit(&carl, &w.s.alpha, &asked).await?);
     let names = eligible_names(&w.s.alpha, &asked, Some(carl.id)).await;
     assert!(!names.contains(&"Dana Lim".to_owned()), "{names:?}");
@@ -1115,12 +1125,31 @@ async fn whoever_last_changed_the_lines_needs_approve_own(_app: Application) -> 
     assert!(!waiting(&w.dana, &w.s.alpha).await.contains(&asked.id));
     assert!(waiting(&w.rey, &w.s.alpha).await.contains(&asked.id));
     assert_eq!(
-        status(approvals::approve::<PurchaseOrder>(&w.dana, &w.s.alpha, asked.id).await),
+        status(approvals::approve::<PurchaseOrder>(&w.dana, &w.s.alpha, asked.id, None).await),
         403
     );
     let bar = approvals::bar(&w.dana, &w.s.alpha, &reload(&asked).await).await?;
     assert!(!bar.can_decide);
-    approvals::approve::<PurchaseOrder>(&w.rey, &w.s.alpha, asked.id).await?;
+    approvals::approve::<PurchaseOrder>(&w.rey, &w.s.alpha, asked.id, None).await?;
+    assert!(
+        reload(&asked).await.editor_ids.0.is_empty(),
+        "approving empties the editors"
+    );
+
+    // Dana edits, then Ana edits after her: Dana is still among its editors, so still her own.
+    let both = order(&w, &w.s.alpha, &carl, "10000").await;
+    let both = edited_by(&edited_by(&both, &w.dana).await, &w.ana).await;
+    requested(submit(&carl, &w.s.alpha, &both).await?);
+    assert!(!waiting(&w.dana, &w.s.alpha).await.contains(&both.id));
+    assert!(
+        !eligible_names(&w.s.alpha, &both, Some(carl.id))
+            .await
+            .contains(&"Dana Lim".to_owned())
+    );
+    assert_eq!(
+        status(approvals::approve::<PurchaseOrder>(&w.dana, &w.s.alpha, both.id, None).await),
+        403
+    );
     Ok(())
 }
 
@@ -1134,11 +1163,11 @@ async fn a_stale_open_request_is_never_decided_or_withdrawn(_app: Application) -
         requested(submit(&w.rey, &w.s.alpha, &stale).await?);
         set_po_state(&reload(&stale).await, moved_to).await?;
         let before = written().await;
-        let (field, message) = refusal(approvals::approve::<PurchaseOrder>(&w.ana, &w.s.alpha, stale.id).await);
+        let (field, message) = refusal(approvals::approve::<PurchaseOrder>(&w.ana, &w.s.alpha, stale.id, None).await);
         assert_eq!((field.as_str(), message.as_str()), ("approval", not_waiting));
-        let (field, _) = refusal(approvals::refuse::<PurchaseOrder>(&w.ana, &w.s.alpha, stale.id, "No").await);
+        let (field, _) = refusal(approvals::refuse::<PurchaseOrder>(&w.ana, &w.s.alpha, stale.id, None, "No").await);
         assert_eq!(field, "approval");
-        let (field, _) = refusal(approvals::withdraw::<PurchaseOrder>(&w.rey, &w.s.alpha, stale.id).await);
+        let (field, _) = refusal(approvals::withdraw::<PurchaseOrder>(&w.rey, &w.s.alpha, stale.id, None).await);
         assert_eq!(field, "approval");
         assert_eq!(written().await, before, "{moved_to:?}");
         assert_eq!(reload(&stale).await.state, moved_to);
@@ -1223,7 +1252,7 @@ async fn a_cancelled_po_shows_no_refusal_on_its_bar(_app: Application) -> larave
     let w = world().await?;
     let refused = order(&w, &w.s.alpha, &w.rey, "75000").await;
     requested(submit(&w.rey, &w.s.alpha, &refused).await?);
-    approvals::refuse::<PurchaseOrder>(&w.ana, &w.s.alpha, refused.id, "Too dear").await?;
+    approvals::refuse::<PurchaseOrder>(&w.ana, &w.s.alpha, refused.id, None, "Too dear").await?;
     let draft = reload(&refused).await;
     let bar = approvals::bar(&w.rey, &w.s.alpha, &draft).await?;
     assert_eq!(bar.approval.map(|a| a.state), Some(ApprovalState::Refused));
@@ -1249,7 +1278,7 @@ async fn a_super_admin_is_never_asked_but_may_still_decide(_app: Application) ->
     assert_eq!(nobody.as_deref(), Some("Nobody in Beta can approve ₱2,000,000.00."));
     assert!(requests_for(&member_admin).await.is_empty());
     assert_eq!(waiting(&member_admin, &w.s.beta).await, vec![betas.id]);
-    approvals::approve::<PurchaseOrder>(&member_admin, &w.s.beta, betas.id).await?;
+    approvals::approve::<PurchaseOrder>(&member_admin, &w.s.beta, betas.id, None).await?;
     assert_eq!(reload(&betas).await.state, PoState::Approved);
     Ok(())
 }
@@ -1296,7 +1325,7 @@ async fn a_limit_lowered_after_the_request_began_counts_under_the_lock(_app: App
         Some("10,000.00")
     );
     assert_eq!(
-        status(approvals::approve::<PurchaseOrder>(&w.dana, &w.s.alpha, asked.id).await),
+        status(approvals::approve::<PurchaseOrder>(&w.dana, &w.s.alpha, asked.id, None).await),
         403
     );
     assert_eq!(reload(&asked).await.state, PoState::ToApprove);

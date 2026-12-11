@@ -1,4 +1,4 @@
-use laravel::db::Value;
+use laravel::db::{Json, Value};
 use laravel::model::{BelongsTo, HasMany, model};
 use laravel::numeric::Decimal;
 use laravel::prelude::*;
@@ -177,9 +177,11 @@ pub struct PurchaseOrder {
     #[default]
     pub total: Decimal,
     pub created_by: Option<i64>,
-    /// Who last changed the supplier or a line (added, removed, product, unit, quantity, price,
-    /// description): with the creator, they count as "own" for approval.
-    pub lines_changed_by: Option<i64>,
+    /// Everyone who changed the supplier or a line (added, removed, product, unit, quantity,
+    /// price, description) since the last approval, the creator first: with the creator and the
+    /// requester, they count as "own" for approval. Approving empties it.
+    #[default]
+    pub editor_ids: Json<Vec<i64>>,
     pub approved_at: Option<Timestamp>,
     /// The current approval request, open or decided.
     pub approval_id: Option<i64>,

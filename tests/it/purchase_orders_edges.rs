@@ -1525,7 +1525,7 @@ async fn a_cancel_reason_with_nul_or_bidi_is_refused(app: Application) -> larave
 }
 
 #[laravel::test]
-async fn whoever_last_changed_the_supplier_or_lines_is_recorded(app: Application) -> laravel::Result<()> {
+async fn everyone_who_changes_the_supplier_or_lines_is_recorded(app: Application) -> laravel::Result<()> {
     let Setup {
         s,
         buyer,
@@ -1535,7 +1535,6 @@ async fn whoever_last_changed_the_supplier_or_lines_is_recorded(app: Application
         ..
     } = setup().await?;
     let other = member_in(&s.alpha, "Olive Other", "olive@buyer.test", &["purchase_user"]).await?;
-    let third = member_in(&s.alpha, "Theo Third", "theo@buyer.test", &["purchase_user"]).await?;
     let nut = product(&s.alpha, "Hex nut M8", "NUT-M8").await?;
     let washer = product(&s.alpha, "Washer M8", "WASH-M8").await?;
     let depot = supplier(&s.alpha, "Bolt Depot").await?;
@@ -1546,7 +1545,7 @@ async fn whoever_last_changed_the_supplier_or_lines_is_recorded(app: Application
         .await
         .assert_redirect();
     let order = latest(s.alpha.id).await?;
-    assert_eq!(changed_by(&order).await?, Some(buyer.id), "the creator");
+    assert_eq!(editors(&order).await?, [buyer.id], "the creator");
 
     // Notes, the expected date, the same numbers written differently and a move alone change nothing.
     let mut body = saved_form(&order).await?;
@@ -1562,18 +1561,27 @@ async fn whoever_last_changed_the_supplier_or_lines_is_recorded(app: Application
         .json(body)
         .await
         .assert_redirect();
-    assert_eq!(changed_by(&order).await?, Some(buyer.id));
+    assert_eq!(editors(&order).await?, [buyer.id]);
 
-    for (who, change) in [
-        (&other, "quantity"),
-        (&third, "unit_price"),
-        (&other, "description"),
-        (&third, "unit_id"),
-        (&other, "product_id"),
-        (&third, "added"),
-        (&other, "removed"),
-        (&third, "supplier"),
+    // Each kind of change adds its editor (one new member each), after those before.
+    let mut expected = vec![buyer.id];
+    for change in [
+        "quantity",
+        "unit_price",
+        "description",
+        "unit_id",
+        "product_id",
+        "added",
+        "removed",
+        "supplier",
     ] {
+        let who = &member_in(
+            &s.alpha,
+            &format!("Editor {change}"),
+            &format!("{}@buyer.test", change.replace('_', "-")),
+            &["purchase_user"],
+        )
+        .await?;
         let mut body = saved_form(&order).await?;
         match change {
             "quantity" => body["lines"][0]["quantity"] = json!("4"),
@@ -1592,12 +1600,23 @@ async fn whoever_last_changed_the_supplier_or_lines_is_recorded(app: Application
             .json(body)
             .await
             .assert_redirect();
-        assert_eq!(changed_by(&order).await?, Some(who.id), "{change}");
+        expected.push(who.id);
+        assert_eq!(editors(&order).await?, expected, "{change}");
     }
+
+    // Someone already among them changing a line again is listed once.
+    let mut body = saved_form(&order).await?;
+    body["lines"][0]["quantity"] = json!("7");
+    app.put(format!("/alpha/purchase-orders/{}", order.id))
+        .acting_as(&buyer)
+        .json(body)
+        .await
+        .assert_redirect();
+    assert_eq!(editors(&order).await?, expected);
 
     Ok(())
 }
 
-async fn changed_by(order: &PurchaseOrder) -> laravel::Result<Option<i64>> {
-    Ok(PurchaseOrder::find_or_fail(order.id).await?.lines_changed_by)
+async fn editors(order: &PurchaseOrder) -> laravel::Result<Vec<i64>> {
+    Ok(PurchaseOrder::find_or_fail(order.id).await?.editor_ids.0)
 }

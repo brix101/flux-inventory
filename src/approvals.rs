@@ -5,9 +5,13 @@
 //!
 //! One approver is enough; no chains. Someone may approve a document when they may view it, hold
 //! the kind's approve permission with a limit covering the amount (POs: the highest limit among
-//! their groups), and it isn't their own (they created it, requested it or last changed its lines),
-//! unless they hold the kind's approve-own permission. A super admin may approve anything, but is
+//! their groups), and it isn't their own (they created it, requested it, or changed its lines since
+//! its last approval), unless they hold the kind's approve-own permission. A super admin may approve anything, but is
 //! never notified or offered as an approver: a request nobody in the company can decide waits.
+//!
+//! Each step also says what the page showed ([`Request::version`], the `seen` approval id), and is
+//! refused when the document moved on since ("This purchase order changed since you opened it.
+//! Reload."). That only guards against acting on a stale page; who may act is decided as above.
 
 use std::sync::Arc;
 
@@ -47,6 +51,8 @@ pub enum Limit {
 #[derive(Clone, Copy, Debug)]
 pub struct Events {
     pub requested: &'static str,
+    /// Approved (at once or deciding a request); the document's own `audit_event` gives the same.
+    pub approved: &'static str,
     pub refused: &'static str,
     pub withdrawn: &'static str,
 }
@@ -100,9 +106,12 @@ pub trait Approvable: Audited + Clone + Send + Sync {
     /// Its number, as notifications name it ("PO2600012").
     fn number(&self) -> &str;
     fn creator_id(&self) -> Option<i64>;
-    /// Who last changed what is approved (a PO's lines, prices or supplier): "own", like the
-    /// creator.
-    fn lines_changed_by(&self) -> Option<i64>;
+    /// Everyone who changed what is approved (a PO's lines, prices or supplier) since its last
+    /// approval: "own", like the creator. [`Approvable::mark_approved`] empties it.
+    fn editor_ids(&self) -> &[i64];
+    /// What a page showed of the document, to refuse Approve or Request approval taken on a stale
+    /// page: changes whenever the document is saved.
+    fn version(&self) -> String;
     fn approval_id(&self) -> Option<i64>;
     fn stage(&self) -> Stage;
 
@@ -118,7 +127,7 @@ pub trait Approvable: Audited + Clone + Send + Sync {
     fn mark_draft(&mut self) -> impl Future<Output = laravel::Result<()>> + Send;
 
     /// The documents waiting on one of these approvals (never empty), and not `not_own_to`'s own
-    /// (created or lines last changed by them) when given: the "Waiting for me" filter.
+    /// (created by them, or with them among its editors) when given: the "Waiting for me" filter.
     fn waiting_on(approval_ids: Vec<i64>, not_own_to: Option<i64>) -> db::Condition;
 
     fn target(&self) -> Target;
@@ -138,6 +147,7 @@ impl Approvable for PurchaseOrder {
         shows_amount: true,
         events: Events {
             requested: "po.approval_requested",
+            approved: "po.approved",
             refused: "po.refused",
             withdrawn: "po.approval_withdrawn",
         },
@@ -176,8 +186,13 @@ impl Approvable for PurchaseOrder {
         self.created_by
     }
 
-    fn lines_changed_by(&self) -> Option<i64> {
-        self.lines_changed_by
+    fn editor_ids(&self) -> &[i64] {
+        &self.editor_ids.0
+    }
+
+    /// Every save writes `updated_at`, the lines' saves included (they update the totals).
+    fn version(&self) -> String {
+        self.updated_at.to_string()
     }
 
     fn approval_id(&self) -> Option<i64> {
@@ -227,6 +242,7 @@ impl Approvable for PurchaseOrder {
             state: PoState::Approved,
             approval_id: Some(approval.id),
             approved_at: Some(laravel::now().timestamp()),
+            editor_ids: Json(Vec::new()),
         })
         .await
     }
@@ -245,7 +261,7 @@ impl Approvable for PurchaseOrder {
             Some(user_id) => {
                 waiting
                     & (PurchaseOrder::created_by.is_null() | PurchaseOrder::created_by.ne(user_id))
-                    & (PurchaseOrder::lines_changed_by.is_null() | PurchaseOrder::lines_changed_by.ne(user_id))
+                    & !PurchaseOrder::editor_ids.json_contains(user_id)
             }
             None => waiting,
         }
@@ -274,11 +290,20 @@ async fn limit_of<D: Approvable>(user: &User, company: &Company) -> laravel::Res
     }
 }
 
-/// Whether `user_id` created the document, last changed its lines, or asked for its approval.
+/// Whether `user_id` created the document, changed its lines since its last approval, or asked
+/// for its approval.
 fn is_own<D: Approvable>(document: &D, user_id: i64, requester_id: Option<i64>) -> bool {
-    document.creator_id() == Some(user_id)
-        || document.lines_changed_by() == Some(user_id)
-        || requester_id == Some(user_id)
+    document.creator_id() == Some(user_id) || document.editor_ids().contains(&user_id) || requester_id == Some(user_id)
+}
+
+/// Refuses a step taken on a page that showed an older state of the document: `seen` is what the
+/// page showed, `now` what the locked row holds. `None` (no page: tests, server-side steps) checks
+/// nothing. Never decides who may act.
+fn ensure_seen<T: PartialEq>(rules: &Rules, seen: Option<T>, now: T) -> laravel::Result<()> {
+    if seen.is_some_and(|seen| seen != now) {
+        invalid!(approval => format!("This {} changed since you opened it. Reload.", rules.noun));
+    }
+    Ok(())
 }
 
 /// Who reads a reason, which decides its wording.
@@ -409,7 +434,7 @@ fn may_decide<D: Approvable>(
 
 /// The company's members who could decide the document for `amount`, by name: they may view it
 /// and approve it (a covering limit), and are neither the requester nor, without approve-own, its
-/// creator or last editor. Never a super admin (decided 2026-12-11): they may still decide, but
+/// creator or one of its editors. Never a super admin (decided 2026-12-11): they may still decide, but
 /// aren't asked, so "Nobody in Alpha can approve ..." shows when no one else can. A fixed number of
 /// queries.
 pub async fn eligible_approvers<D: Approvable>(
@@ -491,13 +516,15 @@ pub struct Request {
     pub note: Option<String>,
     /// Narrows who is notified to this eligible approver; any eligible approver may still decide.
     pub approver_id: Option<i64>,
+    /// The document's [`Approvable::version`] the page showed; a different one is refused as stale.
+    pub version: Option<String>,
 }
 
 /// Approve, or Request approval, on a draft. It approves at once (an approved approval by the
 /// user) when the user could decide it ([`reasons`] is empty); otherwise, with the kind's request
 /// permission, it opens a request with those reasons and notifies the eligible approvers (or only
 /// the chosen one). 403 without view, or without the request permission when it can't approve;
-/// field errors `approval` (not a draft), `note`, `approver_id`.
+/// field errors `approval` (not a draft, no lines, a stale page), `note`, `approver_id`.
 pub async fn submit<D: Approvable>(
     user: &User,
     company: &Company,
@@ -516,10 +543,12 @@ pub async fn submit<D: Approvable>(
         if let Some(message) = document.not_ready().await? {
             invalid!(approval => message);
         }
+        ensure_seen(&rules, request.version.as_deref(), document.version().as_str())?;
         let amount = document.amount().await?;
         let held = held(user, company, Read::Fresh).await?;
         laravel::abort_unless(holds(held.as_deref(), rules.view), 403)?;
-        // A draft has no request yet: having created it or changed its lines makes it the user's own.
+        // A draft has no request yet: having created it or changed its lines since its last approval
+        // makes it the user's own.
         let reasons = reasons_for(held.as_deref(), user.id, &document, &amount, None);
         let now = laravel::now().timestamp();
 
@@ -539,6 +568,17 @@ pub async fn submit<D: Approvable>(
             })
             .await?;
             document.mark_approved(&approval).await?;
+            // Approving at once has no request to show the note on: it goes with the approval's entry.
+            if note.is_some() {
+                audit::change(
+                    document.audit_record().await?,
+                    rules.events.approved,
+                    "Note",
+                    None,
+                    note.clone(),
+                )
+                .await?;
+            }
             return Ok(Submitted::Approved);
         }
 
@@ -623,20 +663,33 @@ pub async fn submit<D: Approvable>(
 
 /// Approves the document's open request. 403 for someone who may not decide it (an approver over
 /// their limit, the requester or creator without approve-own); a field error `approval` when
-/// nothing is waiting (already approved, withdrawn).
-pub async fn approve<D: Approvable>(user: &User, company: &Company, id: i64) -> laravel::Result<D> {
-    decide::<D>(user, company, id, None).await
+/// nothing is waiting (already approved, withdrawn), or when the open request isn't `seen`, the one
+/// the page showed (it was withdrawn and asked again since).
+pub async fn approve<D: Approvable>(user: &User, company: &Company, id: i64, seen: Option<i64>) -> laravel::Result<D> {
+    decide::<D>(user, company, id, seen, None).await
 }
 
 /// Refuses the document's open request with a reason (required, `decision_note`): it goes back to
 /// draft, the reason shown on it until it's requested again. Who may: as [`approve`], plus the
-/// kind's refuse permission when it has one.
-pub async fn refuse<D: Approvable>(user: &User, company: &Company, id: i64, reason: &str) -> laravel::Result<D> {
+/// kind's refuse permission when it has one; `seen` as for [`approve`].
+pub async fn refuse<D: Approvable>(
+    user: &User,
+    company: &Company,
+    id: i64,
+    seen: Option<i64>,
+    reason: &str,
+) -> laravel::Result<D> {
     let reason = checked_note("decision_note", "The reason", Some(reason), true)?.unwrap_or_default();
-    decide::<D>(user, company, id, Some(reason)).await
+    decide::<D>(user, company, id, seen, Some(reason)).await
 }
 
-async fn decide<D: Approvable>(user: &User, company: &Company, id: i64, refusal: Option<String>) -> laravel::Result<D> {
+async fn decide<D: Approvable>(
+    user: &User,
+    company: &Company,
+    id: i64,
+    seen: Option<i64>,
+    refusal: Option<String>,
+) -> laravel::Result<D> {
     let rules = D::RULES;
     laravel::abort_unless(access::allows(user, company, rules.view).await?, 403)?;
     if refusal.is_some()
@@ -654,6 +707,7 @@ async fn decide<D: Approvable>(user: &User, company: &Company, id: i64, refusal:
         let Some(mut approval) = open_approval(&document).await? else {
             invalid!(approval => format!("This {} isn't waiting for approval.", rules.noun));
         };
+        ensure_seen(&rules, seen, approval.id)?;
         let amount = document.amount().await?;
         laravel::abort_unless(
             may_decide(
@@ -721,21 +775,28 @@ async fn decide<D: Approvable>(user: &User, company: &Company, id: i64, refusal:
 
 /// Withdraw: takes a waiting document back to draft (the requester, or anyone with the kind's
 /// request permission). Its request becomes withdrawn and the approvers' unread request
-/// notifications are marked read. A field error `approval` when nothing is waiting.
-pub async fn withdraw<D: Approvable>(user: &User, company: &Company, id: i64) -> laravel::Result<D> {
+/// notifications are marked read. A field error `approval` when nothing is waiting, or when the
+/// open request isn't `seen` (as for [`approve`]).
+pub async fn withdraw<D: Approvable>(user: &User, company: &Company, id: i64, seen: Option<i64>) -> laravel::Result<D> {
     let rules = D::RULES;
     laravel::abort_unless(access::allows(user, company, rules.view).await?, 403)?;
 
     audit::transaction(async || {
         let mut document = D::locked(company, id).await?;
-        if document.stage() != Stage::Waiting {
-            invalid!(approval => format!("This {} isn't waiting for approval.", rules.noun));
-        }
-        let Some(approval) = open_approval(&document).await? else {
+        let open = match document.stage() {
+            Stage::Waiting => open_approval(&document).await?,
+            _ => None,
+        };
+        // Who may comes first: someone who could never withdraw gets 403, not the PO's state.
+        let requested_by_user = open
+            .as_ref()
+            .is_some_and(|approval| approval.requested_by == Some(user.id));
+        let may = requested_by_user || access::allows(user, company, rules.request).await?;
+        laravel::abort_unless(may, 403)?;
+        let Some(approval) = open else {
             invalid!(approval => format!("This {} isn't waiting for approval.", rules.noun));
         };
-        let may = approval.requested_by == Some(user.id) || access::allows(user, company, rules.request).await?;
-        laravel::abort_unless(may, 403)?;
+        ensure_seen(&rules, seen, approval.id)?;
 
         close(approval, user).await?;
         document.mark_draft().await?;
@@ -933,6 +994,11 @@ pub struct Bar {
     pub can_withdraw: bool,
     /// Why the viewer can't approve a draft at once (empty otherwise).
     pub reasons: Vec<ApprovalReason>,
+    /// Why a draft can't go for approval yet ("Add a line first."), for anyone who could take a
+    /// step on it once it can.
+    pub not_ready: Option<&'static str>,
+    /// The document's [`Approvable::version`], sent back with Approve or Request approval.
+    pub version: String,
 }
 
 /// The approval bar for `user` on the document (not locked; the steps check again).
@@ -955,13 +1021,19 @@ pub async fn bar<D: Approvable>(user: &User, company: &Company, document: &D) ->
         can_decide: false,
         can_withdraw: false,
         reasons: Vec::new(),
+        not_ready: None,
+        version: document.version(),
     };
     match document.stage() {
         Stage::Draft if may_view => {
             bar.reasons = reasons(user, company, document, &amount, None).await?;
-            let ready = document.not_ready().await?.is_none();
+            let not_ready = document.not_ready().await?;
+            let ready = not_ready.is_none();
             bar.can_approve = ready && bar.reasons.is_empty();
             bar.can_request = ready && !bar.reasons.is_empty() && may_request;
+            if bar.reasons.is_empty() || may_request {
+                bar.not_ready = not_ready;
+            }
         }
         Stage::Waiting if may_view => {
             if let Some(open) = open {

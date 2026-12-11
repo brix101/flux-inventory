@@ -93,7 +93,7 @@ fn query(value: Value) -> PurchaseOrderListQuery {
 
 /// The export's rows in `company`, header first.
 async fn export_rows(company: &Company, value: Value) -> laravel::Result<Vec<Vec<Data>>> {
-    let sheet = purchase_order_exports::sheet(company, &query(value)).await?;
+    let sheet = purchase_order_exports::sheet(company, &query(value), None).await?;
     let bytes = export::workbook(&sheet, &export::timezone(company))?;
     Ok(read_sheet(&bytes))
 }

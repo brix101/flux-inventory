@@ -1,7 +1,7 @@
 //! Back to draft (`purchase-orders:edit`): an approved PO with nothing received goes back to
 //! draft, so its supplier and lines can change, and it needs approving again. Its approval stays in
 //! the database and the History, but the PO no longer points at it, so the page shows no
-//! "Approved by" on the draft. From Sprint 17, a PO with a payment not voided is refused too.
+//! "Approved by" on the draft. From Sprint 18, a PO with a payment not voided is refused too.
 
 use laravel::auth::Authenticated;
 use laravel::inertia;
