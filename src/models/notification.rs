@@ -2,6 +2,7 @@ use laravel::db::Json;
 use laravel::model::model;
 use laravel::prelude::*;
 use laravel::time::Timestamp;
+use laravel::time::civil::Date;
 use serde::{Deserialize, Serialize};
 
 use crate::records::RecordType;
@@ -38,6 +39,9 @@ pub enum NotificationKind {
     /// The approval one asked for was decided: "Ben approved PO2600012", "Ben refused
     /// PO2600012: Price too high".
     ApprovalDecided,
+    /// An approved or partially received PO is past its expected date (Sprint 15), sent by the
+    /// system to its creator: "PO2600004 from Acme Supply is late (expected 10 Dec)".
+    Late,
 }
 
 /// What a line shows beside the record's name, whichever the kind uses. Text that reveals the
@@ -64,4 +68,10 @@ pub struct NotificationData {
     /// An `approval_decided` notification's decision, "approved" or "refused" (Sprint 14).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decision: Option<String>,
+    /// A late PO's supplier name (Sprint 15).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supplier: Option<String>,
+    /// A late PO's expected date (Sprint 15), "2026-12-10".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_date: Option<Date>,
 }

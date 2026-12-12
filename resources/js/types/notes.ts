@@ -31,7 +31,7 @@ export interface RecordViewer {
     name: string;
 }
 
-export type NotificationKind = 'mentioned' | 'check_requested' | 'approval_requested' | 'approval_decided';
+export type NotificationKind = 'mentioned' | 'check_requested' | 'approval_requested' | 'approval_decided' | 'late';
 
 /** What a line shows beside the record's name; empty when the reader may no longer view it. */
 export interface NotificationData {
@@ -43,6 +43,10 @@ export interface NotificationData {
     reason?: string;
     /** An `approval_decided` notification's decision (the line's `decision` reads it). */
     decision?: 'approved' | 'refused';
+    /** A late PO's supplier name. */
+    supplier?: string;
+    /** A late PO's expected date, a calendar day ("2026-12-10"). */
+    expectedDate?: string;
 }
 
 /** One notification as its reader sees it (`notifications::NotificationLine`). */

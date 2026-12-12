@@ -92,10 +92,15 @@ export default function PurchaseOrdersIndex({
             label: 'Expected date',
             sort: 'expected',
             className: 'whitespace-nowrap tabular-nums',
-            // A calendar day, not a moment: shown as stored.
+            // A calendar day, not a moment: shown as stored. Red once the PO is late.
             cell: (order) =>
                 order.expectedDate === null ? (
                     <span className="text-muted-foreground">Not set</span>
+                ) : order.late ? (
+                    <span className="text-destructive" title="Late">
+                        {formatDate(order.expectedDate, 'UTC')}
+                        <span className="sr-only"> Late</span>
+                    </span>
                 ) : (
                     formatDate(order.expectedDate, 'UTC')
                 ),
@@ -133,6 +138,7 @@ export default function PurchaseOrdersIndex({
             ? [{ type: 'select' as const, key: 'product', label: 'Product', options: [productFilter] }]
             : []),
         { type: 'select', key: 'to_approve', label: 'To approve', options: [{ value: '1', label: 'Yes' }] },
+        { type: 'select', key: 'late', label: 'Late', options: [{ value: '1', label: 'Yes' }] },
         // Only for approvers; kept while it's on (a shared link), so its chip can be cleared.
         ...(can('purchase-orders:approve') || filters.waiting_for_me
             ? [
@@ -151,7 +157,8 @@ export default function PurchaseOrdersIndex({
         filters.supplier ||
         filters.product ||
         filters.to_approve ||
-        filters.waiting_for_me,
+        filters.waiting_for_me ||
+        filters.late,
     );
 
     return (
@@ -204,6 +211,7 @@ export default function PurchaseOrdersIndex({
                                             product: null,
                                             to_approve: null,
                                             waiting_for_me: null,
+                                            late: null,
                                         })
                                     }
                                 >

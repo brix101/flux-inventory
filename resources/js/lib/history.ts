@@ -22,6 +22,8 @@ export const eventLabels: Record<string, string> = {
     'po.approval_withdrawn': 'Approval request withdrawn',
     'po.approved': 'Approved',
     'po.cancelled': 'Cancelled',
+    'po.closed': 'Closed',
+    'po.received': 'Received',
     'po.refused': 'Refused',
     'po.reset_to_draft': 'Back to draft',
     'product.archived': 'Product archived',
@@ -76,6 +78,8 @@ const named: Record<string, string> = {
     'po.approval_withdrawn': 'withdrew the approval request for',
     'po.approved': 'approved',
     'po.cancelled': 'cancelled',
+    'po.closed': 'closed',
+    'po.received': 'received goods on',
     'po.refused': 'refused',
     'po.reset_to_draft': 'set back to draft',
 };

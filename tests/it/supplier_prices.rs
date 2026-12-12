@@ -682,7 +682,18 @@ async fn purchased_needs_purchase_orders_view_and_never_shows_on_a_service(app: 
     let Setup {
         s, bolt, alpha_buyer, ..
     } = setup().await?;
+    // Stock without purchase-orders:view (Inventory: User holds it since Sprint 15, so deny it).
     let stocker = member_in(&s.alpha, "Ivy Inventory", "ivy@prices.test", &["inventory_user"]).await?;
+    audit::transaction(async || {
+        laravel::model::create!(app::models::PermissionOverride {
+            company_id: s.alpha.id,
+            user_id: stocker.id,
+            permission: app::access::Permission::PurchaseOrdersView.name(),
+            granted: false,
+        })
+        .await
+    })
+    .await?;
     let nobody = member_in(&s.alpha, "Sal Sales", "sal@prices.test", &["sales_own"]).await?;
 
     let stock = summary(&app, &stocker, &bolt).await.expect("on hand and forecast");

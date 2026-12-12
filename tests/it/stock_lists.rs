@@ -212,7 +212,7 @@ async fn value_and_unit_cost_are_only_for_people_who_see_costs(app: Application)
     let can = page_prop(&app, &clerk, "/alpha/stock", "can").await;
     assert_eq!(
         can,
-        json!({ "receive": true, "adjust": false, "transfer": true, "setCost": false })
+        json!({ "receive": false, "adjust": false, "transfer": true, "setCost": false })
     );
 
     // The exports leave out the same columns.

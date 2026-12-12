@@ -9,9 +9,9 @@ use laravel::time::Timestamp;
 use laravel::time::civil::Date;
 use serde::Serialize;
 
-use crate::approvals;
 use crate::list::{GroupCount, GroupHeader, group_key, headers, search_term};
 use crate::models::{Company, Partner, PoState, Product, PurchaseOrder, PurchaseOrderLine, User};
+use crate::{approvals, numbering, purchasing};
 
 /// The list's search, filters, Group by, sort and page size, in the URL.
 #[laravel::query]
@@ -30,6 +30,10 @@ pub struct PurchaseOrderListQuery {
     /// `1`: "Waiting for me", the requests this user could decide now ([`waiting_for_me`]).
     #[validate(one_of("1"))]
     pub waiting_for_me: Option<String>,
+    /// `1`: only late POs ([`purchasing::is_late`]: approved or partially received, expected
+    /// before today in the company's timezone).
+    #[validate(one_of("1"))]
+    pub late: Option<String>,
     #[validate(one_of(
         "number",
         "-number",
@@ -116,6 +120,12 @@ pub fn query(company: &Company, q: &PurchaseOrderListQuery, waiting: Option<db::
             query.filter(PurchaseOrder::state.eq(PoState::ToApprove))
         })
         .when_some(q.supplier, |query, id| query.filter(PurchaseOrder::supplier_id.eq(id)))
+        .when(q.late.is_some(), |query| {
+            query.filter(
+                PurchaseOrder::state.is_in(PoState::OPEN_FOR_RECEIPT.to_vec())
+                    & PurchaseOrder::expected_date.lt(numbering::company_today(company)),
+            )
+        })
         .when_some(q.product, |query, id| {
             query.filter(
                 PurchaseOrder::id.is_in(
@@ -194,6 +204,8 @@ pub struct PurchaseOrderRow {
     /// 2 decimals, in the company's currency.
     pub total: Decimal,
     pub created_by: Option<String>,
+    /// Approved or partially received and past its company-local expected date.
+    pub late: bool,
     /// The row's group when the list is grouped: its state key or supplier id.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub group_key: Option<String>,
@@ -203,16 +215,19 @@ pub struct PurchaseOrderRow {
 /// read their rows from here.
 pub struct Rows {
     grouping: Grouping,
+    /// The company's local date, for [`PurchaseOrderRow::late`].
+    today: Date,
     suppliers: HashMap<i64, String>,
     users: HashMap<i64, String>,
 }
 
 impl Rows {
-    pub async fn load(grouping: Grouping, orders: &[PurchaseOrder]) -> laravel::Result<Self> {
+    pub async fn load(company: &Company, grouping: Grouping, orders: &[PurchaseOrder]) -> laravel::Result<Self> {
         let supplier_ids: Vec<i64> = orders.iter().map(|order| order.supplier_id).collect();
         let user_ids: Vec<i64> = orders.iter().filter_map(|order| order.created_by).collect();
         Ok(Rows {
             grouping,
+            today: numbering::company_today(company),
             suppliers: supplier_names(supplier_ids).await?,
             users: User::query()
                 .filter(User::id.is_in(user_ids))
@@ -230,6 +245,7 @@ impl Rows {
             supplier: self.supplier(order.supplier_id),
             created_by: order.created_by.and_then(|id| self.users.get(&id).cloned()),
             total: order.total.with_scale(2),
+            late: purchasing::is_late(order.state, order.expected_date, self.today),
             id: order.id,
             number: order.number,
             created_at: order.created_at,
@@ -349,7 +365,7 @@ pub async fn product_option(product: Option<i64>) -> laravel::Result<Option<Filt
 }
 
 /// The list's filters in words, for the export's history entry: `Search "PO26"; State Approved;
-/// Supplier Acme Supply; Product Hex bolt M8; To approve; grouped by Supplier; sorted by Total
+/// Supplier Acme Supply; Product Hex bolt M8; To approve; Late; grouped by Supplier; sorted by Total
 /// (high–low)`, or `No filters`. A supplier is named only when it supplies one of this company's
 /// POs (any other id, a customer's say, stays `#id`).
 pub async fn describe(company: &Company, q: &PurchaseOrderListQuery) -> laravel::Result<String> {
@@ -375,6 +391,9 @@ pub async fn describe(company: &Company, q: &PurchaseOrderListQuery) -> laravel:
     }
     if q.waiting_for_me.is_some() {
         parts.push("Waiting for me".to_owned());
+    }
+    if q.late.is_some() {
+        parts.push("Late".to_owned());
     }
     match Grouping::of(q.group_by.as_deref()) {
         Grouping::State => parts.push("grouped by State".to_owned()),

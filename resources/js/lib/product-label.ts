@@ -2,7 +2,7 @@ import type { RecordOption } from '@/lib/record-search';
 
 /**
  * A product named Odoo style: `[P2600012] Hex bolt M8`, or the name alone without a SKU. The PO
- * page's saved lines get the same label from the server (`product_label` in `purchase_orders.rs`).
+ * page's saved lines get the same label from the server (`purchasing::product_label`).
  */
 export function productLabel(name: string, sku?: string | null): string {
     const code = sku?.trim();

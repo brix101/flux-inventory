@@ -363,6 +363,12 @@ pub fn act_as(user: &User) {
     context::add_hidden("audit.user_name", user.name.clone());
 }
 
+/// Undoes [`act_as`]: the entries written after it say "System" again.
+pub fn act_as_system() {
+    context::forget_hidden("audit.user_id");
+    context::forget_hidden("audit.user_name");
+}
+
 /// The signed-in user the entries of this request are written as; none for System work.
 pub fn actor_id() -> Option<i64> {
     context::get_hidden("audit.user_id")
@@ -672,6 +678,8 @@ pub const EVENTS: &[&str] = &[
     "po.approval_withdrawn",
     "po.approved",
     "po.cancelled",
+    "po.closed",
+    "po.received",
     "po.refused",
     "po.reset_to_draft",
     "product.archived",
@@ -731,6 +739,8 @@ pub fn event_label(event: &str) -> &str {
         "po.approval_withdrawn" => "Approval request withdrawn",
         "po.approved" => "Approved",
         "po.cancelled" => "Cancelled",
+        "po.closed" => "Closed",
+        "po.received" => "Received",
         "po.refused" => "Refused",
         "po.reset_to_draft" => "Back to draft",
         "product.archived" => "Product archived",

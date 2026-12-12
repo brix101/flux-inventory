@@ -1,7 +1,8 @@
 //! Purchase order arithmetic and lookups (Sprint 14): line totals and the PO total, a supplier's
 //! price for a product, the expected date, and what a product has on order (still to receive)
 //! and has been bought (purchased). The server calculates every total; totals a client sends are
-//! never read.
+//! never read. Sprint 15 adds receiving's arithmetic (the over-receipt cap, a line in the stock
+//! unit and its cost per stock unit) and when a PO is late.
 
 use std::collections::HashMap;
 
@@ -11,9 +12,18 @@ use laravel::prelude::*;
 use laravel::time::civil::Date;
 use serde::Serialize;
 
-use crate::models::{Company, CompanyProduct, PoState, Product, SupplierPrice, Unit};
+use crate::models::{Company, CompanyProduct, PoState, Product, PurchaseOrder, SupplierPrice, Unit};
 use crate::money::round_half_up;
 use crate::numbering;
+
+/// "[SKU] Name", or the name alone without a SKU: how PO lines and receipts name a product
+/// (`lib/product-label.ts` mirrors it).
+pub fn product_label(sku: &str, name: &str) -> String {
+    match sku.trim() {
+        "" => name.to_owned(),
+        sku => format!("[{sku}] {name}"),
+    }
+}
 
 /// A line's total: quantity × unit price, rounded half up to centavos once (3 × 0.3333 = 1.00).
 pub fn line_total(quantity: &Decimal, unit_price: &Decimal) -> Decimal {
@@ -45,6 +55,58 @@ pub fn totals<'a>(lines: impl IntoIterator<Item = (&'a Decimal, &'a Decimal)>) -
         total: untaxed_total.clone(),
         untaxed_total,
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Receiving and late POs (Sprint 15)
+// ---------------------------------------------------------------------------------------------
+
+/// The most a PO line may have received across all its receipts, in the line's unit: ordered ×
+/// (1 + tolerance ÷ 100), cut (not rounded) to 3 decimals and compared exactly. 100 kg at 2% is
+/// 102 kg; every line and unit gets the company's one tolerance (decided 2026-12-11).
+pub fn receipt_cap(ordered: &Decimal, tolerance_percent: &Decimal) -> Decimal {
+    let hundred = Decimal::from(100);
+    // `with_scale` drops the digits past the scale, toward zero.
+    (ordered * &(&hundred + tolerance_percent) / &hundred).with_scale(3)
+}
+
+/// A received quantity in the PO line's unit as one in the product's stock unit: quantity × the
+/// line's saved `unit_factor` ÷ the stock unit's factor, rounded half up to 3 decimals (5 Box of
+/// 100 is 500 pcs). A result of 0 is refused by the caller, on the line. Uses the PO line's saved
+/// factor, unlike `Unit::to_stock`, so a unit's factor changed after ordering doesn't move it.
+pub fn line_to_stock(quantity: &Decimal, unit_factor: &Decimal, stock_unit_factor: &Decimal) -> Decimal {
+    round_half_up(&(quantity * unit_factor / stock_unit_factor), 3)
+}
+
+/// A PO line's unit price as a cost per stock unit: price × the stock unit's factor ÷ the line's
+/// saved `unit_factor`, rounded half up to 4 decimals (250.00 a Box of 100 is 2.5000 a pcs). Uses
+/// the PO line's saved factor, unlike `Unit::price_to_stock`.
+pub fn cost_per_stock_unit(unit_price: &Decimal, unit_factor: &Decimal, stock_unit_factor: &Decimal) -> Decimal {
+    round_half_up(&(unit_price * stock_unit_factor / unit_factor), 4)
+}
+
+/// Whether a PO in `state` expected on `expected_date` is late on `today` (the company's local
+/// date): approved or partially received, with an expected date before today. Drafts, POs waiting
+/// for approval, received and cancelled ones never are.
+pub fn is_late(state: PoState, expected_date: Option<Date>, today: Date) -> bool {
+    days_late(state, expected_date, today).is_some()
+}
+
+/// How many days late a PO is on `today` ("Late by 3 days"), or `None` when it isn't late
+/// ([`is_late`]).
+pub fn days_late(state: PoState, expected_date: Option<Date>, today: Date) -> Option<i64> {
+    let expected = expected_date?;
+    if !PoState::OPEN_FOR_RECEIPT.contains(&state) || expected >= today {
+        return None;
+    }
+    let days = expected.until(today).ok()?.get_days();
+    Some(i64::from(days))
+}
+
+/// How many days late the PO is today in the company's timezone (UTC when the zone is invalid,
+/// like `export::timezone`), or `None` when it isn't late.
+pub fn late_days(company: &Company, order: &PurchaseOrder) -> Option<i64> {
+    days_late(order.state, order.expected_date, numbering::company_today(company))
 }
 
 /// The supplier price a company's new line uses, among one supplier's prices for one product:
@@ -283,6 +345,85 @@ mod tests {
 
     fn totals_of_nothing() -> Totals {
         totals(std::iter::empty())
+    }
+
+    #[test]
+    fn the_receipt_cap_adds_the_tolerance_and_cuts_to_3_decimals() {
+        assert_eq!(receipt_cap(&d("100"), &d("2")), d("102"));
+        assert_eq!(receipt_cap(&d("100"), &d("2.00")).to_string(), "102.000");
+        assert_eq!(receipt_cap(&d("10"), &d("0")).to_string(), "10.000");
+        assert_eq!(receipt_cap(&d("10"), &d("100")), d("20"));
+        // 3.333 × 1.025 = 3.416325: cut, never rounded up.
+        assert_eq!(receipt_cap(&d("3.333"), &d("2.5")).to_string(), "3.416");
+        // 3.333 × 1.0255 = 3.4179915: cut to 3.417, where rounding would give 3.418.
+        assert_eq!(receipt_cap(&d("3.333"), &d("2.55")).to_string(), "3.417");
+        // 0.999 × 1.0005 = 0.9994995: cut to 0.999.
+        assert_eq!(receipt_cap(&d("0.999"), &d("0.05")).to_string(), "0.999");
+        assert!(d("102.001") > receipt_cap(&d("100"), &d("2")));
+    }
+
+    #[test]
+    fn a_received_line_converts_to_the_stock_unit_half_up() {
+        // 5 Box of 100 is 500 pcs.
+        assert_eq!(line_to_stock(&d("5"), &d("100"), &d("1")).to_string(), "500.000");
+        // 1 g in kg (factor 0.001 against 1).
+        assert_eq!(line_to_stock(&d("1"), &d("0.001"), &d("1")).to_string(), "0.001");
+        assert_eq!(line_to_stock(&d("0.5"), &d("0.001"), &d("1")).to_string(), "0.001");
+        assert_eq!(line_to_stock(&d("0.4"), &d("0.001"), &d("1")).to_string(), "0.000");
+        // 1 pcs in Dozen (factor 12): 0.08333.. → 0.083; 2 pcs → 0.16666.. → 0.167.
+        assert_eq!(line_to_stock(&d("1"), &d("1"), &d("12")).to_string(), "0.083");
+        assert_eq!(line_to_stock(&d("2"), &d("1"), &d("12")).to_string(), "0.167");
+        assert_eq!(line_to_stock(&d("6"), &d("1"), &d("12")).to_string(), "0.500");
+    }
+
+    #[test]
+    fn a_unit_price_becomes_a_cost_per_stock_unit_half_up() {
+        // 250.00 a Box of 100 is 2.5000 a pcs.
+        assert_eq!(
+            cost_per_stock_unit(&d("250.00"), &d("100"), &d("1")).to_string(),
+            "2.5000"
+        );
+        assert_eq!(cost_per_stock_unit(&d("12"), &d("1"), &d("1")).to_string(), "12.0000");
+        // 10.00 a Dozen is 0.83333.. a pcs → 0.8333; 1.00 a Box of 3 is 0.3333.
+        assert_eq!(cost_per_stock_unit(&d("10"), &d("12"), &d("1")).to_string(), "0.8333");
+        assert_eq!(cost_per_stock_unit(&d("1"), &d("3"), &d("1")).to_string(), "0.3333");
+        // 0.00005 rounds half up to 0.0001.
+        assert_eq!(
+            cost_per_stock_unit(&d("0.005"), &d("100"), &d("1")).to_string(),
+            "0.0001"
+        );
+        // 5.00 a g is 5,000.0000 a kg.
+        assert_eq!(
+            cost_per_stock_unit(&d("5"), &d("0.001"), &d("1")).to_string(),
+            "5000.0000"
+        );
+        assert_eq!(cost_per_stock_unit(&d("0"), &d("100"), &d("1")).to_string(), "0.0000");
+    }
+
+    #[test]
+    fn only_approved_and_partially_received_pos_past_their_date_are_late() {
+        let today: Date = "2026-12-11".parse().unwrap();
+        let yesterday = Some("2026-12-10".parse().unwrap());
+        let last_month = Some("2026-11-11".parse().unwrap());
+        assert!(is_late(PoState::Approved, yesterday, today));
+        assert!(is_late(PoState::PartiallyReceived, yesterday, today));
+        assert_eq!(days_late(PoState::Approved, yesterday, today), Some(1));
+        assert_eq!(days_late(PoState::PartiallyReceived, last_month, today), Some(30));
+
+        // Due today, tomorrow, or no date: not late.
+        assert!(!is_late(PoState::Approved, Some(today), today));
+        assert!(!is_late(PoState::Approved, Some("2026-12-12".parse().unwrap()), today));
+        assert!(!is_late(PoState::Approved, None, today));
+
+        for state in [
+            PoState::Draft,
+            PoState::ToApprove,
+            PoState::Received,
+            PoState::Cancelled,
+        ] {
+            assert!(!is_late(state, yesterday, today), "{state:?} is never late");
+            assert_eq!(days_late(state, last_month, today), None);
+        }
     }
 
     #[test]

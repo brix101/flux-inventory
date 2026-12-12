@@ -9,6 +9,7 @@ pub mod export;
 pub mod http;
 pub mod images;
 pub mod jobs;
+pub mod late_purchase_orders;
 pub mod list;
 pub mod listeners;
 pub mod mail;
@@ -19,6 +20,8 @@ pub mod notifications;
 pub mod numbering;
 pub mod purchase_order_list;
 pub mod purchasing;
+pub mod receipt_list;
+pub mod receiving;
 pub mod records;
 pub mod routes;
 #[path = "../database/seeders/mod.rs"]

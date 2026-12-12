@@ -13,7 +13,9 @@ use crate::access::Permission;
 use crate::export;
 use crate::http::handlers::stock_levels::shows_cost;
 use crate::list::{page_size, search_term};
-use crate::models::{AdjustmentReason, Company, CompanyPolicy, Location, MoveKind, Product, StockMove, Unit, User};
+use crate::models::{
+    AdjustmentReason, Company, CompanyPolicy, Location, MoveKind, Product, Receipt, StockMove, Unit, User,
+};
 
 #[laravel::query]
 #[derive(Serialize)]
@@ -50,8 +52,11 @@ pub(crate) struct MoveRow {
     pub(crate) reason: Option<AdjustmentReason>,
     pub(crate) note: Option<String>,
     pub(crate) user_name: Option<String>,
-    /// The document it came from; empty for manual moves (receipts and deliveries bring theirs).
+    /// The document it came from (a receipt's `RCPT2600001`); empty for manual moves.
     pub(crate) document: Option<String>,
+    /// The document's page, only for people who may open it (a receipt: `purchase-orders:view`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) document_url: Option<String>,
     /// Per stock unit; only for people who see costs (`products:edit`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) unit_cost: Option<Decimal>,
@@ -73,11 +78,14 @@ pub async fn index(
         .await?;
 
     let show_cost = shows_cost(&user, &company).await?;
+    let link_receipts = user
+        .can(CompanyPolicy::allows, (&company, &Permission::PurchaseOrdersView))
+        .await?;
     let page = query(&company, &filters)
         .paginate(page_size(filters.per_page))
         .await?
         .on_each_side(1);
-    let rows = Rows::load(&company, page.items(), show_cost).await?;
+    let rows = Rows::load(&company, page.items(), show_cost, link_receipts).await?;
     let moves = page
         .appends(&filters)
         // Relative links, so they never carry the request's Host header.
@@ -145,17 +153,39 @@ pub(crate) fn query(company: &Company, filters: &MoveFilters) -> db::Builder<Sto
         .order_by(StockMove::id.desc())
 }
 
-/// What the rows need besides the moves: product, unit, location and user names.
+/// What the rows need besides the moves: product, unit, location and user names, and the numbers
+/// of the receipts they came from.
 pub(crate) struct Rows {
+    company_code: String,
     products: HashMap<i64, Product>,
     units: HashMap<i64, String>,
     locations: HashMap<i64, String>,
     users: HashMap<i64, String>,
+    receipts: HashMap<i64, String>,
     show_cost: bool,
+    /// Whether a receipt's number links to its page (`purchase-orders:view`).
+    link_receipts: bool,
 }
 
 impl Rows {
-    pub(crate) async fn load(company: &Company, moves: &[StockMove], show_cost: bool) -> laravel::Result<Self> {
+    pub(crate) async fn load(
+        company: &Company,
+        moves: &[StockMove],
+        show_cost: bool,
+        link_receipts: bool,
+    ) -> laravel::Result<Self> {
+        let receipt_ids: Vec<i64> = moves
+            .iter()
+            .filter(|stock_move| stock_move.source_type.as_deref() == Some(Receipt::SOURCE_TYPE))
+            .filter_map(|stock_move| stock_move.source_id)
+            .collect();
+        let receipts = Receipt::query()
+            .filter(Receipt::company_id.eq(company.id) & Receipt::id.is_in(receipt_ids))
+            .get()
+            .await?
+            .into_iter()
+            .map(|receipt| (receipt.id, receipt.number))
+            .collect();
         let product_ids: Vec<i64> = moves.iter().map(|stock_move| stock_move.product_id).collect();
         let user_ids: Vec<i64> = moves.iter().filter_map(|stock_move| stock_move.user_id).collect();
         let products = Product::query()
@@ -179,16 +209,27 @@ impl Rows {
             .map(|user| (user.id, user.name))
             .collect();
         Ok(Rows {
+            company_code: company.code.clone(),
             products,
             units,
             locations: Location::full_names(company.id).await?,
             users,
+            receipts,
             show_cost,
+            link_receipts,
         })
     }
 
     pub(crate) fn row(&self, stock_move: StockMove) -> MoveRow {
         let product = self.products.get(&stock_move.product_id);
+        let receipt = match (stock_move.source_type.as_deref(), stock_move.source_id) {
+            (Some(Receipt::SOURCE_TYPE), Some(id)) => self.receipts.get(&id).map(|number| (id, number.clone())),
+            _ => None,
+        };
+        let document_url = receipt
+            .as_ref()
+            .filter(|_| self.link_receipts)
+            .map(|(id, _)| format!("/{}/receipts/{id}", self.company_code));
         let location =
             |id: Option<i64>| id.map(|id| self.locations.get(&id).cloned().unwrap_or_else(|| format!("#{id}")));
         MoveRow {
@@ -202,7 +243,8 @@ impl Rows {
             user_name: stock_move.user_id.and_then(|id| self.users.get(&id).cloned()),
             unit_cost: self.show_cost.then(|| stock_move.unit_cost.with_scale(4)),
             quantity: stock_move.quantity.with_scale(3),
-            document: None,
+            document: receipt.map(|(_, number)| number),
+            document_url,
             id: stock_move.id,
             created_at: stock_move.created_at,
             product_id: stock_move.product_id,

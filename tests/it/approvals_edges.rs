@@ -937,8 +937,7 @@ async fn an_approver_who_lost_view_reads_a_redacted_line(app: Application) -> la
     assert_eq!(requests_for(&ben).await.len(), 1);
 
     // Ben leaves the purchase groups but stays in Alpha (his permissions load first after this).
-    let inventory = group(&w.s.alpha, "inventory_user").await?;
-    audit::transaction(async || access::set_user_groups(&w.s.alpha, &ben, &[inventory.id]).await).await?;
+    audit::transaction(async || access::set_user_groups(&w.s.alpha, &ben, &[]).await).await?;
 
     let shown = notifications::lines(&ben, requests_for(&ben).await).await?;
     let line = serde_json::to_value(&shown[0])?;

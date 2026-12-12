@@ -1,12 +1,14 @@
 use laravel::auth::policy;
 use laravel::db::Value;
 use laravel::model::{BelongsToMany, Faker, HasMany, IntoCreate, create, factory, join_row, model};
+use laravel::numeric::Decimal;
 use laravel::time::Timestamp;
 use serde::Serialize;
 
 use crate::access::{self, Permission};
 use crate::audit::{Audited, Format, Record};
-use crate::models::{Group, Location, PurchaseOrder, User, Warehouse};
+use crate::models::{Group, Location, PurchaseOrder, Receipt, User, Warehouse};
+use crate::money;
 use crate::numbering;
 
 #[model(route_key = "code")]
@@ -25,6 +27,10 @@ pub struct Company {
     /// How many digits the SKU's number is padded to (1 to 10).
     #[default]
     pub sku_padding: i16,
+    /// How far above the ordered quantity a PO line may be received, in percent (0 to 100, 2
+    /// decimals; 0 by default): `purchasing::receipt_cap`. Settings → Company, Receiving card.
+    #[default]
+    pub receipt_tolerance: Decimal,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 
@@ -38,6 +44,8 @@ pub struct Company {
     pub locations: HasMany<Location>,
     #[has_many]
     pub purchase_orders: HasMany<PurchaseOrder>,
+    #[has_many]
+    pub receipts: HasMany<Receipt>,
 }
 
 /// A company as a page names it: "Owned by Beta Supply", "Also used by Alpha".
@@ -81,6 +89,7 @@ impl Audited for Company {
         ("is_active", "Active"),
         ("sku_prefix", "SKU prefix"),
         ("sku_padding", "SKU digits"),
+        ("receipt_tolerance", "Over-receipt tolerance (%)"),
     ];
 
     async fn audit_record(&self) -> laravel::Result<Record> {
@@ -93,7 +102,18 @@ impl Audited for Company {
         match (column, value) {
             ("sku_prefix", Value::Text(Some(prefix))) => prefix.as_ref() != numbering::DEFAULT_SKU_PREFIX,
             ("sku_padding", Value::SmallInteger(Some(padding))) => *padding != numbering::DEFAULT_SKU_PADDING,
+            ("receipt_tolerance", Value::Decimal(Some(tolerance))) => !tolerance.is_zero(),
             _ => true,
+        }
+    }
+
+    /// The tolerance with its 2 decimals, whatever scale the save held: "0.00 → 2.00".
+    async fn display(column: &'static str, value: &Value<'static>, format: &Format) -> laravel::Result<Option<String>> {
+        match (column, value) {
+            ("receipt_tolerance", Value::Decimal(Some(tolerance))) => {
+                Ok(Some(money::round_half_up(tolerance, 2).to_string()))
+            }
+            _ => Ok(format.readable(value)),
         }
     }
 }

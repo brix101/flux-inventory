@@ -23,6 +23,7 @@ import {
     DropdownMenuItem,
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { useCan } from '@/hooks/use-can';
 import { visitList } from '@/lib/list-query';
 import { formatMoney } from '@/lib/money';
 import { formatQuantity } from '@/lib/quantity';
@@ -90,6 +91,7 @@ export default function StockIndex({
     const close = () => setOpen(null);
     const active = locations.filter((location) => location.active);
     const anyOperation = can.receive || can.adjust || can.transfer;
+    const hasPermission = useCan();
 
     const columns: Column<StockRow>[] = [
         {
@@ -193,6 +195,12 @@ export default function StockIndex({
             action={
                 <>
                     <ExportButton path={path} filters={filters} />
+                    {can.receive && (
+                        <Button variant="outline" onClick={() => start('receive')}>
+                            <ArrowDownToLineIcon />
+                            Receive
+                        </Button>
+                    )}
                     {can.adjust && (
                         <Button variant="outline" onClick={() => start('adjust')}>
                             <SlidersHorizontalIcon />
@@ -203,12 +211,6 @@ export default function StockIndex({
                         <Button variant="outline" onClick={() => start('transfer')}>
                             <ArrowRightLeftIcon />
                             Transfer
-                        </Button>
-                    )}
-                    {can.receive && (
-                        <Button onClick={() => start('receive')}>
-                            <ArrowDownToLineIcon />
-                            Receive
                         </Button>
                     )}
                 </>
@@ -238,7 +240,9 @@ export default function StockIndex({
                                 ? 'Try another search, remove a filter, or include empty rows.'
                                 : can.receive
                                   ? 'Receive stock to see it here.'
-                                  : undefined
+                                  : hasPermission('purchase-orders:receive')
+                                    ? 'Receive a purchase order to see it here.'
+                                    : undefined
                         }
                         action={
                             filtering && (

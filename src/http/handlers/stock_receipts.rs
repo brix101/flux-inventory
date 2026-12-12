@@ -31,14 +31,15 @@ pub struct ReceiptForm {
     note: String,
 }
 
-/// Someone who may not receive is refused before the form is checked.
+/// Someone who may not receive is refused before the form is checked. A receipt without a source
+/// document needs `stock-movements:adjust`: ordinary receiving goes through purchase orders.
 impl ValidatesRequest for ReceiptForm {
     async fn authorize(request: &Request) -> laravel::Result<bool> {
         let Some(user) = request.user::<User>().await? else {
             return Ok(false);
         };
         let company: Company = request.model("company").await?;
-        user.can(CompanyPolicy::allows, (&company, &Permission::StockMovementsCreate))
+        user.can(CompanyPolicy::allows, (&company, &Permission::StockMovementsAdjust))
             .await
     }
 }
@@ -53,15 +54,16 @@ pub struct ReceiptPrice {
     unit_price: Decimal,
 }
 
-/// Receives one product into a location (`stock-movements:create`). The quantity and price are
-/// converted to the stock unit; without `products:edit` no price is read and the stock comes in at
-/// the current average cost. Archived products and those hidden here aren't received.
+/// Receives one product into a location without a purchase order (`stock-movements:adjust`;
+/// `stock-movements:create` is kept for Sprint 21's inter-company receipts). The quantity and price
+/// are converted to the stock unit; without `products:edit` no price is read and the stock comes in
+/// at the current average cost. Archived products and those hidden here aren't received.
 pub async fn store(
     user: Authenticated<User>,
     company: Company,
     input: ValidRequest<ReceiptForm>,
 ) -> laravel::Result<Redirect> {
-    user.authorize(CompanyPolicy::allows, (&company, &Permission::StockMovementsCreate))
+    user.authorize(CompanyPolicy::allows, (&company, &Permission::StockMovementsAdjust))
         .await?;
     let sets_cost = user
         .can(CompanyPolicy::allows, (&company, &Permission::ProductsEdit))

@@ -1,3 +1,6 @@
+use std::collections::BTreeMap;
+
+use app::access::Permission;
 use app::models::{
     AuditLog, Company, CompanyPartner, CompanyUser, Group, GroupUser, Location, Notification, Partner, PoState,
     Product, PurchaseOrder, PurchaseOrderLine, StockMove, SupplierPrice, Unit, User, Warehouse,
@@ -75,6 +78,12 @@ pub async fn put_in_groups(company: &Company, user: &User, keys: &[&str]) -> lar
             .await?;
     }
     Ok(())
+}
+
+/// Gives (`true`) or takes away (`false`) these permissions from `user` in `company`, as overrides.
+pub async fn override_access(company: &Company, user: &User, overrides: &[(Permission, bool)]) -> laravel::Result<()> {
+    let overrides: BTreeMap<Permission, bool> = overrides.iter().copied().collect();
+    audit::transaction(async || access::set_overrides(company, user, &overrides).await).await
 }
 
 /// Makes `user` a member of `company` (not their default) with no groups yet.
@@ -567,4 +576,54 @@ pub async fn set_approval_limit(company: &Company, key: &str, limit: Option<&str
     })
     .await?;
     Ok(group)
+}
+
+/// An approved purchase order in `company` from `supplier`, created by `creator` like
+/// [`purchase_order`] and moved to approved with [`set_po_state`]: what receiving starts from
+/// (Sprint 15). Its lines in order come from [`po_lines`].
+pub async fn approved_po(
+    company: &Company,
+    supplier: &Partner,
+    creator: &User,
+    lines: Vec<PoLine<'_>>,
+) -> laravel::Result<PurchaseOrder> {
+    let order = purchase_order(company, supplier, creator, lines).await?;
+    set_po_state(&order, PoState::Approved).await
+}
+
+/// The PO's lines, in their page order.
+pub async fn po_lines(order: &PurchaseOrder) -> laravel::Result<Vec<PurchaseOrderLine>> {
+    PurchaseOrderLine::query()
+        .filter(PurchaseOrderLine::purchase_order_id.eq(order.id))
+        .order_by(PurchaseOrderLine::position)
+        .get()
+        .await
+}
+
+/// Receives `quantities` against the company's PO through the receiving engine, as a freshly
+/// opened Receive page would, one per PO line in page order ("" or "0" skips a line), into the
+/// company's main location: `receive_po(&s.alpha, &order, &["6", ""])`.
+pub async fn receive_po(
+    company: &Company,
+    order: &PurchaseOrder,
+    quantities: &[&str],
+) -> laravel::Result<app::models::Receipt> {
+    let all = po_lines(order).await?;
+    let seen = all
+        .iter()
+        .map(|line| (line.id, line.received_quantity.clone()))
+        .collect();
+    let lines = all
+        .iter()
+        .zip(quantities)
+        .filter(|(_, quantity)| !quantity.is_empty())
+        .map(|(line, quantity)| (line.id, quantity.parse().expect("a quantity")))
+        .collect();
+    let input = app::receiving::ReceiveInput {
+        location_id: main_location(company).await?.id,
+        supplier_reference: None,
+        notes: None,
+        lines,
+    };
+    app::receiving::receive_from_page(company, order.id, input, &seen).await
 }

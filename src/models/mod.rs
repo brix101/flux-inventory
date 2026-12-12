@@ -10,6 +10,7 @@ mod notification;
 mod partner;
 mod product;
 mod purchasing;
+mod receipt;
 mod stock;
 mod unit;
 mod user;
@@ -30,6 +31,7 @@ pub use product::{
     CompanyProduct, CompanyProductFactory, ImageSize, PriceSource, Product, ProductFactory, ProductType,
 };
 pub use purchasing::{PoState, PurchaseOrder, PurchaseOrderLine, SupplierPrice};
+pub use receipt::{Receipt, ReceiptLine};
 pub use stock::{
     AdjustmentReason, Location, LocationFactory, MoveKind, StockLevel, StockMove, Warehouse, WarehouseFactory,
 };

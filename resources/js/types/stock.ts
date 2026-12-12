@@ -42,8 +42,10 @@ export interface MoveRow {
     reason: AdjustmentReason | null;
     note: string | null;
     userName: string | null;
-    /** The document it came from; empty for manual moves. */
+    /** The document it came from (a receipt's `RCPT2600001`); empty for manual moves. */
     document: string | null;
+    /** The document's page; only for people who may open it (a receipt: `purchase-orders:view`). */
+    documentUrl?: string;
     /** Per stock unit; only for people who see costs. */
     unitCost?: string;
 }

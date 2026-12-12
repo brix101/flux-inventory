@@ -1,5 +1,7 @@
 import type { InertiaFormProps } from '@inertiajs/react';
 
+import { cameBackExpired } from './unsaved-changes';
+
 /**
  * The one Save of a record page, which saves its parts (the shared record, then this company's
  * settings) one request after the other. `hooks/use-record-save.ts` runs it.
@@ -37,12 +39,21 @@ export async function runInOrder(steps: (() => Promise<SaveResult>)[]): Promise<
 /** The visit options of `form.put`/`form.post`. */
 export type SubmitOptions = NonNullable<Parameters<InertiaFormProps<Record<string, never>>['put']>[1]>;
 
+/** The form being sent, so an expired save can keep its defaults (Inertia would set them to the data). */
+export type SentForm = Pick<InertiaFormProps<any>, 'setDefaults'>;
+
 /**
  * Wraps `form.put`/`form.post` (which return nothing) in a Promise settled when the visit finishes,
- * so the next part starts only then. A 403 or 500 page and a network failure count as refused, and
- * the part's own `onSuccess` doesn't run for them (Inertia calls it after rendering the error page).
+ * so the next part starts only then. A 403 or 500 page, a network failure and an expired session
+ * count as refused, and the part's own `onSuccess` doesn't run for them (Inertia calls it after
+ * rendering the error page, and for the page an expired session is sent back to). Pass the `form`
+ * so an expired save leaves it dirty: Inertia otherwise takes the sent data as its new defaults.
  */
-export function submitPart(send: (options: SubmitOptions) => void, options: SubmitOptions = {}): Promise<SaveResult> {
+export function submitPart(
+    send: (options: SubmitOptions) => void,
+    options: SubmitOptions = {},
+    form?: SentForm,
+): Promise<SaveResult> {
     return new Promise((resolve) => {
         let result: SaveResult | null = null;
         send({
@@ -65,6 +76,14 @@ export function submitPart(send: (options: SubmitOptions) => void, options: Subm
             },
             onSuccess: (page) => {
                 if (result !== null) return;
+                // An expired session (419) comes back as the page again, with a notice and nothing
+                // saved: the part's own `onSuccess` would mark the edits as saved.
+                if (cameBackExpired(page.props as Record<string, unknown> | undefined)) {
+                    result = 'refused';
+                    // Setting no field still counts as setting them, so the form stays dirty.
+                    form?.setDefaults({});
+                    return;
+                }
                 result = 'saved';
                 return options.onSuccess?.(page);
             },

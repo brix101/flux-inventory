@@ -183,20 +183,35 @@ async fn the_dev_seeder_gives_the_same_fixed_catalog_quickly(app: Application) -
         "some prices use 2 decimals"
     );
 
-    // Seeding writes no history of its own: the catalog, users and settings log nothing. The only
+    // Seeding writes no history of its own: the catalog, users and settings log nothing. The
     // entries are the default groups' permissions, which `access::create_default_groups` logs for
-    // every new company (9 groups in each of Alpha and Beta), as "System".
+    // every new company (9 groups in each of Alpha and Beta), as "System", and the receiving
+    // engine's own `po.received` and `po.closed` entries on the seeded POs (Sprint 15), by their
+    // receiver.
     let logs = AuditLog::query().get().await?;
+    let (groups, others): (Vec<&AuditLog>, Vec<&AuditLog>) = logs.iter().partition(|log| log.record_type == "group");
     assert!(
-        logs.iter()
-            .all(|log| log.record_type == "group" && log.event == "group.changed" && log.user_id.is_none()),
+        groups
+            .iter()
+            .all(|log| log.event == "group.changed" && log.user_id.is_none())
+    );
+    assert_eq!(groups.len(), 18);
+    assert!(
+        others.iter().all(|log| log.record_type == "purchase_order"
+            && ["po.received", "po.closed"].contains(&log.event.as_str())
+            && log.user_id.is_some()),
         "unexpected entries: {:?}",
-        logs.iter()
-            .filter(|log| log.record_type != "group")
+        others
+            .iter()
             .map(|log| (&log.record_type, &log.event, &log.record_label))
             .collect::<Vec<_>>()
     );
-    assert_eq!(logs.len(), 18);
+    let receipts = app::models::Receipt::query().count().await?;
+    assert_eq!(
+        others.iter().filter(|log| log.event == "po.received").count() as u64,
+        receipts
+    );
+    assert_eq!(others.iter().filter(|log| log.event == "po.closed").count(), 1);
     assert!(logs.iter().all(|log| log.owner_company_id.is_none()));
 
     // Ben sees Beta's own list and opens a product Ana's company priced.
@@ -277,7 +292,7 @@ async fn the_dev_seeder_gives_about_20_products_an_image(app: Application) -> la
 
 /// The seeded stock goes through the engine, so the ledger, the levels and the costs agree: every
 /// level is the sum of its moves, every average cost and on-hand total is the last move's, and
-/// the seeded moves write no history (the 18 group entries above stay the only ones).
+/// the seeded moves write no history (the 18 group entries and the POs' receiving entries above).
 #[laravel::test]
 async fn the_dev_seeder_stocks_most_products_through_the_engine(app: Application) -> laravel::Result<()> {
     use app::models::{AdjustmentReason, AuditLog, Company, Location, MoveKind, StockLevel, StockMove, Warehouse};
@@ -455,16 +470,32 @@ async fn the_dev_seeder_stocks_most_products_through_the_engine(app: Application
             assert!(of(MoveKind::Adjustment).any(|line| line.reason == Some(reason)));
         }
     }
+    // Manual seeded moves have no user and no source; receipt moves (Sprint 15's receiving
+    // examples) come from a receipt and name its receiver.
     assert!(
         moves
             .iter()
-            .all(|line| line.user_id.is_none() && line.source_type.is_none())
+            .filter(|line| line.source_type.is_none())
+            .all(|line| line.user_id.is_none() && line.source_id.is_none())
+    );
+    let from_receipts: Vec<&StockMove> = moves.iter().filter(|line| line.source_type.is_some()).collect();
+    assert!(!from_receipts.is_empty());
+    assert!(
+        from_receipts
+            .iter()
+            .all(|line| line.source_type.as_deref() == Some("receipt")
+                && line.source_id.is_some()
+                && line.user_id.is_some()
+                && line.kind == MoveKind::Receipt)
     );
 
-    // No history for the seeded stock.
+    // No history for the seeded stock: only the groups' entries and the POs' receiving entries.
     let logs = AuditLog::query().get().await?;
-    assert_eq!(logs.len(), 18);
-    assert!(logs.iter().all(|log| log.record_type == "group"));
+    assert_eq!(logs.iter().filter(|log| log.record_type == "group").count(), 18);
+    assert!(
+        logs.iter()
+            .all(|log| log.record_type == "group" || log.record_type == "purchase_order")
+    );
 
     Ok(())
 }
@@ -633,5 +664,72 @@ async fn the_dev_seeder_adds_notes_and_anas_notification(app: Application) -> la
     let shown = page.prop("notes").and_then(Value::as_array).map_or(0, Vec::len);
     assert_eq!(shown, 2);
 
+    Ok(())
+}
+
+/// Sprint 15's receiving examples: Alpha's 2% tolerance, four Alpha receipts and one Beta
+/// receipt, and Alpha's receiving POs partially received, received, received by No backorder
+/// (closed) and approved and late.
+#[laravel::test]
+async fn the_dev_seeder_adds_the_receiving_examples(app: Application) -> laravel::Result<()> {
+    use app::models::{Company, PoState, PurchaseOrder, Receipt};
+    use laravel::numeric::Decimal;
+
+    let _disk = storage::fake("local")?;
+    app.seed(seeders::database).await;
+
+    let alpha = Company::query()
+        .filter(Company::code.eq("alpha"))
+        .first_or_fail()
+        .await?;
+    let beta = Company::query()
+        .filter(Company::code.eq("beta"))
+        .first_or_fail()
+        .await?;
+    assert_eq!(alpha.receipt_tolerance.to_string(), "2.00");
+    assert_eq!(beta.receipt_tolerance, Decimal::default());
+
+    let receipts = |company_id: i64| async move {
+        Receipt::query()
+            .filter(Receipt::company_id.eq(company_id))
+            .count()
+            .await
+    };
+    assert_eq!(receipts(alpha.id).await?, 4);
+    assert_eq!(receipts(beta.id).await?, 1);
+
+    // Alpha's POs after the six approval examples, in creation order.
+    let orders = PurchaseOrder::query()
+        .filter(PurchaseOrder::company_id.eq(alpha.id))
+        .order_by(PurchaseOrder::id)
+        .get()
+        .await?;
+    let receiving = &orders[6..];
+    let states: Vec<(PoState, bool)> = receiving
+        .iter()
+        .map(|order| (order.state, order.closed_at.is_some()))
+        .collect();
+    assert_eq!(
+        states,
+        vec![
+            (PoState::PartiallyReceived, false),
+            (PoState::Received, false),
+            (PoState::Received, true),
+            (PoState::Approved, false),
+        ]
+    );
+    let today = app::numbering::company_today(&alpha);
+    let late = &receiving[3];
+    assert!(
+        app::purchasing::is_late(late.state, late.expected_date, today),
+        "{} expected {:?}",
+        late.number,
+        late.expected_date
+    );
+    assert!(
+        receiving[..3]
+            .iter()
+            .all(|order| order.closed_at.is_none() || order.closed_by.is_some())
+    );
     Ok(())
 }

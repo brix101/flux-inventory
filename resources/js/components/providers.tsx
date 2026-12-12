@@ -2,6 +2,7 @@ import { ThemeProvider } from 'next-themes';
 import type { ReactNode } from 'react';
 
 import { ConfirmProvider } from '@/components/confirm-dialog';
+import { UnsavedChangesDialog } from '@/components/record/unsaved-changes-dialog';
 import { Toaster } from '@/components/ui/sonner';
 import { TooltipProvider } from '@/components/ui/tooltip';
 
@@ -11,6 +12,7 @@ export function Providers({ children }: { children: ReactNode }) {
             <TooltipProvider>
                 <ConfirmProvider>
                     {children}
+                    <UnsavedChangesDialog />
                     <Toaster />
                 </ConfirmProvider>
             </TooltipProvider>

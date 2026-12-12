@@ -257,10 +257,10 @@ async fn each_user_gets_what_their_permissions_allow(app: Application) -> larave
     let file = "/alpha/purchase-orders/export";
 
     // May export, but no purchase-orders:view.
-    let stock = member_in(&t.s.alpha, "Ivy Inventory", "ivy@inv.test", &["inventory_manager"]).await?;
-    app.get(list).acting_as(&stock).await.assert_forbidden();
-    let stock2 = member_in(&t.s.alpha, "Ivo Inventory", "ivo@inv.test", &["inventory_manager"]).await?;
-    export_request(&app, &stock2, file).await.assert_forbidden();
+    let seller = member_in(&t.s.alpha, "Ivy Sales", "ivy@sales.test", &["sales_manager"]).await?;
+    app.get(list).acting_as(&seller).await.assert_forbidden();
+    let seller2 = member_in(&t.s.alpha, "Ivo Sales", "ivo@sales.test", &["sales_manager"]).await?;
+    export_request(&app, &seller2, file).await.assert_forbidden();
 
     // Views POs but may not export.
     let viewer = member_in(&t.s.alpha, "Vic Viewer", "vic@viewer.test", &["viewer"]).await?;

@@ -77,7 +77,7 @@ export function ReceiveDialog({ company, preset, locations, units, setCost, onCl
                 <DialogHeader>
                     <DialogTitle>Receive stock</DialogTitle>
                     <DialogDescription>
-                        Stock that came in from outside, such as a delivery.
+                        Stock that came in without a purchase order, such as a sample or a return.
                         {setCost ? '' : ' It comes in at the current average cost.'}
                     </DialogDescription>
                 </DialogHeader>
@@ -161,7 +161,7 @@ export function ReceiveDialog({ company, preset, locations, units, setCost, onCl
                         onChange={(value) => form.setData('note', value)}
                         error={form.errors.note}
                         required
-                        description="Say where this stock came from; receipts from purchase orders come later."
+                        description="Say where this stock came from."
                     />
                     <DialogFooter>
                         <Button type="button" variant="outline" onClick={onClose}>

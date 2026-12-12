@@ -5,6 +5,7 @@
  */
 
 import type { CompanyName } from '@/types/catalog';
+import type { ReceiptLink } from '@/types/receiving';
 
 /** `models::PoState`; draft → to approve → approved → partially received → received, or cancelled. */
 export type PoState = 'draft' | 'to_approve' | 'approved' | 'partially_received' | 'received' | 'cancelled';
@@ -102,6 +103,8 @@ export interface PurchaseOrderListRow {
     total: string;
     /** `null`: the creator's account was removed. */
     createdBy: string | null;
+    /** Approved or partially received and past its company-local expected date (Sprint 15). */
+    late: boolean;
     /** The row's group when the list is grouped: its state key or supplier id. */
     groupKey?: string;
 }
@@ -115,6 +118,8 @@ export type PurchaseOrderListFilters = {
     to_approve: '1' | null;
     /** `1`: requests this user could decide now. */
     waiting_for_me: '1' | null;
+    /** `1`: approved or partially received POs past their expected date. */
+    late: '1' | null;
     sort: string | null;
     group_by: 'state' | 'supplier' | null;
     per_page: number | null;
@@ -207,7 +212,27 @@ export interface PoPageOrder {
     cancelledBy: string | null;
     cancelledAt: string | null;
     cancelReason: string | null;
+    /** No backorder (Sprint 15): who closed it, and when. */
+    closedBy?: string | null;
+    closedAt?: string | null;
+    /** Days past the company-local expected date, `null` when not late ("Late by 3 days", Sprint 15). */
+    lateDays?: number | null;
+    /** The PO has been approved: the lines show the Received column from then on (Sprint 15). */
+    received?: boolean;
+    /** Its receipts, oldest first (the Receipts fact, Sprint 15). */
+    receipts?: ReceiptLink[];
+    /** What No backorder gives up, by line; empty unless partially received (Sprint 15). */
+    backorder?: PoBackorderLine[];
     lines: PoPageLine[];
+}
+
+/** What is still to come on a partially received PO's line, in the line's unit: "4 Box of 100 Hex bolt M8". */
+export interface PoBackorderLine {
+    /** The product's name as the line stored it. */
+    product: string;
+    /** 3 decimals. */
+    quantity: string;
+    unitName: string;
 }
 
 /** A unit the lines' unit pickers may offer. */
@@ -222,6 +247,8 @@ export interface PoAbilities {
     create: boolean;
     edit: boolean;
     cancel: boolean;
+    /** Receive (`purchase-orders:receive`) on an approved or partially received PO (Sprint 15). */
+    receive?: boolean;
 }
 
 /** A new line's fill-in (`purchase_order_line_defaults`): the defaults plus the product's name and unit category. */

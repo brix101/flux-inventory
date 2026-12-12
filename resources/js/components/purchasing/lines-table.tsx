@@ -51,6 +51,11 @@ interface Props {
     errors: Partial<Record<string, string>>;
     /** The most lines allowed. */
     maxLines: number;
+    /**
+     * Each saved line's received quantity by its id, in the line's unit, once the PO is approved: a
+     * Received column beside Quantity (read-only lines only). Leave it out before approval.
+     */
+    received?: Record<number, string> | null;
 }
 
 /**
@@ -75,6 +80,7 @@ export function LinesTable({
     total,
     errors,
     maxLines,
+    received = null,
 }: Props) {
     const change = (key: string, patch: Partial<LineDraft>) =>
         onChange((current) => current.map((line) => (line.key === key ? { ...line, ...patch } : line)));
@@ -106,7 +112,8 @@ export function LinesTable({
     };
     const canAdd = editable && !disabled && !addBlockedBy && lines.length < maxLines;
 
-    const columns = editable ? 7 : 6;
+    const showReceived = received !== null && !editable;
+    const columns = editable || showReceived ? 7 : 6;
 
     return (
         <div className="flex flex-col gap-2">
@@ -114,7 +121,7 @@ export function LinesTable({
             <Table
                 className={cn(
                     'table-fixed [&_tr>*:first-child]:pl-(--card-spacing) [&_tr>*:last-child]:pr-(--card-spacing)',
-                    editable ? 'min-w-[52rem]' : 'min-w-[45rem]',
+                    editable ? 'min-w-[52rem]' : showReceived ? 'min-w-[50rem]' : 'min-w-[45rem]',
                 )}
             >
                 <TableHeader>
@@ -122,6 +129,7 @@ export function LinesTable({
                         <TableHead>Product</TableHead>
                         <TableHead className="w-38">Supplier code</TableHead>
                         <TableHead className={cn('text-right', editable ? 'w-24' : 'w-20')}>Quantity</TableHead>
+                        {showReceived && <TableHead className="w-20 text-right">Received</TableHead>}
                         <TableHead className={editable ? 'w-34' : 'w-28'}>Unit</TableHead>
                         <TableHead className={cn('text-right', editable ? 'w-32' : 'w-28')}>Unit price</TableHead>
                         <TableHead className={cn('text-right', editable ? 'w-28' : 'w-30')}>Total</TableHead>
@@ -148,6 +156,9 @@ export function LinesTable({
                             disabled={disabled}
                             currency={currency}
                             lineTotal={lineTotals[index] ?? null}
+                            received={
+                                showReceived ? ((line.id !== null ? received?.[line.id] : null) ?? null) : undefined
+                            }
                             errors={errors}
                             onChange={(patch) => change(line.key, patch)}
                             onPickProduct={(productId, label) => void pickProduct(line.key, productId, label)}
@@ -225,6 +236,7 @@ function LineRow({
     disabled,
     currency,
     lineTotal,
+    received,
     errors,
     onChange,
     onPickProduct,
@@ -240,6 +252,8 @@ function LineRow({
     disabled: boolean;
     currency: string;
     lineTotal: string | null;
+    /** The Received column's value; `undefined` when the column isn't shown. */
+    received?: string | null;
     errors: Partial<Record<string, string>>;
     onChange: (patch: Partial<LineDraft>) => void;
     /** The picked product's id and its `[SKU] Name` label. */
@@ -286,6 +300,16 @@ function LineRow({
                 </TableCell>
                 <TableCell className="align-top">{supplierCode}</TableCell>
                 <TableCell className="text-right align-top tabular-nums">{formatQuantity(line.quantity)}</TableCell>
+                {received !== undefined && (
+                    <TableCell
+                        className={cn(
+                            'text-right align-top tabular-nums',
+                            (received === null || /^0(\.0*)?$/.test(received)) && 'text-muted-foreground',
+                        )}
+                    >
+                        {received === null ? '—' : formatQuantity(received)}
+                    </TableCell>
+                )}
                 <TableCell className="align-top">{unitName}</TableCell>
                 <TableCell className="text-right align-top tabular-nums">
                     {formatMoney(line.unitPrice, currency, 4)}

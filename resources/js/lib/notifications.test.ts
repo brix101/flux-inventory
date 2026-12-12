@@ -113,6 +113,30 @@ describe('approval notifications', () => {
                 .sentence,
         ).toBe('Ben refused a purchase order in Alpha Trading');
     });
+
+    it('says which PO is late, from whom and since when', () => {
+        const late = line({
+            ...order,
+            kind: 'late',
+            actorName: 'System',
+            label: 'PO2600004',
+            data: { number: 'PO2600004', supplier: 'Acme Supply', expectedDate: '2026-12-10' },
+        });
+        expect(notificationText(late)).toEqual({
+            sentence: 'PO2600004 from Acme Supply is late (expected 10 Dec)',
+            detail: null,
+        });
+        // The day is read as written, never shifted by a timezone.
+        expect(notificationText({ ...late, data: { ...late.data, expectedDate: '2027-01-01' } }).sentence).toBe(
+            'PO2600004 from Acme Supply is late (expected 1 Jan)',
+        );
+        expect(notificationText({ ...late, data: { number: 'PO2600004' } }).sentence).toBe('PO2600004 is late');
+    });
+
+    it('names neither the PO nor the supplier when the reader can no longer view it', () => {
+        const hidden = line({ ...order, kind: 'late', actorName: 'System', label: null, data: {} });
+        expect(notificationText(hidden)).toEqual({ sentence: 'A purchase order is late', detail: null });
+    });
 });
 
 describe('badgeCount', () => {

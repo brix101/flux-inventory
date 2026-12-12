@@ -124,6 +124,20 @@ impl Target {
         }
     }
 
+    /// [`Target::can_view`] from the permissions in the database now ([`access::fresh_grants`]),
+    /// not the request's cached ones: for a re-check under the record's lock, where access may
+    /// have changed since the request (or a test's run) first read it.
+    pub async fn can_view_fresh(&self, user: &User, company: &Company) -> laravel::Result<bool> {
+        if !self.belongs_in(company) {
+            return Ok(false);
+        }
+        if user.is_super_admin {
+            return Ok(true);
+        }
+        let grants = access::fresh_grants(company.id, user.id).await?;
+        Ok(self.viewable_with(|permission| grants.allows(permission)))
+    }
+
     /// Refuses a user who may not view the record in `company`: 404 for another company's
     /// document (its existence stays hidden), 403 otherwise.
     pub async fn ensure_can_view(&self, user: &User, company: &Company) -> laravel::Result<()> {
@@ -179,20 +193,30 @@ pub async fn viewers(company: &Company, target: &Target) -> laravel::Result<Vec<
 /// Those of `ids` who are among [`viewers`], checked one by one: for a note's few mentions or the
 /// person asked to check. Unknown ids and non-members are left out.
 pub async fn viewers_among(company: &Company, target: &Target, ids: &[i64]) -> laravel::Result<Vec<User>> {
-    if ids.is_empty() {
-        return Ok(Vec::new());
-    }
-    let members = company
-        .users()
-        .query()
-        .filter(User::id.is_in(ids.to_vec()))
-        .get()
-        .await?;
-    let mut viewers = Vec::with_capacity(members.len());
-    for member in members {
+    let mut viewers = Vec::with_capacity(ids.len());
+    for member in members_among(company, ids).await? {
         if target.can_view(&member, company).await? {
             viewers.push(member);
         }
     }
     Ok(viewers)
+}
+
+/// [`viewers_among`] with each one's permissions read now ([`Target::can_view_fresh`]): for a
+/// re-check under the record's lock.
+pub async fn fresh_viewers_among(company: &Company, target: &Target, ids: &[i64]) -> laravel::Result<Vec<User>> {
+    let mut viewers = Vec::with_capacity(ids.len());
+    for member in members_among(company, ids).await? {
+        if target.can_view_fresh(&member, company).await? {
+            viewers.push(member);
+        }
+    }
+    Ok(viewers)
+}
+
+async fn members_among(company: &Company, ids: &[i64]) -> laravel::Result<Vec<User>> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    company.users().query().filter(User::id.is_in(ids.to_vec())).get().await
 }

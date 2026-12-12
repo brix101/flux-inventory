@@ -41,7 +41,8 @@ pub async fn sheet(user: &User, company: &Company, filters: &MoveFilters) -> lar
         .get()
         .await?;
     export::too_many(found.len())?;
-    let rows = Rows::load(company, &found, show_cost).await?;
+    // The file holds the receipt numbers, never links.
+    let rows = Rows::load(company, &found, show_cost, false).await?;
 
     let mut columns = vec![
         Column::new(

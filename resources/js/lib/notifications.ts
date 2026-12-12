@@ -59,6 +59,8 @@ export function notificationText(line: NotificationLine): NotificationText {
             return { sentence: `${line.actorName} asked you to approve ${about}`, detail: null };
         case 'approval_decided':
             return { sentence: decisionSentence(line, about), detail: null };
+        case 'late':
+            return { sentence: lateSentence(line), detail: null };
         default:
             return { sentence: `${line.actorName} notified you about ${about}`, detail: null };
     }
@@ -79,6 +81,30 @@ function decisionSentence(line: NotificationLine, about: string): string {
         default:
             return `${line.actorName} decided on ${about}`;
     }
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** A calendar day as a late line names it: "2026-12-10" → "10 Dec". Read as written, never through a timezone. */
+function shortDay(day: string): string {
+    const [, month, date] = day.split('-').map(Number);
+    const name = MONTHS[month - 1];
+
+    return name && date ? `${date} ${name}` : day;
+}
+
+/**
+ * "PO2600004 from Acme Supply is late (expected 10 Dec)", sent by the system. Redacted, it names
+ * neither the PO nor the supplier: "A purchase order is late".
+ */
+function lateSentence(line: NotificationLine): string {
+    if (line.label === null) {
+        return 'A purchase order is late';
+    }
+    const from = line.data.supplier ? ` from ${line.data.supplier}` : '';
+    const expected = line.data.expectedDate ? ` (expected ${shortDay(line.data.expectedDate)})` : '';
+
+    return `${line.data.number ?? line.label}${from} is late${expected}`;
 }
 
 /** The URL that opens a line: marks it read and goes to the record in its own company. */

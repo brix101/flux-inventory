@@ -1464,7 +1464,9 @@ async fn the_dev_seeder_adds_supplier_prices_and_draft_pos(app: Application) -> 
         .first_or_fail()
         .await?;
     // Alpha's six by dana in each approval state (slice 2: two drafts, one waiting, one approved,
-    // one refused back to draft, one cancelled); Beta's three drafts.
+    // one refused back to draft, one cancelled), then Sprint 15's receiving examples (partially
+    // received, received, closed with No backorder, approved and late); Beta's three drafts and
+    // one partially received.
     let alpha_states = [
         PoState::Draft,
         PoState::Draft,
@@ -1472,8 +1474,18 @@ async fn the_dev_seeder_adds_supplier_prices_and_draft_pos(app: Application) -> 
         PoState::Approved,
         PoState::Draft,
         PoState::Cancelled,
+        PoState::PartiallyReceived,
+        PoState::Received,
+        PoState::Received,
+        PoState::Approved,
     ];
-    for (company, states) in [(&alpha, &alpha_states[..]), (&beta, &[PoState::Draft; 3][..])] {
+    let beta_states = [
+        PoState::Draft,
+        PoState::Draft,
+        PoState::Draft,
+        PoState::PartiallyReceived,
+    ];
+    for (company, states) in [(&alpha, &alpha_states[..]), (&beta, &beta_states[..])] {
         let orders = PurchaseOrder::query()
             .filter(PurchaseOrder::company_id.eq(company.id))
             .order_by(PurchaseOrder::id)

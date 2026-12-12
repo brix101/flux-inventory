@@ -7,13 +7,13 @@ import { RecordHeader } from '@/components/record/record-header';
 import { RECORD_CARD, RECORD_CARD_HEADER, RecordPage } from '@/components/record/record-page';
 import { EnterSubmits, SaveActions, UnsavedBadge } from '@/components/record/save-actions';
 import { DocumentNumbersCard } from '@/components/settings/document-numbers-card';
+import { ReceivingCard } from '@/components/settings/receiving-card';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { useCan } from '@/hooks/use-can';
 import { useRecordSave } from '@/hooks/use-record-save';
 import { useSaveShortcut } from '@/hooks/use-save-shortcut';
-import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
 import { AppLayout } from '@/layouts/app-layout';
 import {
     changedDocumentRows,
@@ -38,7 +38,7 @@ import {
     wholeNumber,
 } from '@/lib/sku-format';
 import type { Company, HistoryEntry } from '@/types';
-import type { DocumentNumbering, ProductNumbering } from '@/types/settings';
+import type { DocumentNumbering, ProductNumbering, Receiving } from '@/types/settings';
 
 interface Props {
     company: Company;
@@ -46,6 +46,7 @@ interface Props {
     today: string;
     products: ProductNumbering;
     documentNumbers: DocumentNumbering[];
+    receiving: Receiving;
     history?: HistoryEntry[];
 }
 
@@ -55,20 +56,23 @@ interface SettingsData {
     sku_padding: string;
     next_sku_number: string;
     document_numbers: DocumentRows;
+    receipt_tolerance: string;
 }
 
-function settingsData({ products, documentNumbers }: Props): SettingsData {
+function settingsData({ products, documentNumbers, receiving }: Props): SettingsData {
     return {
         sku_prefix: products.skuPrefix,
         sku_padding: String(products.skuPadding),
         next_sku_number: String(products.nextSkuNumber),
         document_numbers: documentRows(documentNumbers),
+        receipt_tolerance: receiving.receiptTolerance,
     };
 }
 
 /**
  * What Save sends: the Products card's fields, its next number only when changed (the server keeps
- * it otherwise), and only the changed document number rows with only their changed fields.
+ * it otherwise), only the changed document number rows with only their changed fields, and the
+ * tolerance only when changed (blank goes as `null`, refused like a blank next number).
  */
 function request(data: SettingsData, baseline: SettingsData) {
     const documentNumbers = changedDocumentRows(data.document_numbers, baseline.document_numbers);
@@ -80,6 +84,9 @@ function request(data: SettingsData, baseline: SettingsData) {
             next_sku_number: data.next_sku_number.trim() === '' ? null : asNumber(data.next_sku_number),
         }),
         ...(documentNumbers && { document_numbers: documentNumbers }),
+        ...(data.receipt_tolerance !== baseline.receipt_tolerance && {
+            receipt_tolerance: data.receipt_tolerance.trim() === '' ? null : data.receipt_tolerance.trim(),
+        }),
     };
 }
 
@@ -130,30 +137,38 @@ function CompanySettingsRecord(props: Props) {
             sent = data;
             return request(data, baseline.current);
         });
-        return submitPart((options) => form.put(`/${company.code}/settings/company`, options), {
-            preserveScroll: true,
-            // The next numbers are the new prefixes' now: take the server's values for every field
-            // (each document row's too) not touched while it saved.
-            onSuccess: (page) => {
-                if (!('products' in page.props) || !('documentNumbers' in page.props)) return;
-                const saved = settingsData(page.props as unknown as Props);
-                form.setData((current) => ({
-                    ...keepEdits(current, sent, saved),
-                    document_numbers: keepRowEdits(
-                        current.document_numbers,
-                        sent.document_numbers,
-                        saved.document_numbers,
-                    ),
-                }));
-                form.setDefaults(saved);
-                baseline.current = saved;
+        return submitPart(
+            (options) => form.put(`/${company.code}/settings/company`, options),
+            {
+                preserveScroll: true,
+                // The next numbers are the new prefixes' now: take the server's values for every field
+                // (each document row's too) not touched while it saved.
+                onSuccess: (page) => {
+                    if (
+                        !('products' in page.props) ||
+                        !('documentNumbers' in page.props) ||
+                        !('receiving' in page.props)
+                    )
+                        return;
+                    const saved = settingsData(page.props as unknown as Props);
+                    form.setData((current) => ({
+                        ...keepEdits(current, sent, saved),
+                        document_numbers: keepRowEdits(
+                            current.document_numbers,
+                            sent.document_numbers,
+                            saved.document_numbers,
+                        ),
+                    }));
+                    form.setDefaults(saved);
+                    baseline.current = saved;
+                },
             },
-        });
+            form,
+        );
     };
 
     const record = useRecordSave([{ form, editable, save: saveSettings }]);
     const save = () => void record.save();
-    useUnsavedChanges(record.dirty);
     useSaveShortcut(save, record.dirty && !record.running);
 
     const setDocumentField = (code: string, field: keyof DocumentRowData, value: string) =>
@@ -206,6 +221,13 @@ function CompanySettingsRecord(props: Props) {
                             changedDocumentRows(form.data.document_numbers, baseline.current.document_numbers) !== null
                         }
                         onChange={setDocumentField}
+                    />
+                    <ReceivingCard
+                        value={form.data.receipt_tolerance}
+                        baseline={baseline.current.receipt_tolerance}
+                        error={form.errors.receipt_tolerance}
+                        editable={editable}
+                        onChange={(value) => form.setData('receipt_tolerance', value)}
                     />
                     <EnterSubmits />
                 </fieldset>

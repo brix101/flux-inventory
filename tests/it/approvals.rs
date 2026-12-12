@@ -824,7 +824,7 @@ async fn approval_lines_are_redacted_without_view_but_keep_the_decision(_app: Ap
 
     // Without purchase-orders:view (permissions load once per test, so another member): no
     // number, no amount.
-    let blind = member_in(&s.alpha, "Bl Ind", "blind@approvals.test", &["inventory_user"]).await?;
+    let blind = member_in(&s.alpha, "Bl Ind", "blind@approvals.test", &[]).await?;
     let to_blind = notifications::send(
         Some(&ana),
         blind.id,

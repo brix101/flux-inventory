@@ -193,11 +193,12 @@ async fn on_hand_and_forecast_across_locations_never_count_beta(app: Application
     let s = companies().await?;
     let bolt = stocked_bolt(&s).await?;
 
+    // Inventory: Manager views POs through Inventory: User (Sprint 15), so Purchased shows too.
     let response = app.get(alpha_page(&bolt)).acting_as(&s.alpha_user).await;
     let page = response.assert_ok().assert_inertia();
     assert_eq!(
         page.prop("stock"),
-        Some(&json!({ "onHand": "15.000", "forecast": "11.500", "unit": "pcs" }))
+        Some(&json!({ "onHand": "15.000", "forecast": "11.500", "purchased": "0.000", "unit": "pcs" }))
     );
 
     let response = app
@@ -207,7 +208,7 @@ async fn on_hand_and_forecast_across_locations_never_count_beta(app: Application
     let page = response.assert_ok().assert_inertia();
     assert_eq!(
         page.prop("stock"),
-        Some(&json!({ "onHand": "100.000", "forecast": "60.000", "unit": "pcs" }))
+        Some(&json!({ "onHand": "100.000", "forecast": "60.000", "purchased": "0.000", "unit": "pcs" }))
     );
 
     Ok(())

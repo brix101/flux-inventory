@@ -1,12 +1,14 @@
 //! Settings → Company: the company's own settings, one card each. Name, code, currency and
 //! timezone are shown, not edited here. The Products card holds the SKU sequence, the Document
-//! numbers card each document type's sequence (Sprint 13).
+//! numbers card each document type's sequence (Sprint 13), the Receiving card the over-receipt
+//! tolerance (Sprint 15).
 
 use std::collections::BTreeMap;
 
 use laravel::auth::Authenticated;
 use laravel::inertia::{self, Page, props};
 use laravel::model::update;
+use laravel::numeric::Decimal;
 use laravel::prelude::*;
 use laravel::validation::{Field, InputValue, InvalidInput, RuleError, Sometimes, ValidatesRequest, ValidationRule};
 use serde::Serialize;
@@ -43,6 +45,15 @@ pub struct CompanySettingsForm {
     // fields. `bail` stops at a bad key, so no error is ever keyed by a code the client made up.
     #[validate(bail, DocumentCodes, invalid = "Unknown document type.")]
     document_numbers: Option<BTreeMap<String, DocumentNumberRow>>,
+    // Receiving card: sent only when changed. `decimal` refuses exponents and a third decimal.
+    #[validate(
+        required.message("Enter a percentage from 0 to 100, with up to 2 decimals."),
+        decimal(0, 2).message("Enter a percentage from 0 to 100, with up to 2 decimals."),
+        min_value(0).message("Enter a percentage from 0 to 100, with up to 2 decimals."),
+        max_value(100).message("Enter a percentage from 0 to 100, with up to 2 decimals."),
+        invalid = "Enter a percentage from 0 to 100, with up to 2 decimals.",
+    )]
+    receipt_tolerance: Sometimes<Decimal>,
 }
 
 /// A changed row of the Document numbers card; fields left out stay as they are. A `label` or
@@ -119,6 +130,14 @@ impl ValidatesRequest for CompanySettingsForm {
     }
 }
 
+/// The Receiving card (`Receiving` in `types/settings.ts`).
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Receiving {
+    /// With its 2 decimals: "2.00".
+    receipt_tolerance: Decimal,
+}
+
 /// The Products card (`ProductNumbering` in `types/settings.ts`).
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -156,6 +175,9 @@ pub async fn edit(user: Authenticated<User>, company: Company) -> laravel::Resul
             .collect(),
     };
     let document_numbers = numbering::document_numberings(&company).await?;
+    let receiving = Receiving {
+        receipt_tolerance: company.receipt_tolerance.with_scale(2),
+    };
     let company_id = company.id;
 
     Ok(inertia::render(
@@ -170,6 +192,7 @@ pub async fn edit(user: Authenticated<User>, company: Company) -> laravel::Resul
             "today" => numbering::company_today(&company).to_string(),
             "products" => products,
             "documentNumbers" => document_numbers,
+            "receiving" => receiving,
             "company" => company,
         },
     ))
@@ -202,6 +225,9 @@ pub async fn update(
         // problem; any refusal rolls the whole save back.
         let mut errors = InvalidInput::new();
         collect_invalid(save_products(&mut company, &form, next_sku_number).await, &mut errors)?;
+        if let Some(tolerance) = form.receipt_tolerance.present() {
+            save_receiving(&mut company, tolerance).await?;
+        }
         if !document_numbers.is_empty() {
             collect_invalid(
                 numbering::save_document_numbers(&company, &document_numbers).await,
@@ -283,5 +309,18 @@ async fn save_products(
     if let Some(number) = next_sku_number {
         numbering::set_next_sku_number(company, number).await?;
     }
+    Ok(())
+}
+
+/// Saves the Receiving card on the locked company, only when the tolerance changed (`2` and
+/// `2.00` are the same), so an unchanged value writes no history line.
+async fn save_receiving(company: &mut Company, tolerance: &Decimal) -> laravel::Result<()> {
+    if *tolerance == company.receipt_tolerance {
+        return Ok(());
+    }
+    update!(company {
+        receipt_tolerance: tolerance.clone()
+    })
+    .await?;
     Ok(())
 }

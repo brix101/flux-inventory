@@ -111,6 +111,8 @@ export const apps: NavApp[] = [
                     label: 'New purchase order',
                 },
             },
+            // No "+": a receipt is made from a PO's Receive button.
+            { title: 'Receipts', path: '/receipts', permission: 'purchase-orders:view' },
         ],
     },
     {

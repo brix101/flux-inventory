@@ -22,7 +22,6 @@ import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { Textarea } from '@/components/ui/textarea';
 import { useRecordSave } from '@/hooks/use-record-save';
 import { useSaveShortcut } from '@/hooks/use-save-shortcut';
-import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
 import { AppLayout } from '@/layouts/app-layout';
 import { joinNames, sharedDetailsText } from '@/lib/product-cards';
 import { changedFields, keepEdits, submitPart, type SaveResult } from '@/lib/record-save';
@@ -145,7 +144,7 @@ function ContactRecord(props: Props & { base: string; title: string }) {
 
     const saveContact = async (): Promise<SaveResult> => {
         if (!partner) {
-            return submitPart((options) => form.post(base, options), { onSuccess: () => form.setDefaults() });
+            return submitPart((options) => form.post(base, options), { onSuccess: () => form.setDefaults() }, form);
         }
         if (partner.usedBy.length > 0) {
             const confirmed = await confirm({
@@ -160,19 +159,23 @@ function ContactRecord(props: Props & { base: string; title: string }) {
             sent = data;
             return data;
         });
-        return submitPart((options) => form.put(`${base}/${partner.id}`, options), {
-            preserveScroll: true,
-            // The server tidies what was typed (a lowercase email, blanks cleared): start again from
-            // it, keeping anything typed while it saved.
-            onSuccess: (page) => {
-                const props = page.props as unknown as Props;
-                const saved = formData(props.partner, null);
-                form.setData((current) => keepEdits(current, sent, saved));
-                form.setDefaults(saved);
-                setSavedContact(saved);
-                resyncSettings(props.settings);
+        return submitPart(
+            (options) => form.put(`${base}/${partner.id}`, options),
+            {
+                preserveScroll: true,
+                // The server tidies what was typed (a lowercase email, blanks cleared): start again from
+                // it, keeping anything typed while it saved.
+                onSuccess: (page) => {
+                    const props = page.props as unknown as Props;
+                    const saved = formData(props.partner, null);
+                    form.setData((current) => keepEdits(current, sent, saved));
+                    form.setDefaults(saved);
+                    setSavedContact(saved);
+                    resyncSettings(props.settings);
+                },
             },
-        });
+            form,
+        );
     };
 
     const saveSettings = (): Promise<SaveResult> => {
@@ -184,30 +187,38 @@ function ContactRecord(props: Props & { base: string; title: string }) {
             sent = data;
             return changedFields(data, settingsBaseline.current);
         });
-        return submitPart((options) => settingsForm.put(`${base}/${partner.id}/settings`, options), {
-            preserveScroll: true,
-            // The contact form is on the same page, so these errors come back under their own name.
-            errorBag: 'settings',
-            // Field errors show on the card; a refusal (403) has no field, so it shows as a toast.
-            onError: (errors) => {
-                if (!Object.keys(errors).some((field) => field in settingsForm.data)) showError(errors);
+        return submitPart(
+            (options) => settingsForm.put(`${base}/${partner.id}/settings`, options),
+            {
+                preserveScroll: true,
+                // The contact form is on the same page, so these errors come back under their own name.
+                errorBag: 'settings',
+                // Field errors show on the card; a refusal (403) has no field, so it shows as a toast.
+                onError: (errors) => {
+                    if (!Object.keys(errors).some((field) => field in settingsForm.data)) showError(errors);
+                },
+                // The server tidies what was typed (notes trimmed): start again from what it saved.
+                onSuccess: (page) => {
+                    const saved = settingsData((page.props as unknown as Props).settings);
+                    settingsForm.setData((current) => keepEdits(current, sent, saved));
+                    settingsForm.setDefaults(saved);
+                    settingsBaseline.current = saved;
+                },
             },
-            // The server tidies what was typed (notes trimmed): start again from what it saved.
-            onSuccess: (page) => {
-                const saved = settingsData((page.props as unknown as Props).settings);
-                settingsForm.setData((current) => keepEdits(current, sent, saved));
-                settingsForm.setDefaults(saved);
-                settingsBaseline.current = saved;
-            },
-        });
+            settingsForm,
+        );
     };
 
     const contactEditable = partner ? can.editShared : true;
     const settingsEditable = !!partner && !!settings && (can.editCustomerTerms || can.editSupplierTerms);
-    const record = useRecordSave([
-        { form, editable: contactEditable, always: !partner, save: saveContact },
-        { form: settingsForm, editable: settingsEditable, save: saveSettings },
-    ]);
+    const record = useRecordSave(
+        [
+            { form, editable: contactEditable, always: !partner, save: saveContact },
+            { form: settingsForm, editable: settingsEditable, save: saveSettings },
+        ],
+        // After a Save that came back with errors (the header's or the leave dialog's), the first part with them opens.
+        { afterSave: () => tabs.saved() },
+    );
     const showsSettings = !!partner && !!settings;
     // The name, roles, email and phone sit above the tabs: their errors open no tab.
     const generalFields = fieldsExcept(form.data, SHEET_FIELDS);
@@ -217,9 +228,7 @@ function ContactRecord(props: Props & { base: string; title: string }) {
         { value: 'general', invalid: generalInvalid },
         ...(showsSettings ? [{ value: 'settings', invalid: settingsInvalid }] : []),
     ]);
-    // After a Save that came back with errors, the first part with them opens.
-    const save = () => void record.save().finally(tabs.saved);
-    useUnsavedChanges(record.dirty);
+    const save = () => void record.save();
     useSaveShortcut(save, record.dirty && !record.running);
 
     const submit = (event: React.FormEvent) => {

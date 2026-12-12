@@ -43,7 +43,7 @@ pub async fn sheet(
     let list = purchase_order_list::query(company, filters, waiting);
     let found = list.ordered.clone().limit(MAX_ROWS as u64 + 1).get().await?;
     export::too_many(found.len())?;
-    let rows = Rows::load(list.grouping, &found).await?;
+    let rows = Rows::load(company, list.grouping, &found).await?;
 
     let columns = vec![
         Column::new("Number", Kind::Text),

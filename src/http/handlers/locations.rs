@@ -18,7 +18,7 @@ use serde::Serialize;
 use crate::access::Permission;
 use crate::audit;
 use crate::list::{GroupCount, group_key, headers, page_size, search_term};
-use crate::models::{Company, CompanyPolicy, Location, StockLevel, StockMove, User, Warehouse};
+use crate::models::{Company, CompanyPolicy, Location, Receipt, StockLevel, StockMove, User, Warehouse};
 use crate::unique::explain_unique_violation;
 
 #[laravel::input]
@@ -484,10 +484,18 @@ async fn product_counts(location_ids: &[i64]) -> laravel::Result<HashMap<i64, i6
     Ok(counts.into_iter().map(|row| (row.key, row.count)).collect())
 }
 
-/// A location is used once a stock level or a move (at either end) points at it.
+/// A location is used once a stock level, a move (at either end) or a receipt points at it. A
+/// receipt of Services only makes no move, and its row still holds the location.
 pub(super) async fn is_used(location_id: i64) -> laravel::Result<bool> {
     if StockLevel::query()
         .filter(StockLevel::location_id.eq(location_id))
+        .exists()
+        .await?
+    {
+        return Ok(true);
+    }
+    if Receipt::query()
+        .filter(Receipt::location_id.eq(location_id))
         .exists()
         .await?
     {

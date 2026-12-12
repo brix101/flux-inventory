@@ -27,7 +27,9 @@ use crate::approvals;
 use crate::audit;
 use crate::export::MAX_ROWS;
 use crate::list::{self, page_size};
-use crate::models::{Company, CompanyPolicy, Partner, PoState, Product, PurchaseOrder, PurchaseOrderLine, Unit, User};
+use crate::models::{
+    Company, CompanyPolicy, Partner, PoState, Product, PurchaseOrder, PurchaseOrderLine, Receipt, Unit, User,
+};
 use crate::notes;
 use crate::numbering;
 use crate::purchase_order_list::{self, PurchaseOrderListQuery};
@@ -120,7 +122,36 @@ struct OrderDetail {
     cancelled_by: Option<String>,
     cancelled_at: Option<Timestamp>,
     cancel_reason: Option<String>,
+    /// Days past the company-local expected date ("Late by 3 days"); `None` when not late.
+    late_days: Option<i64>,
+    /// No backorder (Sprint 15): who closed it, and when.
+    closed_by: Option<String>,
+    closed_at: Option<Timestamp>,
+    /// Approved at some point and not cancelled: the lines show the Received column.
+    received: bool,
+    /// Its receipts, oldest first (the Receipts fact).
+    receipts: Vec<ReceiptLink>,
+    /// What No backorder would give up, line by line; empty unless partially received.
+    backorder: Vec<BackorderLine>,
     lines: Vec<LineDetail>,
+}
+
+/// A receipt as the PO page links it (`ReceiptLink` in `types/receiving.ts`).
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ReceiptLink {
+    id: i64,
+    number: String,
+    received_at: Timestamp,
+}
+
+/// What is still to come on a line, in its own unit: "4 Box of 100 Hex bolt M8" (`PoBackorderLine`).
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BackorderLine {
+    product: String,
+    quantity: Decimal,
+    unit_name: String,
 }
 
 /// One line as the page shows it (`PoPageLine`).
@@ -140,17 +171,9 @@ struct LineDetail {
     received_quantity: Decimal,
 }
 
-/// A line's product as the PO page names it, Odoo style: `[P2600012] Hex bolt M8`, or the name
-/// alone without a SKU. `lib/product-label.ts` names the picker's search results the same way.
-fn product_label(sku: &str, name: &str) -> String {
-    match sku.trim() {
-        "" => name.to_owned(),
-        sku => format!("[{sku}] {name}"),
-    }
-}
-
 impl OrderDetail {
-    async fn load(order: PurchaseOrder) -> laravel::Result<Self> {
+    async fn load(company: &Company, order: PurchaseOrder) -> laravel::Result<Self> {
+        let late_days = purchasing::late_days(company, &order);
         let lines = lines_of(order.id).await?;
         let product_ids: Vec<i64> = lines.iter().map(|line| line.product_id).collect();
         let products: HashMap<i64, String> = Product::query()
@@ -158,10 +181,27 @@ impl OrderDetail {
             .get()
             .await?
             .into_iter()
-            .map(|product| (product.id, product_label(&product.sku, &product.name)))
+            .map(|product| (product.id, purchasing::product_label(&product.sku, &product.name)))
+            .collect();
+        let backorder = backorder_of(&order, &lines).await?;
+        let receipts = Receipt::query()
+            .filter(Receipt::purchase_order_id.eq(order.id) & Receipt::company_id.eq(order.company_id))
+            .order_by(Receipt::received_at)
+            .order_by(Receipt::id)
+            .get()
+            .await?
+            .into_iter()
+            .map(|receipt| ReceiptLink {
+                id: receipt.id,
+                number: receipt.number,
+                received_at: receipt.received_at,
+            })
             .collect();
         let supplier = Partner::find_or_fail(order.supplier_id).await?;
-        let user_ids: Vec<i64> = [order.created_by, order.cancelled_by].into_iter().flatten().collect();
+        let user_ids: Vec<i64> = [order.created_by, order.cancelled_by, order.closed_by]
+            .into_iter()
+            .flatten()
+            .collect();
         let users: HashMap<i64, String> = User::query()
             .filter(User::id.is_in(user_ids))
             .get()
@@ -200,6 +240,7 @@ impl OrderDetail {
             },
             created_by: name_of(order.created_by),
             cancelled_by: name_of(order.cancelled_by),
+            closed_by: name_of(order.closed_by),
             id: order.id,
             number: order.number,
             state: order.state,
@@ -211,8 +252,41 @@ impl OrderDetail {
             approved_at: order.approved_at,
             cancelled_at: order.cancelled_at,
             cancel_reason: order.cancel_reason,
+            late_days,
+            closed_at: order.closed_at,
+            received: PoState::APPROVED.contains(&order.state),
+            receipts,
+            backorder,
         })
     }
+}
+
+/// What is left to come on a partially received PO, in each line's unit, named by the line's stored
+/// product name as `po.closed` names it: what No backorder's confirm lists. Nothing in any other state.
+async fn backorder_of(order: &PurchaseOrder, lines: &[PurchaseOrderLine]) -> laravel::Result<Vec<BackorderLine>> {
+    if order.state != PoState::PartiallyReceived {
+        return Ok(Vec::new());
+    }
+    let short: Vec<&PurchaseOrderLine> = lines
+        .iter()
+        .filter(|line| line.received_quantity < line.quantity)
+        .collect();
+    let unit_ids: Vec<i64> = short.iter().map(|line| line.unit_id).collect();
+    let units: HashMap<i64, String> = Unit::query()
+        .filter(Unit::id.is_in(unit_ids))
+        .get()
+        .await?
+        .into_iter()
+        .map(|unit| (unit.id, unit.name))
+        .collect();
+    Ok(short
+        .into_iter()
+        .map(|line| BackorderLine {
+            product: line.description.clone(),
+            quantity: (&line.quantity - &line.received_quantity).with_scale(3),
+            unit_name: units.get(&line.unit_id).cloned().unwrap_or_default(),
+        })
+        .collect())
 }
 
 /// A unit for the lines' unit pickers, which offer the units of the product's category.
@@ -245,14 +319,18 @@ struct Abilities {
     create: bool,
     edit: bool,
     cancel: bool,
+    /// Receive (`purchase-orders:receive`), on an approved or partially received PO.
+    receive: bool,
 }
 
-async fn abilities(user: &User, company: &Company) -> laravel::Result<Abilities> {
+async fn abilities(user: &User, company: &Company, order: Option<&PurchaseOrder>) -> laravel::Result<Abilities> {
     let can = async |permission: Permission| user.can(CompanyPolicy::allows, (company, &permission)).await;
+    let receivable = order.is_some_and(|order| PoState::OPEN_FOR_RECEIPT.contains(&order.state));
     Ok(Abilities {
         create: can(Permission::PurchaseOrdersCreate).await?,
         edit: can(Permission::PurchaseOrdersEdit).await?,
         cancel: can(Permission::PurchaseOrdersCancel).await?,
+        receive: receivable && can(Permission::PurchaseOrdersReceive).await?,
     })
 }
 
@@ -267,7 +345,7 @@ pub async fn create(user: Authenticated<User>, company: Company) -> laravel::Res
             "order" => None::<OrderDetail>,
             "approval" => None::<approvals::Bar>,
             "units" => unit_choices().await?,
-            "can" => abilities(&user, &company).await?,
+            "can" => abilities(&user, &company, None).await?,
             "company" => company,
         },
     ))
@@ -353,6 +431,7 @@ pub async fn edit(
     };
 
     let approval = approvals::bar(&user, &company, &purchase_order).await?;
+    let can = abilities(&user, &company, Some(&purchase_order)).await?;
 
     Ok(inertia::render(
         "purchase-orders/Form",
@@ -361,9 +440,9 @@ pub async fn edit(
             "history" => inertia::defer(history).rescue(),
             "notes" => inertia::defer(notes).rescue(),
             "neighbours" => inertia::defer(neighbours).group("neighbours").rescue(),
-            "order" => Some(OrderDetail::load(purchase_order).await?),
+            "order" => Some(OrderDetail::load(&company, purchase_order).await?),
             "units" => unit_choices().await?,
-            "can" => abilities(&user, &company).await?,
+            "can" => can,
             "company" => company,
         },
     ))
@@ -770,7 +849,7 @@ pub async fn index(
         .paginate(page_size(filters.per_page))
         .await?
         .on_each_side(1);
-    let rows = purchase_order_list::Rows::load(list.grouping, page.items()).await?;
+    let rows = purchase_order_list::Rows::load(&company, list.grouping, page.items()).await?;
     let page_keys: Vec<String> = page
         .items()
         .iter()

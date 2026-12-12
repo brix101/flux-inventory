@@ -355,6 +355,7 @@ describe('createAction', () => {
             'Stock',
             'Moves',
             'Locations',
+            'Receipts',
             'Company',
             'Audit log',
         ]);
@@ -400,7 +401,10 @@ describe('Purchase menu', () => {
         const purchase = (granted: string[]) => visibleApps(apps, can(granted)).find((app) => app.key === 'purchase');
         const orders = apps.flatMap((app) => app.items).find((entry) => entry.title === 'Purchase orders')!;
 
-        expect(purchase(['purchase-orders:view'])?.items.map((item) => item.title)).toEqual(['Purchase orders']);
+        expect(purchase(['purchase-orders:view'])?.items.map((item) => item.title)).toEqual([
+            'Purchase orders',
+            'Receipts',
+        ]);
         expect(purchase(['purchase-orders:create'])).toBeUndefined();
         expect(purchase(['products:view', 'suppliers:view'])).toBeUndefined();
         expect(createAction(orders, can(['purchase-orders:view']))).toBeNull();
@@ -414,6 +418,16 @@ describe('Purchase menu', () => {
 
         expect(current?.app.key).toBe('purchase');
         expect(current?.item.title).toBe('Purchase orders');
+    });
+
+    it('selects Purchase → Receipts for a receipt page, and offers no "+"', () => {
+        const current = findCurrent(apps, '/alpha/receipts/7');
+        const receipts = apps.flatMap((app) => app.items).find((entry) => entry.title === 'Receipts')!;
+
+        expect(current?.app.key).toBe('purchase');
+        expect(current?.item.title).toBe('Receipts');
+        expect(receipts.permission).toBe('purchase-orders:view');
+        expect(createAction(receipts, can(['purchase-orders:view', 'purchase-orders:receive']))).toBeNull();
     });
 });
 

@@ -861,10 +861,10 @@ async fn each_action_needs_its_permission(app: Application) -> laravel::Result<(
     let order = purchase_order(&s.alpha, &acme, &buyer, vec![po_line(&bolt, "1", "1")]).await?;
     let url = format!("/alpha/purchase-orders/{}", order.id);
     let viewer = member_in(&s.alpha, "Vic Viewer", "vic@viewer.test", &["viewer"]).await?;
-    let stocker = member_in(&s.alpha, "Sid Stock", "sid@stock.test", &["inventory_user"]).await?;
+    let seller = member_in(&s.alpha, "Sid Sales", "sid@sales.test", &["sales_own"]).await?;
 
     // No `purchase-orders:view`.
-    app.get(&url).acting_as(&stocker).await.assert_forbidden();
+    app.get(&url).acting_as(&seller).await.assert_forbidden();
     // View only.
     app.get(&url)
         .acting_as(&viewer)

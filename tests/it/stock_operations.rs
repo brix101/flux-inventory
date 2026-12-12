@@ -1,9 +1,10 @@
 //! Receive, Adjust and Transfer through their handlers, and the stock pickers' product search.
 
 use crate::support::{
-    TwoCompanies, entries, join, location, main_location, main_warehouse, product, put_in_groups, receive,
-    two_companies,
+    TwoCompanies, entries, join, location, main_location, main_warehouse, override_access, product, put_in_groups,
+    receive, two_companies,
 };
+use app::access::Permission;
 use app::models::{CompanyProduct, Product, ProductType, StockLevel, StockMove, Unit, UnitCategory, User};
 use laravel::model::{create, update};
 use laravel::numeric::Decimal;
@@ -56,7 +57,9 @@ async fn each_operation_needs_its_own_permission(app: Application) -> laravel::R
     let clerk = member(&s.alpha, "Cleo Clerk", "cleo@test.test", &["inventory_user"]).await?;
     let manager = member(&s.alpha, "Max Manager", "max@test.test", &["inventory_manager"]).await?;
 
-    let receipt = json!({ "product_id": bolt.id, "to_location_id": stock.id, "note": "Delivery", "quantity": "1" });
+    let receipt = json!({
+        "product_id": bolt.id, "to_location_id": stock.id, "note": "Delivery", "quantity": "1", "unit_price": "1",
+    });
     let adjustment = json!({
         "product_id": bolt.id, "location_id": stock.id, "direction": "remove", "quantity": "1", "reason": "damaged",
     });
@@ -74,12 +77,16 @@ async fn each_operation_needs_its_own_permission(app: Application) -> laravel::R
     post(&app, &clerk, "/alpha/stock/adjustments", adjustment.clone())
         .await
         .assert_status(403);
+    // A receipt without a purchase order is an adjustment: `stock-movements:create` isn't enough.
+    post(&app, &clerk, "/alpha/stock/receipts", receipt.clone())
+        .await
+        .assert_status(403);
     post(&app, &viewer, "/alpha/stock/transfers", transfer.clone())
         .await
         .assert_status(403);
     assert_eq!(moves_of(&bolt).await?.len(), 1, "only the setup's receipt");
 
-    post(&app, &clerk, "/alpha/stock/receipts", receipt)
+    post(&app, &manager, "/alpha/stock/receipts", receipt)
         .await
         .assert_redirect();
     post(&app, &clerk, "/alpha/stock/transfers", transfer)
@@ -181,6 +188,7 @@ async fn another_companys_location_is_refused_on_its_own_field(app: Application)
 async fn a_receipt_without_products_edit_comes_in_at_the_current_average(app: Application) -> laravel::Result<()> {
     let s = two_companies().await?;
     let clerk = member(&s.alpha, "Cleo Clerk", "cleo@test.test", &["inventory_user"]).await?;
+    override_access(&s.alpha, &clerk, &[(Permission::StockMovementsAdjust, true)]).await?;
     let manager = member(&s.alpha, "Max Manager", "max@test.test", &["inventory_manager"]).await?;
     let bolt = product(&s.alpha, "Hex bolt", "HB-1").await?;
     let stock = main_location(&s.alpha).await?;
@@ -669,6 +677,67 @@ async fn a_manual_receipt_needs_a_note(app: Application) -> laravel::Result<()> 
     .await
     .assert_redirect();
     assert_eq!(moves_of(&bolt).await?[0].note.as_deref(), Some("Found in the van"));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_manual_receipt_needs_adjust_stock_even_with_receive_stock(app: Application) -> laravel::Result<()> {
+    let s = two_companies().await?;
+    let bolt = product(&s.alpha, "Hex bolt", "HB-1").await?;
+    let stock = main_location(&s.alpha).await?;
+    let receipt = json!({ "product_id": bolt.id, "to_location_id": stock.id, "note": "Delivery", "quantity": "1" });
+    // Inventory: User holds `stock-movements:create`, and a manager's Adjust is taken away here.
+    let clerk = member(&s.alpha, "Cleo Clerk", "cleo@test.test", &["inventory_user"]).await?;
+    let manager = member(&s.alpha, "Max Manager", "max@test.test", &["inventory_manager"]).await?;
+    override_access(&s.alpha, &manager, &[(Permission::StockMovementsAdjust, false)]).await?;
+
+    for user in [&clerk, &manager] {
+        post(&app, user, "/alpha/stock/receipts", receipt.clone())
+            .await
+            .assert_status(403);
+        let response = app.get("/alpha/stock").acting_as(user).await;
+        let page = response.assert_ok().assert_inertia();
+        assert_eq!(page.prop("can.receive"), Some(&json!(false)), "{}", user.name);
+    }
+    assert!(moves_of(&bolt).await?.is_empty());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn adjust_stock_alone_may_receive_manually_and_still_needs_a_note(app: Application) -> laravel::Result<()> {
+    let s = two_companies().await?;
+    let bolt = product(&s.alpha, "Hex bolt", "HB-1").await?;
+    let stock = main_location(&s.alpha).await?;
+    let user = member(&s.alpha, "Ada Adjuster", "ada@test.test", &["inventory_user"]).await?;
+    override_access(
+        &s.alpha,
+        &user,
+        &[
+            (Permission::StockMovementsAdjust, true),
+            (Permission::StockMovementsCreate, false),
+        ],
+    )
+    .await?;
+    let body = |note: &str| json!({ "product_id": bolt.id, "to_location_id": stock.id, "note": note, "quantity": "2" });
+
+    post(&app, &user, "/alpha/stock/receipts", body(" "))
+        .await
+        .assert_invalid(&["note"]);
+    assert!(moves_of(&bolt).await?.is_empty());
+
+    post(&app, &user, "/alpha/stock/receipts", body("Sample from the supplier"))
+        .await
+        .assert_redirect();
+    let moves = moves_of(&bolt).await?;
+    assert_eq!(moves.len(), 1);
+    assert_eq!(moves[0].note.as_deref(), Some("Sample from the supplier"));
+    assert_eq!(on_hand(stock.id, &bolt).await?, d("2"));
+
+    let response = app.get("/alpha/stock").acting_as(&user).await;
+    let page = response.assert_ok().assert_inertia();
+    assert_eq!(page.prop("can.receive"), Some(&json!(true)));
 
     Ok(())
 }

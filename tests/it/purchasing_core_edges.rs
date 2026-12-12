@@ -585,11 +585,28 @@ async fn the_product_page_shows_purchased_and_forecast_by_permission(app: Applic
         page.prop("stock").cloned()
     };
 
-    // Inventory: on hand and forecast (20 + 300 still to come), no purchased.
+    // Inventory: on hand and forecast (20 + 300 still to come), and purchased too since Inventory:
+    // User views POs (Sprint 15).
     let stocker = member_in(&s.alpha, "Ivy Inventory", "ivy@edges.test", &["inventory_user"]).await?;
     let shown = summary(&stocker).await.expect("a summary");
     assert_eq!(shown["onHand"], "20.000");
     assert_eq!(shown["forecast"], "320.000");
+    assert_eq!(shown["purchased"], "500.000");
+
+    // Stock without purchase-orders:view: no purchased.
+    let blind = member_in(&s.alpha, "Ivo Blind", "ivo@edges.test", &["inventory_user"]).await?;
+    audit::transaction(async || {
+        create!(app::models::PermissionOverride {
+            company_id: s.alpha.id,
+            user_id: blind.id,
+            permission: Permission::PurchaseOrdersView.name(),
+            granted: false,
+        })
+        .await
+    })
+    .await?;
+    let shown = summary(&blind).await.expect("a summary");
+    assert_eq!(shown["onHand"], "20.000");
     assert!(shown.get("purchased").is_none(), "{shown}");
 
     // Purchase only: purchased, nothing about stock.

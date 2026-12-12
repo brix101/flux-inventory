@@ -55,6 +55,8 @@ export function CommandPalette() {
         const onKeyDown = (event: KeyboardEvent) => {
             if (event.key.toLowerCase() === 'k' && (event.metaKey || event.ctrlKey)) {
                 event.preventDefault();
+                // A confirm or the unsaved-changes dialog is asking: answer it first.
+                if (document.querySelector('[role="alertdialog"]')) return;
                 setOpen((wasOpen) => !wasOpen);
                 setQuery('');
             }

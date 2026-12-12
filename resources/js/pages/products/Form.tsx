@@ -43,7 +43,6 @@ import { Textarea } from '@/components/ui/textarea';
 import { useCan } from '@/hooks/use-can';
 import { useRecordSave } from '@/hooks/use-record-save';
 import { useSaveShortcut } from '@/hooks/use-save-shortcut';
-import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
 import { AppLayout } from '@/layouts/app-layout';
 import { formatMoney, sameAmount } from '@/lib/money';
 import { companySettingsText, joinNames, sharedDetailsText } from '@/lib/product-cards';
@@ -182,9 +181,13 @@ function ProductRecord(props: Props & { base: string; title: string }) {
             // A new product gets the next automatic SKU when saved, so none is sent.
             productForm.transform(({ sku: _sku, ...data }) => data);
             // What was saved is the new starting point, so leaving afterwards doesn't warn.
-            return submitPart((options) => productForm.post(base, options), {
-                onSuccess: () => productForm.setDefaults(),
-            });
+            return submitPart(
+                (options) => productForm.post(base, options),
+                {
+                    onSuccess: () => productForm.setDefaults(),
+                },
+                productForm,
+            );
         }
         if (product.usedBy.length > 0) {
             const confirmed = await confirm({
@@ -202,14 +205,18 @@ function ProductRecord(props: Props & { base: string; title: string }) {
             const { sku: _sku, ...changes } = data;
             return { ...changes, sale_price_loaded: loadedPrice };
         });
-        return submitPart((options) => productForm.put(`${base}/${product.id}`, options), {
-            preserveScroll: true,
-            onSuccess: () => {
-                setLoadedPrice(sent.sale_price);
-                setSavedProduct(sent);
-                productForm.setDefaults(sent);
+        return submitPart(
+            (options) => productForm.put(`${base}/${product.id}`, options),
+            {
+                preserveScroll: true,
+                onSuccess: () => {
+                    setLoadedPrice(sent.sale_price);
+                    setSavedProduct(sent);
+                    productForm.setDefaults(sent);
+                },
             },
-        });
+            productForm,
+        );
     };
 
     const saveSettings = (): Promise<SaveResult> => {
@@ -219,23 +226,31 @@ function ProductRecord(props: Props & { base: string; title: string }) {
             sent = data;
             return { ...data, average_cost_loaded: loadedCost };
         });
-        return submitPart((options) => settingsForm.put(`${base}/${product.id}/settings`, options), {
-            preserveScroll: true,
-            // The product form has a purchase unit too, so these errors come back under their own name.
-            errorBag: 'settings',
-            onSuccess: () => {
-                setLoadedCost(sent.average_cost);
-                settingsForm.setDefaults(sent);
+        return submitPart(
+            (options) => settingsForm.put(`${base}/${product.id}/settings`, options),
+            {
+                preserveScroll: true,
+                // The product form has a purchase unit too, so these errors come back under their own name.
+                errorBag: 'settings',
+                onSuccess: () => {
+                    setLoadedCost(sent.average_cost);
+                    settingsForm.setDefaults(sent);
+                },
             },
-        });
+            settingsForm,
+        );
     };
 
     const productEditable = product ? can.editCatalog : can.create;
     const settingsEditable = !!product && !!settings && can.editSettings;
-    const record = useRecordSave([
-        { form: productForm, editable: productEditable, always: !product, save: saveProduct },
-        { form: settingsForm, editable: settingsEditable, save: saveSettings },
-    ]);
+    const record = useRecordSave(
+        [
+            { form: productForm, editable: productEditable, always: !product, save: saveProduct },
+            { form: settingsForm, editable: settingsEditable, save: saveSettings },
+        ],
+        // After a Save that came back with errors (the header's or the leave dialog's), the first part with them opens.
+        { afterSave: () => tabs.saved() },
+    );
     const showsSettings = !!product && !!settings;
     // The rows are deferred: the permission tells whether they're coming.
     const showsPurchase = !!product && allows('suppliers:view');
@@ -248,9 +263,7 @@ function ProductRecord(props: Props & { base: string; title: string }) {
         ...(showsSettings ? [{ value: 'settings', invalid: settingsInvalid }] : []),
         ...(showsPurchase ? [{ value: 'purchase', invalid: false }] : []),
     ]);
-    // After a Save that came back with errors, the first part with them opens.
-    const save = () => void record.save().finally(tabs.saved);
-    useUnsavedChanges(record.dirty);
+    const save = () => void record.save();
     useSaveShortcut(save, record.dirty && !record.running);
 
     const submit = (event: React.FormEvent) => {

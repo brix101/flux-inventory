@@ -95,7 +95,7 @@ permissions! {
     StockLevelsView => "stock-levels:view", Inventory, "View stock";
     StockLevelsEdit => "stock-levels:edit", Inventory, "Edit reorder levels";
     StockMovementsView => "stock-movements:view", Inventory, "View stock moves";
-    StockMovementsCreate => "stock-movements:create", Inventory, "Receive stock";
+    StockMovementsCreate => "stock-movements:create", Inventory, "Receive from other companies";
     StockMovementsTransfer => "stock-movements:transfer", Inventory, "Transfer stock";
     StockMovementsAdjust => "stock-movements:adjust", Inventory, "Adjust stock";
 
@@ -210,6 +210,9 @@ pub const DEFAULT_GROUPS: &[DefaultGroup] = &[
             StockMovementsView,
             StockMovementsCreate,
             StockMovementsTransfer,
+            // Warehouse staff receive against POs, and so see their prices (decided 2026-12-11).
+            PurchaseOrdersView,
+            PurchaseOrdersReceive,
         ],
     },
     DefaultGroup {
@@ -894,6 +897,74 @@ pub async fn set_group_permissions(group: &Group, permissions: &[Permission]) ->
         }
     }
     audit::change(group.audit_record().await?, GROUP_CHANGED, "Permissions", before, after).await
+}
+
+/// The receiving migration's grant: every existing company's Inventory: User group gets
+/// `purchase-orders:view` and `purchase-orders:receive` (decided 2026-12-11; new companies get them
+/// from [`DEFAULT_GROUPS`]). Each group it changes gets a System `group.changed` entry with its
+/// permissions before and after, as an admin's change would (decided 2026-12-12). Runs on the
+/// migration's transaction; running it again changes and logs nothing.
+pub async fn grant_receiving_to_inventory_users(tx: &mut db::AnyTransaction<'_>) -> laravel::Result<()> {
+    let receiving = [Permission::PurchaseOrdersView, Permission::PurchaseOrdersReceive].map(Permission::name);
+    let groups = db::query!(
+        tx,
+        "select id, company_id, name, app from groups where key = 'inventory_user' order by id"
+    )
+    .select()
+    .await?;
+    for group in groups {
+        let id: i64 = group.try_get("id")?;
+        let mut before: Vec<String> = Vec::new();
+        for row in db::query!(tx, "select permission from group_permissions where group_id = {id}")
+            .select()
+            .await?
+        {
+            before.push(row.try_get("permission")?);
+        }
+        let missing: Vec<&str> = receiving
+            .into_iter()
+            .filter(|permission| !before.iter().any(|held| held == permission))
+            .collect();
+        if missing.is_empty() {
+            continue;
+        }
+        for &permission in &missing {
+            db::query!(
+                tx,
+                "insert into group_permissions (group_id, permission) values ({id}, {permission})"
+            )
+            .insert()
+            .await?;
+        }
+
+        let after: Vec<String> = before
+            .iter()
+            .cloned()
+            .chain(missing.iter().map(|p| (*p).to_owned()))
+            .collect();
+        let company_id: i64 = group.try_get("company_id")?;
+        let name: String = group.try_get("name")?;
+        let app: Option<String> = group.try_get("app")?;
+        let label = match app.as_deref().and_then(App::from_key) {
+            Some(app) => format!("{}: {name}", app.label()),
+            None => name,
+        };
+        let changes = db::Json(vec![audit::FieldChange {
+            field: "Permissions".to_owned(),
+            old: permission_labels(before),
+            new: permission_labels(after),
+        }]);
+        db::query!(
+            tx,
+            "insert into audit_logs (company_id, user_name, event, record_type, record_id, record_label, \
+             subject_type, subject_id, changes, created_at) \
+             values ({company_id}, 'System', {GROUP_CHANGED}, 'group', {id}, {label}, 'group', {id}, {changes}, now())"
+        )
+        .insert()
+        .await?;
+    }
+
+    Ok(())
 }
 
 pub async fn set_group_implies(group: &Group, implied_ids: &[i64]) -> laravel::Result<()> {

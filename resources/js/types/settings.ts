@@ -29,3 +29,9 @@ export interface DocumentNumbering {
     /** The next document's number, such as `PO2600042`; another save may take it first. */
     next: string;
 }
+
+/** Settings → Company's Receiving card (`Receiving` in `handlers/settings/company.rs`). */
+export interface Receiving {
+    /** The over-receipt tolerance in percent, with its 2 decimals: `"2.00"`. */
+    receiptTolerance: string;
+}

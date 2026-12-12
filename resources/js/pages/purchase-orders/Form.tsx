@@ -1,5 +1,5 @@
-import { router, useForm } from '@inertiajs/react';
-import { BanIcon, LockIcon, Undo2Icon, UserCheckIcon } from 'lucide-react';
+import { Link, router, useForm } from '@inertiajs/react';
+import { BanIcon, LockIcon, PackageXIcon, Undo2Icon, UserCheckIcon } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
@@ -31,12 +31,13 @@ import {
 import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field';
 import { Spinner } from '@/components/ui/spinner';
 import { Textarea } from '@/components/ui/textarea';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useRecordSave } from '@/hooks/use-record-save';
 import { useSaveShortcut } from '@/hooks/use-save-shortcut';
-import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
 import { AppLayout } from '@/layouts/app-layout';
 import { approvalError } from '@/lib/approvals';
 import { formatDate, formatDateTime } from '@/lib/history';
+import { formatQuantity } from '@/lib/quantity';
 import { draftOf, linesPayload, withSupplierChanged, type LineDraft } from '@/lib/purchase-lines';
 import { submitPart, type SaveResult } from '@/lib/record-save';
 import { cn } from '@/lib/utils';
@@ -81,6 +82,8 @@ const LINES_EDITABLE: PoState[] = ['draft'];
 const HEADER_EDITABLE: PoState[] = ['draft', 'approved', 'partially_received', 'received'];
 /** States where the expected date is the one thing left to change: it says so under the field. */
 const CHANGEABLE_AFTER_APPROVAL: PoState[] = ['approved', 'partially_received'];
+/** Why a step that leaves or reloads the page waits: the edits would be lost or left behind. */
+const SAVE_FIRST = 'Save or discard your changes first';
 /** States Cancel is offered in (a request waiting for approval is withdrawn with it). */
 const CANCELLABLE: PoState[] = ['draft', 'to_approve', 'approved'];
 
@@ -142,6 +145,7 @@ function PurchaseOrderRecord(props: Props & { base: string; title: string }) {
     const [cancelRunning, setCancelRunning] = useState(false);
     const [approvalRunning, setApprovalRunning] = useState(false);
     const [draftRunning, setDraftRunning] = useState(false);
+    const [closureRunning, setClosureRunning] = useState(false);
     const form = useForm<OrderData>(formData(order));
     const errors = form.errors as Partial<Record<string, string>>;
 
@@ -179,21 +183,29 @@ function PurchaseOrderRecord(props: Props & { base: string; title: string }) {
                 : header;
         });
         if (!order) {
-            return submitPart((options) => form.post(base, options), {
-                onSuccess: () => form.setDefaults(),
-                onError: showUnplacedError,
-            });
+            return submitPart(
+                (options) => form.post(base, options),
+                {
+                    onSuccess: () => form.setDefaults(),
+                    onError: showUnplacedError,
+                },
+                form,
+            );
         }
-        return submitPart((options) => form.put(`${base}/${order.id}`, options), {
-            preserveScroll: true,
-            // The server gives new lines their ids and recalculates the totals: start again from it.
-            onSuccess: (page) => {
-                const next = formData((page.props as unknown as Props).order);
-                form.setData(next);
-                form.setDefaults(next);
+        return submitPart(
+            (options) => form.put(`${base}/${order.id}`, options),
+            {
+                preserveScroll: true,
+                // The server gives new lines their ids and recalculates the totals: start again from it.
+                onSuccess: (page) => {
+                    const next = formData((page.props as unknown as Props).order);
+                    form.setData(next);
+                    form.setDefaults(next);
+                },
+                onError: showUnplacedError,
             },
-            onError: showUnplacedError,
-        });
+            form,
+        );
     };
 
     // The server sent a newer PO without a state change (an approval step refused as stale, someone
@@ -210,16 +222,16 @@ function PurchaseOrderRecord(props: Props & { base: string; title: string }) {
         }
     }, [version, order, form]);
 
-    const record = useRecordSave([
-        { form, editable: linesEditable || headerEditable, always: !order, save: saveOrder },
-    ]);
     // A step besides Save (an approval step, Back to draft, Cancel): Save, the fields and the menu wait.
-    const stepRunning = cancelRunning || approvalRunning || draftRunning;
+    const stepRunning = cancelRunning || approvalRunning || draftRunning || closureRunning;
+    const record = useRecordSave(
+        [{ form, editable: linesEditable || headerEditable, always: !order, save: saveOrder }],
+        { waiting: stepRunning },
+    );
     const busy = record.running || stepRunning;
     const save = () => {
         if (!stepRunning) void record.save();
     };
-    useUnsavedChanges(record.dirty);
     useSaveShortcut(save, record.dirty && !busy);
 
     const submit = (event: React.FormEvent) => {
@@ -261,7 +273,7 @@ function PurchaseOrderRecord(props: Props & { base: string; title: string }) {
                             label: 'Back to draft',
                             icon: Undo2Icon,
                             disabled: record.dirty,
-                            hint: record.dirty ? 'Save or discard your changes first' : undefined,
+                            hint: record.dirty ? SAVE_FIRST : undefined,
                             onSelect: async () => {
                                 const confirmed = await confirm({
                                     title: `Set ${order.number} back to draft?`,
@@ -277,6 +289,43 @@ function PurchaseOrderRecord(props: Props & { base: string; title: string }) {
                                         preserveScroll: true,
                                         onStart: () => setDraftRunning(true),
                                         onFinish: () => setDraftRunning(false),
+                                        onHttpException: (response) => {
+                                            toast.error(approvalError(response.status));
+                                            return false;
+                                        },
+                                        onNetworkError: () => {
+                                            toast.error(approvalError(0));
+                                            return false;
+                                        },
+                                        onError: (errors) => toast.error(Object.values(errors)[0]),
+                                    },
+                                );
+                            },
+                        },
+                    ]
+                  : []),
+              ...(can.edit && state === 'partially_received'
+                  ? [
+                        {
+                            key: 'no-backorder',
+                            label: 'No backorder',
+                            icon: PackageXIcon,
+                            disabled: record.dirty,
+                            hint: record.dirty ? SAVE_FIRST : undefined,
+                            onSelect: async () => {
+                                const confirmed = await confirm({
+                                    title: `No backorder for ${order.number}?`,
+                                    description: <BackorderSummary order={order} />,
+                                    confirmLabel: 'No backorder',
+                                });
+                                if (!confirmed) return;
+                                router.post(
+                                    `${base}/${order.id}/closure`,
+                                    {},
+                                    {
+                                        preserveScroll: true,
+                                        onStart: () => setClosureRunning(true),
+                                        onFinish: () => setClosureRunning(false),
                                         onHttpException: (response) => {
                                             toast.error(approvalError(response.status));
                                             return false;
@@ -329,6 +378,13 @@ function PurchaseOrderRecord(props: Props & { base: string; title: string }) {
                                     onDiscard={record.discard}
                                 />
                             )}
+                            {order && can.receive && (
+                                <ReceiveButton
+                                    href={`${base}/${order.id}/receipts/create`}
+                                    disabled={busy || record.dirty}
+                                    hint={record.dirty ? SAVE_FIRST : null}
+                                />
+                            )}
                             {order && <RecordMenu disabled={busy} items={menuItems} />}
                             {order && (
                                 <AskToCheckDialog
@@ -377,7 +433,7 @@ function PurchaseOrderRecord(props: Props & { base: string; title: string }) {
                     noun="purchase order"
                     bar={approval}
                     dirty={record.dirty}
-                    running={record.running || cancelRunning || draftRunning}
+                    running={record.running || cancelRunning || draftRunning || closureRunning}
                     onRunningChange={setApprovalRunning}
                 />
             )}
@@ -395,6 +451,11 @@ function PurchaseOrderRecord(props: Props & { base: string; title: string }) {
                     <div className="flex flex-wrap items-center justify-between gap-3">
                         <StatusBar steps={statusSteps(state)} current={state} />
                         <div className="flex flex-wrap items-center gap-2">
+                            {order?.lateDays != null && (
+                                <Badge variant="outline" className="text-destructive tabular-nums">
+                                    Late by {order.lateDays} {order.lateDays === 1 ? 'day' : 'days'}
+                                </Badge>
+                            )}
                             {order && !linesEditable && !headerEditable && (
                                 <Badge variant="outline">
                                     <LockIcon data-icon="inline-start" />
@@ -479,6 +540,11 @@ function PurchaseOrderRecord(props: Props & { base: string; title: string }) {
                         total={total}
                         errors={errors}
                         maxLines={MAX_LINES}
+                        received={
+                            order?.received
+                                ? Object.fromEntries(order.lines.map((line) => [line.id, line.receivedQuantity]))
+                                : null
+                        }
                     />
                 </fieldset>
             </Card>
@@ -488,9 +554,13 @@ function PurchaseOrderRecord(props: Props & { base: string; title: string }) {
 
 type OrderFormHandle = ReturnType<typeof useForm<OrderData>>;
 
-/** Who created, approved or cancelled the PO: read-only pairs beside the header fields. */
+/**
+ * Who created, approved, cancelled or closed the PO, and its receipts: read-only pairs beside the
+ * header fields.
+ */
 function OrderFacts({ order, company }: { order: PoPageOrder; company: Company }) {
-    const facts: { label: string; value: string; empty?: boolean }[] = [
+    const receipts = order.receipts ?? [];
+    const facts: { label: string; value: React.ReactNode; empty?: boolean }[] = [
         {
             label: 'Created by',
             value: `${order.createdBy ?? 'System'}, ${formatDate(order.createdAt, company.timezone)}`,
@@ -505,6 +575,36 @@ function OrderFacts({ order, company }: { order: PoPageOrder; company: Company }
                   {
                       label: 'Cancelled',
                       value: `${formatDateTime(order.cancelledAt, company.timezone)} by ${order.cancelledBy ?? 'System'}${order.cancelReason ? `: ${order.cancelReason}` : ''}`,
+                  },
+              ]
+            : []),
+        ...(receipts.length > 0
+            ? [
+                  {
+                      label: 'Receipts',
+                      value: (
+                          <ul className="flex flex-wrap gap-x-3 gap-y-1">
+                              {receipts.map((receipt) => (
+                                  <li key={receipt.id}>
+                                      <Link
+                                          href={`/${company.code}/receipts/${receipt.id}`}
+                                          className="underline-offset-4 hover:underline"
+                                          title={`Received ${formatDateTime(receipt.receivedAt, company.timezone)}`}
+                                      >
+                                          {receipt.number}
+                                      </Link>
+                                  </li>
+                              ))}
+                          </ul>
+                      ),
+                  },
+              ]
+            : []),
+        ...(order.closedAt
+            ? [
+                  {
+                      label: 'No backorder',
+                      value: `${formatDateTime(order.closedAt, company.timezone)} by ${order.closedBy ?? 'System'}`,
                   },
               ]
             : []),
@@ -556,6 +656,67 @@ function NotesField({ company, form, editable }: { company: Company; form: Order
             <FieldDescription>Only {company.name} sees these</FieldDescription>
             <FieldError>{form.errors.notes}</FieldError>
         </Field>
+    );
+}
+
+/**
+ * Receive (`purchase-orders:receive`): opens the Receive page. While the page has unsaved changes it
+ * stays disabled, still focusable and hoverable, so its tooltip can say why.
+ */
+function ReceiveButton({ href, disabled, hint }: { href: string; disabled: boolean; hint: string | null }) {
+    if (!disabled) {
+        return (
+            <Button variant="outline" nativeButton={false} render={<Link href={href} />}>
+                Receive
+            </Button>
+        );
+    }
+    if (!hint)
+        return (
+            <Button type="button" variant="outline" disabled>
+                Receive
+            </Button>
+        );
+
+    return (
+        <Tooltip>
+            <TooltipTrigger
+                render={
+                    <Button
+                        type="button"
+                        variant="outline"
+                        disabled
+                        focusableWhenDisabled
+                        className="aria-disabled:opacity-50"
+                    />
+                }
+            >
+                Receive
+            </TooltipTrigger>
+            <TooltipContent>{hint}</TooltipContent>
+        </Tooltip>
+    );
+}
+
+/** No backorder's confirm: what won't come, line by line ("4 Box of 100 Hex bolt M8"). */
+function BackorderSummary({ order }: { order: PoPageOrder }) {
+    const lines = order.backorder ?? [];
+
+    return (
+        <span className="flex flex-col gap-2">
+            <span>
+                {order.number} is marked received with what came so far. These won’t come, and Forecast drops them:
+            </span>
+            {lines.length > 0 && (
+                <span className="flex flex-col gap-0.5 text-foreground">
+                    {lines.map((line, index) => (
+                        <span key={index} className="tabular-nums">
+                            {formatQuantity(line.quantity)} {line.unitName} {line.product}
+                        </span>
+                    ))}
+                </span>
+            )}
+        </span>
     );
 }
 

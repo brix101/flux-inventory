@@ -14,7 +14,7 @@ use crate::approvals::{self, Approvable};
 use crate::models::{
     AdjustmentReason, Approval, ApprovalState, Category, Company, CompanyPartner, CompanyProduct, CompanyUser, Group,
     GroupPermission, GroupUser, ImageSize, Location, NotificationData, NotificationKind, Partner, PoState, Product,
-    ProductType, PurchaseOrder, PurchaseOrderLine, SupplierPrice, Unit, UnitCategory, User, Warehouse,
+    ProductType, PurchaseOrder, PurchaseOrderLine, StockLevel, SupplierPrice, Unit, UnitCategory, User, Warehouse,
 };
 use crate::money::round_half_up;
 use crate::purchasing;
@@ -104,6 +104,7 @@ pub async fn database() -> laravel::Result<()> {
     let alpha_orders = draft_purchase_orders(&alpha, &dana, 6).await?;
     approval_states(&alpha, &ana, &dana, &alpha_orders).await?;
     draft_purchase_orders(&beta, &ben, 3).await?;
+    receiving_examples(&alpha, &beta, (&ana, &dana), (&ben, &admin)).await?;
     notes(&alpha, &ana, &carl, &dana).await?;
     // It first empties `products/` on the default disk, which holds real uploads anywhere but a
     // developer's machine or the test suite.
@@ -1497,52 +1498,9 @@ async fn draft_purchase_orders(company: &Company, buyer: &User, count: usize) ->
             .order_by(Product::id)
             .get()
             .await?;
-        let mut lines = Vec::with_capacity(products.len());
-        for (position, product) in products.iter().enumerate() {
-            let defaults = purchasing::line_defaults(company, supplier.id, product).await?;
-            let unit = Unit::find_or_fail(defaults.unit_id).await?;
-            let quantity = Decimal::from(5 * (position + 1) + drafted * 3);
-            let unit_price = defaults.unit_price.clone().unwrap_or_else(|| decimal("100"));
-            lines.push((product, defaults, unit, quantity, unit_price));
-        }
-        let totals = purchasing::totals(lines.iter().map(|(_, _, _, quantity, price)| (quantity, price)));
-        let expected_date = purchasing::expected_date(company, supplier.id, &product_ids).await?;
-
-        let order = audit::transaction(async || {
-            let number = crate::numbering::next(company, PurchaseOrder::NUMBER_CODE).await?;
-            let order = create!(PurchaseOrder {
-                company_id: company.id,
-                number: number,
-                supplier_id: supplier.id,
-                expected_date: expected_date,
-                notes: (drafted == 0).then_some("Deliver to the back gate before 3 pm."),
-                untaxed_total: totals.untaxed_total.clone(),
-                total: totals.total.clone(),
-                created_by: Some(buyer.id),
-            })
-            .await?;
-            for (position, ((product, defaults, unit, quantity, unit_price), line_total)) in
-                lines.iter().zip(&totals.lines).enumerate()
-            {
-                create!(PurchaseOrderLine {
-                    company_id: company.id,
-                    purchase_order_id: order.id,
-                    position: position as i32,
-                    product_id: product.id,
-                    unit_category_id: product.unit_category_id,
-                    description: product.name.clone(),
-                    supplier_code: defaults.supplier_code.clone(),
-                    quantity: quantity.clone(),
-                    unit_id: unit.id,
-                    unit_factor: unit.factor.clone(),
-                    unit_price: unit_price.clone(),
-                    line_total: line_total.clone(),
-                })
-                .await?;
-            }
-            Ok(order)
-        })
-        .await?;
+        let quantity = |position: usize| Decimal::from(5 * (position + 1) + drafted * 3);
+        let notes = (drafted == 0).then_some("Deliver to the back gate before 3 pm.");
+        let order = seed_order(company, buyer, supplier, &products, quantity, PoState::Draft, notes).await?;
         orders.push(order);
         drafted += 1;
     }
@@ -1664,6 +1622,256 @@ async fn approval_states(alpha: &Company, ana: &User, dana: &User, orders: &[Pur
     })
     .await?;
     Ok(())
+}
+
+/// Receiving through the engine (Sprint 15): Alpha's 2% over-receipt tolerance, then four
+/// approved Alpha POs by dana, received by ana: one partially received in two receipts, one
+/// received, one closed with No backorder and one late with nothing received; and one Beta PO by
+/// ben with one receipt. Their lines are products the company already stocks and keeps no reorder
+/// level for, so the stock examples stay as they were. The engine writes their `po.received` and
+/// `po.closed` entries (the PO's own changes stay unlogged in the seed), and the receipts and
+/// moves name the receiver.
+async fn receiving_examples(
+    alpha: &Company,
+    beta: &Company,
+    (ana, dana): (&User, &User),
+    (ben, admin): (&User, &User),
+) -> laravel::Result<()> {
+    use laravel::prelude::{Dates, ToSpan};
+
+    let mut tolerant = alpha.clone();
+    update!(tolerant {
+        receipt_tolerance: decimal("2")
+    })
+    .await?;
+    let today = numbering::company_today(alpha);
+
+    let [partial, received, closed, mut late] =
+        <[PurchaseOrder; 4]>::try_from(approved_purchase_orders(alpha, (dana, ana), &[2, 2, 2, 2]).await?)
+            .map_err(|_| laravel::Error::msg("Alpha's receiving examples need four approved purchase orders."))?;
+    audit::act_as(ana);
+    receive_lines(alpha, &partial, |line, index| {
+        (index == 0).then(|| half(&line.quantity))
+    })
+    .await?;
+    receive_lines(alpha, &partial, |line, index| {
+        (index == 0)
+            .then(|| quarter(&line.quantity))
+            .or_else(|| Some(line.quantity.clone()))
+    })
+    .await?;
+    receive_lines(alpha, &received, |line, _| Some(line.quantity.clone())).await?;
+    receive_lines(alpha, &closed, |line, index| {
+        (index == 0)
+            .then(|| half(&line.quantity))
+            .or_else(|| Some(line.quantity.clone()))
+    })
+    .await?;
+    crate::receiving::close_backorder(alpha, closed.id).await?;
+    update!(late {
+        expected_date: Some(today.minus(3_i64.days()))
+    })
+    .await?;
+
+    for order in approved_purchase_orders(beta, (ben, admin), &[2]).await? {
+        audit::act_as(ben);
+        receive_lines(beta, &order, |line, index| (index == 0).then(|| line.quantity.clone())).await?;
+    }
+    audit::act_as_system();
+    Ok(())
+}
+
+/// Half a quantity, in whole units (at least 1).
+fn half(quantity: &Decimal) -> Decimal {
+    let half = (quantity / &Decimal::from(2)).with_scale(0);
+    if half.is_zero() { Decimal::from(1) } else { half }
+}
+
+/// A quarter of a quantity, in whole units (at least 1).
+fn quarter(quantity: &Decimal) -> Decimal {
+    let quarter = (quantity / &Decimal::from(4)).with_scale(0);
+    if quarter.is_zero() { Decimal::from(1) } else { quarter }
+}
+
+/// Receives `quantity(line, index)` of each of the PO's lines (None skips it) into the company's
+/// main location, through the receiving engine, as a freshly opened Receive page would.
+async fn receive_lines(
+    company: &Company,
+    order: &PurchaseOrder,
+    quantity: impl Fn(&PurchaseOrderLine, usize) -> Option<Decimal>,
+) -> laravel::Result<()> {
+    let lines = PurchaseOrderLine::query()
+        .filter(PurchaseOrderLine::purchase_order_id.eq(order.id))
+        .order_by(PurchaseOrderLine::position)
+        .get()
+        .await?;
+    let input = crate::receiving::ReceiveInput {
+        location_id: Location::main_of(company.id).await?.id,
+        supplier_reference: Some(format!("DR-{}", 7700 + order.id)),
+        notes: None,
+        lines: lines
+            .iter()
+            .enumerate()
+            .filter_map(|(index, line)| Some((line.id, quantity(line, index)?)))
+            .collect(),
+    };
+    let seen = lines
+        .iter()
+        .map(|line| (line.id, line.received_quantity.clone()))
+        .collect();
+    crate::receiving::receive_from_page(company, order.id, input, &seen).await?;
+    Ok(())
+}
+
+/// Approved purchase orders in the company by `buyer`, approved by `approver` (with an Approved
+/// approval row, as Sprint 14's seeded approved PO has), one per entry of `sizes` with that many
+/// lines, each from another supplier with prices in the company's currency, for products the
+/// company stocks without a reorder level. Fails when too few suppliers qualify, so a broken seed
+/// shows.
+async fn approved_purchase_orders(
+    company: &Company,
+    (buyer, approver): (&User, &User),
+    sizes: &[usize],
+) -> laravel::Result<Vec<PurchaseOrder>> {
+    let suppliers: Vec<Partner> = Partner::query()
+        .filter(Partner::is_supplier.eq(true) & Partner::active.eq(true) & !Partner::hidden_in(company.id))
+        .order_by(Partner::id.desc())
+        .get()
+        .await?;
+    let on_hand: Vec<i64> = StockLevel::query()
+        .filter(StockLevel::company_id.eq(company.id) & StockLevel::quantity.gt(Decimal::default()))
+        .pluck(StockLevel::product_id)
+        .await?;
+    let stocked: Vec<i64> = CompanyProduct::query()
+        .filter(
+            CompanyProduct::company_id.eq(company.id)
+                & CompanyProduct::reorder_level.is_null()
+                & CompanyProduct::product_id.is_in(on_hand),
+        )
+        .pluck(CompanyProduct::product_id)
+        .await?;
+    let mut orders = Vec::with_capacity(sizes.len());
+    for supplier in &suppliers {
+        let Some(&size) = sizes.get(orders.len()) else {
+            break;
+        };
+        let priced: Vec<i64> = SupplierPrice::query()
+            .filter(SupplierPrice::supplier_id.eq(supplier.id) & SupplierPrice::currency.eq(company.currency.clone()))
+            .pluck(SupplierPrice::product_id)
+            .await?;
+        let products = Product::query()
+            .filter(
+                Product::id.is_in(priced)
+                    & Product::id.is_in(stocked.clone())
+                    & Product::product_type.eq(ProductType::Stocked)
+                    & Product::active.eq(true)
+                    & !Product::hidden_in(company.id),
+            )
+            .order_by(Product::id)
+            .limit(size as u64)
+            .get()
+            .await?;
+        if products.len() < size {
+            continue;
+        }
+        let made = orders.len();
+        let quantity = |position: usize| Decimal::from(8 * (position + 1) + made * 4);
+        let mut order = seed_order(company, buyer, supplier, &products, quantity, PoState::Approved, None).await?;
+
+        let amount = order.amount().await?;
+        let reasons = approvals::reasons(buyer, company, &order, &amount, None).await?;
+        let now = laravel::now().timestamp();
+        let decision = create!(Approval {
+            company_id: company.id,
+            record_type: RecordType::PurchaseOrder,
+            record_id: order.id,
+            reasons: Json(reasons),
+            amount: amount,
+            requested_by: Some(buyer.id),
+            requested_at: now,
+            state: ApprovalState::Approved,
+            decided_by: Some(approver.id),
+            decided_at: Some(now),
+        })
+        .await?;
+        update!(order {
+            approval_id: Some(decision.id)
+        })
+        .await?;
+        orders.push(order);
+    }
+    if orders.len() < sizes.len() {
+        return Err(laravel::Error::msg(format!(
+            "{} has suppliers for {} of the {} approved purchase orders to seed.",
+            company.name,
+            orders.len(),
+            sizes.len()
+        )));
+    }
+    Ok(orders)
+}
+
+/// One seeded purchase order from `supplier` for `products`, filled in as new lines would be
+/// (`purchasing::line_defaults`), `quantity(position)` of each, with the expected date from their
+/// lead times; created by `buyer` in `state` (an approved one also gets `approved_at`).
+async fn seed_order(
+    company: &Company,
+    buyer: &User,
+    supplier: &Partner,
+    products: &[Product],
+    quantity: impl Fn(usize) -> Decimal,
+    state: PoState,
+    notes: Option<&str>,
+) -> laravel::Result<PurchaseOrder> {
+    let mut lines = Vec::with_capacity(products.len());
+    for (position, product) in products.iter().enumerate() {
+        let defaults = purchasing::line_defaults(company, supplier.id, product).await?;
+        let unit = Unit::find_or_fail(defaults.unit_id).await?;
+        let unit_price = defaults.unit_price.clone().unwrap_or_else(|| decimal("100"));
+        lines.push((product, defaults, unit, quantity(position), unit_price));
+    }
+    let totals = purchasing::totals(lines.iter().map(|(_, _, _, quantity, price)| (quantity, price)));
+    let product_ids: Vec<i64> = products.iter().map(|product| product.id).collect();
+    let expected_date = purchasing::expected_date(company, supplier.id, &product_ids).await?;
+    let approved_at = (state == PoState::Approved).then(|| laravel::now().timestamp());
+
+    audit::transaction(async || {
+        let number = numbering::next(company, PurchaseOrder::NUMBER_CODE).await?;
+        let order = create!(PurchaseOrder {
+            company_id: company.id,
+            number: number,
+            supplier_id: supplier.id,
+            state: state,
+            expected_date: expected_date,
+            notes: notes,
+            untaxed_total: totals.untaxed_total.clone(),
+            total: totals.total.clone(),
+            created_by: Some(buyer.id),
+            approved_at: approved_at,
+        })
+        .await?;
+        for (position, ((product, defaults, unit, quantity, unit_price), line_total)) in
+            lines.iter().zip(&totals.lines).enumerate()
+        {
+            create!(PurchaseOrderLine {
+                company_id: company.id,
+                purchase_order_id: order.id,
+                position: position as i32,
+                product_id: product.id,
+                unit_category_id: product.unit_category_id,
+                description: product.name.clone(),
+                supplier_code: defaults.supplier_code.clone(),
+                quantity: quantity.clone(),
+                unit_id: unit.id,
+                unit_factor: unit.factor.clone(),
+                unit_price: unit_price.clone(),
+                line_total: line_total.clone(),
+            })
+            .await?;
+        }
+        Ok(order)
+    })
+    .await
 }
 
 /// A few notes on Alpha's products, one mentioning ana (with her unread notification), so the

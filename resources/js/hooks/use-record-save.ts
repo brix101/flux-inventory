@@ -16,30 +16,35 @@ export interface RecordPart {
     save: () => Promise<SaveResult>;
 }
 
+interface RecordSaveOptions {
+    /** After every Save, however it ended (a tabbed page opens the tab with errors). */
+    afterSave?: () => void;
+    /** Another step is running (a PO approval step): Save waits, so the leave dialog offers none. */
+    waiting?: boolean;
+}
+
 /**
  * The one Save of a record page: the changed parts the user may edit, the shared one first, each
  * request after the previous one finished (Inertia would cancel a visit still running). `running`
  * covers the "every company" confirm and the gap between the two requests, not only a request;
- * pages turn their cards and header buttons off while it's true.
+ * pages turn their cards and header buttons off while it's true. It guards the page against
+ * leaving with unsaved changes, and the leave dialog's Save runs this same Save.
  */
-export function useRecordSave(parts: RecordPart[]) {
-    const running = useRef(false);
+export function useRecordSave(parts: RecordPart[], options: RecordSaveOptions = {}) {
+    const running = useRef<Promise<SaveResult> | null>(null);
     const [busy, setBusy] = useState(false);
     const dirty = parts.some((part) => part.editable && part.form.isDirty);
 
-    const save = async () => {
-        if (running.current) return;
-        const steps = saveSteps(parts.map((part) => ({ ...part, dirty: part.form.isDirty })));
-        if (steps.length === 0) return;
+    const run = async (steps: RecordPart[]): Promise<SaveResult> => {
         // The cards are off while saving, which takes the focus from the field ⌘S was pressed in.
         const focused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-        running.current = true;
         setBusy(true);
         try {
-            await runInOrder(steps.map((step) => step.save));
+            return await runInOrder(steps.map((step) => step.save));
         } finally {
-            running.current = false;
+            running.current = null;
             setBusy(false);
+            options.afterSave?.();
             // After React re-enables the cards.
             setTimeout(() => {
                 const lost = document.activeElement === null || document.activeElement === document.body;
@@ -48,8 +53,23 @@ export function useRecordSave(parts: RecordPart[]) {
         }
     };
 
+    const save = (): Promise<SaveResult> => {
+        if (running.current) return Promise.resolve('cancelled');
+        const steps = saveSteps(parts.map((part) => ({ ...part, dirty: part.form.isDirty })));
+        if (steps.length === 0) return Promise.resolve('saved');
+        running.current = run(steps);
+        return running.current;
+    };
+
     /** Back to what was loaded or last saved, errors cleared, on every card. */
     const discard = () => parts.forEach((part) => part.form.resetAndClearErrors());
+
+    useUnsavedChanges(dirty, {
+        // A Save already running (the header's): the dialog waits for it instead of starting another.
+        save: async () => (await (running.current ?? save())) === 'saved',
+        discard,
+        canSaveNow: !options.waiting,
+    });
 
     return { save, discard, dirty, running: busy };
 }
@@ -69,7 +89,7 @@ interface OnePartOptions<T> {
 
 /**
  * The one Save of a record page with a single form (Categories, Units, Locations, Warehouses,
- * Groups): Save/Create with `useRecordSave`, the unsaved-changes guard and Ctrl/⌘+S. `submit` is
+ * Groups): Save/Create with `useRecordSave` (which guards leaving) and Ctrl/⌘+S. `submit` is
  * the form's `onSubmit`, so Enter in a field saves too.
  */
 export function useOnePartSave<T extends Record<string, any>>(form: InertiaFormProps<T>, options: OnePartOptions<T>) {
@@ -79,7 +99,7 @@ export function useOnePartSave<T extends Record<string, any>>(form: InertiaFormP
         const request = onePartRequest(createUrl, updateUrl);
         if (request.method === 'post') {
             // What was saved is the new starting point, so leaving afterwards doesn't warn.
-            return submitPart((visit) => form.post(request.url, visit), { onSuccess: () => form.setDefaults() });
+            return submitPart((visit) => form.post(request.url, visit), { onSuccess: () => form.setDefaults() }, form);
         }
         // What was sent becomes the starting point.
         let sent = form.data;
@@ -87,19 +107,22 @@ export function useOnePartSave<T extends Record<string, any>>(form: InertiaFormP
             sent = data;
             return data;
         });
-        return submitPart((visit) => form.put(request.url, visit), {
-            preserveScroll: request.preserveScroll,
-            onSuccess: () => {
-                form.setDefaults(sent);
-                onSaved?.(sent);
+        return submitPart(
+            (visit) => form.put(request.url, visit),
+            {
+                preserveScroll: request.preserveScroll,
+                onSuccess: () => {
+                    form.setDefaults(sent);
+                    onSaved?.(sent);
+                },
+                onError,
             },
-            onError,
-        });
+            form,
+        );
     };
 
     const record = useRecordSave([{ form, editable, always: updateUrl === null, save: savePart }]);
     const save = () => void record.save();
-    useUnsavedChanges(record.dirty);
     useSaveShortcut(save, record.dirty && !record.running);
 
     const submit = (event: React.FormEvent) => {

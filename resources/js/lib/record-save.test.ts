@@ -235,6 +235,54 @@ describe('submitPart', () => {
         expect(await settle([finish])).toBe('cancelled');
     });
 
+    it("is refused when the page comes back expired (a 419), without the part's onSuccess", async () => {
+        let ran = false;
+        const expired = (options: SubmitOptions) =>
+            options.onSuccess?.({ props: { status: 'This page expired. Please try again.' } } as never);
+        expect(await settle([expired, finish], () => (ran = true))).toBe('refused');
+        expect(ran).toBe(false);
+    });
+
+    it('keeps the form dirty when the page comes back expired: its defaults are set to nothing new', async () => {
+        const calls: unknown[] = [];
+        const form = { setDefaults: (...args: unknown[]) => void calls.push(args) } as never;
+        const expired = (options: SubmitOptions) =>
+            options.onSuccess?.({ props: { status: 'This page expired. Please try again.' } } as never);
+        expect(await submitPart((options) => [expired, finish].forEach((event) => event(options)), {}, form)).toBe(
+            'refused',
+        );
+        expect(calls).toEqual([[{}]]);
+    });
+
+    it('leaves the form alone when the save went through', async () => {
+        const calls: unknown[] = [];
+        const form = { setDefaults: (...args: unknown[]) => void calls.push(args) } as never;
+        expect(await submitPart((options) => [success, finish].forEach((event) => event(options)), {}, form)).toBe(
+            'saved',
+        );
+        expect(calls).toEqual([]);
+    });
+
+    it('is saved when the page comes back without a notice', async () => {
+        const plain = (options: SubmitOptions) => options.onSuccess?.({ props: { status: null } } as never);
+        expect(await settle([plain, finish])).toBe('saved');
+    });
+
+    it('stops the next part after an expired first part', async () => {
+        let second = false;
+        const expired = (options: SubmitOptions) =>
+            options.onSuccess?.({ props: { status: 'This page expired. Please try again.' } } as never);
+        const result = await runInOrder([
+            () => settle([expired, finish]),
+            async () => {
+                second = true;
+                return 'saved' as const;
+            },
+        ]);
+        expect(result).toBe('refused');
+        expect(second).toBe(false);
+    });
+
     it('settles only when the visit finishes', async () => {
         let finished = false;
         const pending = settle([success]).then(() => (finished = true));

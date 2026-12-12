@@ -85,6 +85,7 @@ struct UnitOption {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Abilities {
+    /// A manual receipt, without a purchase order: `stock-movements:adjust`, like Adjust.
     receive: bool,
     adjust: bool,
     transfer: bool,
@@ -125,13 +126,12 @@ pub async fn index(
         .with_path(format!("/{}/stock", company.code))
         .map(|level| rows.row(level));
 
+    let may_adjust = user
+        .can(CompanyPolicy::allows, (&company, &Permission::StockMovementsAdjust))
+        .await?;
     let can = Abilities {
-        receive: user
-            .can(CompanyPolicy::allows, (&company, &Permission::StockMovementsCreate))
-            .await?,
-        adjust: user
-            .can(CompanyPolicy::allows, (&company, &Permission::StockMovementsAdjust))
-            .await?,
+        receive: may_adjust,
+        adjust: may_adjust,
         transfer: user
             .can(CompanyPolicy::allows, (&company, &Permission::StockMovementsTransfer))
             .await?,

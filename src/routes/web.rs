@@ -16,6 +16,7 @@ use crate::http::handlers::{
 use crate::http::handlers::{
     notification_bulk_reads, notification_counts, notification_previews, notification_reads, notifications,
 };
+use crate::http::handlers::{purchase_order_closures, receipt_exports, receipts};
 use crate::http::middleware::{ensure_company_member, record_audit_actor, redirect_inertia_guests};
 
 pub fn routes(route: &mut Router) {
@@ -178,6 +179,21 @@ pub fn routes(route: &mut Router) {
                     "/purchase-orders/{purchase_order}/cancellation",
                     purchase_order_cancellations::store,
                 );
+                route.get("/purchase-orders/{purchase_order}/receipts/create", receipts::create);
+                route
+                    .post("/purchase-orders/{purchase_order}/receipts", receipts::store)
+                    .middleware(Throttle::per_minute(30).bucket("receipts"));
+                route.post(
+                    "/purchase-orders/{purchase_order}/closure",
+                    purchase_order_closures::store,
+                );
+
+                // Receipts are never edited or deleted (decided 2026-12-11).
+                route.get("/receipts", receipts::index);
+                route
+                    .get("/receipts/export", receipt_exports::index)
+                    .middleware(exports_limit());
+                route.get("/receipts/{receipt}", receipts::show);
                 // Approve at once or request (`POST`), decide (`PUT`), withdraw (`DELETE`), and Back
                 // to draft: one count per user.
                 route

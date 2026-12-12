@@ -7,8 +7,8 @@
 use std::collections::BTreeMap;
 
 use crate::support::{
-    TwoCompanies, assert_cannot_reach, entries, join, location, main_location, main_warehouse, product, put_in_groups,
-    receive, two_companies,
+    TwoCompanies, assert_cannot_reach, entries, join, location, main_location, main_warehouse, override_access,
+    product, put_in_groups, receive, two_companies,
 };
 use app::access::{self, Permission};
 use app::audit;
@@ -176,8 +176,9 @@ async fn each_operation_checks_only_its_own_permission(app: Application) -> lara
     let transfer = json!({
         "product_id": bolt.id, "from_location_id": stock.id, "to_location_id": shelf.id, "quantity": "1",
     });
+    // A manual receipt (no purchase order) needs Adjust; `stock-movements:create` alone gives nothing.
     let operations = [
-        (Permission::StockMovementsCreate, "/alpha/stock/receipts", &receipt),
+        (Permission::StockMovementsAdjust, "/alpha/stock/receipts", &receipt),
         (
             Permission::StockMovementsAdjust,
             "/alpha/stock/adjustments",
@@ -187,7 +188,12 @@ async fn each_operation_checks_only_its_own_permission(app: Application) -> lara
     ];
 
     // One user per missing permission (permissions load once per request and test).
-    for (n, (missing, _, _)) in operations.iter().enumerate() {
+    let missing_ones = [
+        Permission::StockMovementsCreate,
+        Permission::StockMovementsAdjust,
+        Permission::StockMovementsTransfer,
+    ];
+    for (n, missing) in missing_ones.iter().enumerate() {
         let user = manager_without(&s.alpha, &format!("m{n}@test.test"), &[*missing]).await?;
         for (permission, url, body) in &operations {
             let response = post(&app, &user, url, (*body).clone()).await;
@@ -198,7 +204,7 @@ async fn each_operation_checks_only_its_own_permission(app: Application) -> lara
             }
         }
     }
-    // 1 setup receipt + 2 allowed operations for each of the 3 users.
+    // 1 setup receipt + 3 allowed without Create, 1 without Adjust, 2 without Transfer.
     assert_eq!(moves_of(&bolt).await?.len(), 7);
 
     // A super admin who is in no group (and not even a member) may do all three.
@@ -426,6 +432,7 @@ async fn a_receipt_by_someone_without_products_edit_logs_one_entry_and_no_cost(
 ) -> laravel::Result<()> {
     let Setup { s, bolt, stock, .. } = setup().await?;
     let clerk = member(&s.alpha, "Cleo Clerk", "cleo@test.test", &["inventory_user"]).await?;
+    override_access(&s.alpha, &clerk, &[(Permission::StockMovementsAdjust, true)]).await?;
     let before = audit_count().await?;
 
     // A tampered price and a tampered client total are both ignored.

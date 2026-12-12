@@ -1,3 +1,4 @@
+import { Link } from '@inertiajs/react';
 import { HistoryIcon } from 'lucide-react';
 import { useCallback } from 'react';
 
@@ -102,7 +103,19 @@ export default function StockMoves({
             label: 'By',
             cell: (row) => row.userName ?? <span className="text-muted-foreground">System</span>,
         },
-        { key: 'document', label: 'Document', cell: (row) => row.document },
+        {
+            key: 'document',
+            label: 'Document',
+            className: 'whitespace-nowrap',
+            cell: (row) =>
+                row.documentUrl ? (
+                    <Link href={row.documentUrl} className="font-mono text-xs underline-offset-4 hover:underline">
+                        {row.document}
+                    </Link>
+                ) : (
+                    row.document && <span className="font-mono text-xs">{row.document}</span>
+                ),
+        },
     ];
     if (canSeeCost) {
         columns.push({

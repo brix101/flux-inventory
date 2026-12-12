@@ -7,7 +7,7 @@ use laravel::time::civil::Date;
 use serde::{Deserialize, Serialize};
 
 use crate::audit::{Audited, Format, ModelEvent, Record, current_company_id};
-use crate::models::{Company, Partner, Product, Unit};
+use crate::models::{Company, Partner, Product, Receipt, Unit};
 use crate::money;
 
 /// A supplier's price for a product (Odoo's vendor list): shared by every company, like the
@@ -188,6 +188,14 @@ pub struct PurchaseOrder {
     pub cancelled_by: Option<i64>,
     pub cancelled_at: Option<Timestamp>,
     pub cancel_reason: Option<String>,
+    /// No backorder (Sprint 15): who set a partially received PO to received, and when; its
+    /// history is the `po.closed` change.
+    pub closed_by: Option<i64>,
+    pub closed_at: Option<Timestamp>,
+    /// The expected date the late notification went out for (Sprint 15): one per expected date,
+    /// so a moved date that passes again notifies once more. Not tracked: setting it writes no
+    /// history.
+    pub late_notified_for: Option<Date>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 
@@ -195,6 +203,8 @@ pub struct PurchaseOrder {
     pub company: BelongsTo<Company>,
     #[has_many]
     pub lines: HasMany<PurchaseOrderLine>,
+    #[has_many]
+    pub receipts: HasMany<Receipt>,
 }
 
 impl PurchaseOrder {
@@ -284,7 +294,8 @@ pub struct PurchaseOrderLine {
     pub unit_price: Decimal,
     /// `purchasing::line_total(quantity, unit_price)`, calculated by the server.
     pub line_total: Decimal,
-    /// In `unit_id`; 0 until receiving (Sprint 15).
+    /// In `unit_id`, the sum of its receipt lines (Sprint 15); at most
+    /// `purchasing::receipt_cap(quantity, the company's tolerance)`.
     #[default]
     pub received_quantity: Decimal,
     pub created_at: Timestamp,
