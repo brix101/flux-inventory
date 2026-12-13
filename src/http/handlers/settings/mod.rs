@@ -5,6 +5,7 @@ pub mod group_assignments;
 pub mod group_exports;
 pub mod group_members;
 pub mod groups;
+pub mod taxes;
 pub mod user_exports;
 pub mod user_groups;
 pub mod user_overrides;

@@ -24,6 +24,8 @@ pub mod partner_searches;
 pub mod partner_settings;
 pub mod partners;
 pub mod passwords;
+pub mod pricelist_archives;
+pub mod pricelists;
 pub mod product_archives;
 pub mod product_company_archives;
 pub mod product_exports;

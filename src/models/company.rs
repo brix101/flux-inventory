@@ -7,7 +7,7 @@ use serde::Serialize;
 
 use crate::access::{self, Permission};
 use crate::audit::{Audited, Format, Record};
-use crate::models::{Attachment, Group, Location, PurchaseOrder, Receipt, Requisition, User, Warehouse};
+use crate::models::{Attachment, Group, Location, PurchaseOrder, Receipt, Requisition, Tax, User, Warehouse};
 use crate::money;
 use crate::numbering;
 
@@ -52,6 +52,9 @@ pub struct Company {
     /// Its attachments, so `{attachment}` routes bind only this company's.
     #[has_many]
     pub attachments: HasMany<Attachment>,
+    /// Its taxes, so `{tax}` routes bind only this company's.
+    #[has_many]
+    pub taxes: HasMany<Tax>,
 }
 
 /// A company as a page names it: "Owned by Beta Supply", "Also used by Alpha".

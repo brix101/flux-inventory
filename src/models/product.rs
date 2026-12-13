@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::audit::{Audited, Format, ModelEvent, Record, current_company_id};
 use crate::models::category::category_path;
-use crate::models::{Category, Company, Unit, UnitCategory};
+use crate::models::{Category, Company, Tax, Unit, UnitCategory};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]
 #[serde(rename_all = "snake_case")]
@@ -298,6 +298,10 @@ pub struct CompanyProduct {
     pub reorder_level: Option<Decimal>,
     /// When different from the product's default purchase unit.
     pub purchase_unit_id: Option<i64>,
+    /// This company's default tax on the product's sales lines (Sprint 17): one of its own taxes.
+    pub sales_tax_id: Option<i64>,
+    /// This company's default tax on the product's PO lines (Sprint 17): one of its own taxes.
+    pub purchase_tax_id: Option<i64>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 
@@ -341,6 +345,8 @@ impl Audited for CompanyProduct {
         ("sale_price", "Sale price here"),
         ("reorder_level", "Reorder level"),
         ("purchase_unit_id", "Purchase unit (this company)"),
+        ("sales_tax_id", "Sales tax"),
+        ("purchase_tax_id", "Purchase tax"),
     ];
 
     /// The row only exists because a setting changed, so its first save reads as a change.
@@ -372,6 +378,7 @@ impl Audited for CompanyProduct {
     async fn display(column: &'static str, value: &Value<'static>, format: &Format) -> laravel::Result<Option<String>> {
         match (column, value) {
             ("purchase_unit_id", _) => unit_name(value, format).await,
+            ("sales_tax_id" | "purchase_tax_id", _) => Tax::display_name(value, format).await,
             ("average_cost" | "sale_price", Value::Decimal(Some(amount))) => Ok(Some(money_text(amount))),
             ("reorder_level", Value::Decimal(Some(quantity))) => Ok(Some(quantity.normalized().to_string())),
             _ => Ok(format.readable(value)),

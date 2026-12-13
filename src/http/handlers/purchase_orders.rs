@@ -785,6 +785,7 @@ async fn check_lines(
 
 /// Writes the checked lines in order, with their totals and their unit's factor of today, and
 /// deletes the `existing` lines left out. Each through its model, so each change is in history.
+/// Until taxes reach PO lines (Sprint 17, C4) every line is untaxed: `line_untaxed = line_total`.
 async fn write_lines(
     order: &PurchaseOrder,
     checked: CheckedLines,
@@ -810,6 +811,8 @@ async fn write_lines(
                     unit_id: line.unit.id,
                     unit_factor: line.unit.factor.clone(),
                     unit_price: line.unit_price.clone(),
+                    line_untaxed: line_total.clone(),
+                    line_tax: Decimal::default().with_scale(2),
                     line_total: line_total.clone(),
                 })
                 .await?;
@@ -827,6 +830,8 @@ async fn write_lines(
                     unit_id: line.unit.id,
                     unit_factor: line.unit.factor.clone(),
                     unit_price: line.unit_price.clone(),
+                    line_untaxed: line_total.clone(),
+                    line_tax: Decimal::default().with_scale(2),
                     line_total: line_total.clone(),
                 })
                 .await?;

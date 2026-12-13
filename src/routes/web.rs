@@ -17,6 +17,7 @@ use crate::http::handlers::{
 use crate::http::handlers::{
     notification_bulk_reads, notification_counts, notification_previews, notification_reads, notifications,
 };
+use crate::http::handlers::{pricelist_archives, pricelists};
 use crate::http::handlers::{purchase_order_closures, receipt_exports, receipts};
 use crate::http::handlers::{
     requisition_approvals, requisition_cancellations, requisition_drafts, requisition_exports, requisition_orders,
@@ -263,6 +264,19 @@ pub fn routes(route: &mut Router) {
                         route.delete("/requisitions/{requisition}/approval", requisition_approvals::destroy);
                     });
 
+                // Pricelists (Sprint 17): every route answers 404 until slice B3 lands.
+                route.get("/pricelists", pricelists::index);
+                route.get("/pricelists/create", pricelists::create);
+                route.post("/pricelists", pricelists::store);
+                // Pricelists are shared like products: see the product group above.
+                route.without_scoped_bindings().group(|route| {
+                    route.get("/pricelists/{pricelist}", pricelists::edit);
+                    route.put("/pricelists/{pricelist}", pricelists::update);
+                    route.delete("/pricelists/{pricelist}", pricelists::destroy);
+                    route.post("/pricelists/{pricelist}/archive", pricelist_archives::store);
+                    route.delete("/pricelists/{pricelist}/archive", pricelist_archives::destroy);
+                });
+
                 route.get("/locations", locations::index);
                 route.get("/locations/create", locations::create);
                 route.post("/locations", locations::store);
@@ -291,6 +305,13 @@ pub fn routes(route: &mut Router) {
 
                 route.get("/settings/company", settings::company::edit);
                 route.put("/settings/company", settings::company::update);
+
+                // Settings → Taxes (Sprint 17): every route answers 404 until slice C2.
+                route.get("/settings/taxes", settings::taxes::index);
+                route.get("/settings/taxes/create", settings::taxes::create);
+                route.post("/settings/taxes", settings::taxes::store);
+                route.get("/settings/taxes/{tax}", settings::taxes::edit);
+                route.put("/settings/taxes/{tax}", settings::taxes::update);
 
                 route.get("/settings/audit", settings::audit_logs::index);
                 route

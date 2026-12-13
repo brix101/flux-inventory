@@ -1955,6 +1955,7 @@ async fn seed_order(
                 unit_id: unit.id,
                 unit_factor: unit.factor.clone(),
                 unit_price: unit_price.clone(),
+                line_untaxed: line_total.clone(),
                 line_total: line_total.clone(),
             })
             .await?;

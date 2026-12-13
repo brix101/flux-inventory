@@ -29,6 +29,7 @@ pub mod routes;
 #[path = "../database/seeders/mod.rs"]
 pub mod seeders;
 pub mod stock;
+pub mod taxes;
 pub mod testing;
 pub mod unique;
 

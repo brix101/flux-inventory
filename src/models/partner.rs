@@ -5,7 +5,7 @@ use serde::Serialize;
 
 use crate::access::{self, Permission};
 use crate::audit::{Audited, Format, ModelEvent, Record, current_company_id};
-use crate::models::{Company, User};
+use crate::models::{Company, Pricelist, User};
 
 /// A customer or supplier every company shares, like Odoo's partners. Each company's terms,
 /// notes and Hide here live in [`CompanyPartner`].
@@ -321,6 +321,11 @@ pub struct CompanyPartner {
     pub customer_payment_days: Option<i32>,
     pub supplier_payment_days: Option<i32>,
     pub notes: Option<String>,
+    /// The customer's pricelist in this company (Sprint 17): active and in the company's currency
+    /// when saved. Empty means the company's own prices. Its "Pricelist" change stays visible in
+    /// the contact's History and the Audit log without `pricelists:view` (the user's decision,
+    /// 2026-12-13): it names only the pricelist, as part of the contact's settings.
+    pub pricelist_id: Option<i64>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 
@@ -363,6 +368,8 @@ impl Audited for CompanyPartner {
         ("customer_payment_days", "Customer payment terms"),
         ("supplier_payment_days", "Supplier payment terms"),
         ("notes", "Notes"),
+        // Shown without `pricelists:view` too (decided 2026-12-13; see `pricelist_id`).
+        ("pricelist_id", "Pricelist"),
     ];
 
     /// The row only exists because a setting changed, so its first save reads as a change.
@@ -410,6 +417,7 @@ impl Audited for CompanyPartner {
                     _ => format!("{days} days"),
                 }))
             }
+            "pricelist_id" => Pricelist::display_name(value, format).await,
             _ => Ok(format.readable(value)),
         }
     }

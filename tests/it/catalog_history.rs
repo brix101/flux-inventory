@@ -292,10 +292,19 @@ fn the_catalog_types_are_filters_and_shared() {
     ] {
         assert!(audit::EVENTS.contains(&event));
     }
-    // Contacts (Sprint 9) and supplier prices (Sprint 14) are shared too.
+    // Contacts (Sprint 9), supplier prices (Sprint 14) and pricelists with their rules (Sprint 17)
+    // are shared too.
     assert_eq!(
         audit::SHARED_RECORD_TYPES,
-        ["product", "category", "unit", "partner", "supplier_price"]
+        [
+            "product",
+            "category",
+            "unit",
+            "partner",
+            "supplier_price",
+            "pricelist",
+            "pricelist_item"
+        ]
     );
 }
 

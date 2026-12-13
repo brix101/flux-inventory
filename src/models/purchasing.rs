@@ -176,6 +176,10 @@ pub struct PurchaseOrder {
     pub untaxed_total: Decimal,
     #[default]
     pub total: Decimal,
+    /// The sum of the lines' rounded `line_tax` (`taxes::totals`, Sprint 17); 0 on POs from before
+    /// taxes. `total` is `untaxed_total + tax_total`.
+    #[default]
+    pub tax_total: Decimal,
     pub created_by: Option<i64>,
     /// Everyone who changed the supplier or a line (added, removed, product, unit, quantity,
     /// price, description) since the last approval, the creator first: with the creator and the
@@ -300,6 +304,20 @@ pub struct PurchaseOrderLine {
     /// `purchasing::receipt_cap(quantity, the company's tolerance)`.
     #[default]
     pub received_quantity: Decimal,
+    /// One of the company's taxes, or none (Sprint 17). Once any line uses a tax, the tax's rate
+    /// and included flag never change (the app's rule, not the database's).
+    pub tax_id: Option<i64>,
+    /// The tax's rate in percent, copied with each save; set exactly when `tax_id` is.
+    pub tax_rate: Option<Decimal>,
+    /// Whether the price includes the tax, copied with each save; set exactly when `tax_id` is.
+    pub tax_included: Option<bool>,
+    /// The line without tax, from `taxes::line_amounts` (rounded half up once); `line_total` is
+    /// with tax. Lines from before taxes have `line_untaxed = line_total`.
+    #[default]
+    pub line_untaxed: Decimal,
+    /// The line's tax, from `taxes::line_amounts` (rounded half up once).
+    #[default]
+    pub line_tax: Decimal,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 

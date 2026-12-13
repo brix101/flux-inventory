@@ -90,6 +90,25 @@ group('describe', () => {
         expect(recordLabels.requisition).toBe('Requisition');
         expect(recordLabels.requisition_line).toBe('Requisition line');
     });
+
+    it('reads pricelist archiving and names its rules', () => {
+        expect(describe(entry('pricelist.archived', 'pricelist', 'Wholesale'))).toBe('archived pricelist Wholesale');
+        expect(describe(entry('pricelist.restored', 'pricelist', 'Wholesale'))).toBe('restored pricelist Wholesale');
+        expect(describe(entry('created', 'pricelist_item', 'All products'))).toBe(
+            'created pricelist rule All products',
+        );
+        expect(describe(entry('updated', 'pricelist_item'))).toBe('changed pricelist rule Hex bolt M8');
+        expect(eventLabels['pricelist.archived']).toBe('Pricelist archived');
+        expect(eventLabels['pricelist.restored']).toBe('Pricelist restored');
+        expect(recordLabels.pricelist).toBe('Pricelist');
+        expect(recordLabels.pricelist_item).toBe('Pricelist rule');
+    });
+
+    it('names taxes', () => {
+        expect(describe(entry('created', 'tax', 'VAT 12%'))).toBe('created tax VAT 12%');
+        expect(describe(entry('updated', 'tax', 'VAT 12%'))).toBe('changed tax VAT 12%');
+        expect(recordLabels.tax).toBe('Tax');
+    });
 });
 
 group('labels', () => {

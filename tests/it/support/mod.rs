@@ -6,12 +6,14 @@ use app::models::{
     Location, Note, Notification, Partner, PoState, Product, PurchaseOrder, PurchaseOrderLine, Requisition,
     RequisitionLine, RequisitionState, StockMove, SupplierPrice, Unit, User, Warehouse,
 };
+use app::models::{Pricelist, PricelistItem, PricelistItemKind};
 use app::stock::{self, NewMove};
 use app::{access, audit, numbering, purchasing};
 use laravel::db::Json;
 use laravel::model::{create, joined, update};
 use laravel::numeric::Decimal;
 use laravel::testing::prelude::*;
+use laravel::time::civil::Date;
 use serde_json::{Value, json};
 
 pub struct TwoCompanies {
@@ -532,6 +534,7 @@ pub async fn purchase_order(
                 unit_id: unit.id,
                 unit_factor: unit.factor.clone(),
                 unit_price: unit_price.clone(),
+                line_untaxed: line_total.clone(),
                 line_total: line_total.clone(),
             })
             .await?;
@@ -778,4 +781,140 @@ pub async fn approved_requisition(
     })
     .await?;
     Ok(requisition)
+}
+
+/// One rule of [`pricelist`]: for `product`, or All products with `None`, from quantity 0 with no
+/// dates. Give it a price with [`Rule::fixed`] or [`Rule::discount`] (without one it is a 0%
+/// discount): `rule(Some(&bolt)).fixed("9.5").min("100")`, `rule(None).discount("10")`.
+pub struct Rule<'a> {
+    pub product: Option<&'a Product>,
+    pub min_quantity: &'a str,
+    pub kind: PricelistItemKind,
+    pub value: &'a str,
+    pub valid_from: Option<&'a str>,
+    pub valid_to: Option<&'a str>,
+}
+
+pub fn rule(product: Option<&Product>) -> Rule<'_> {
+    Rule {
+        product,
+        min_quantity: "0",
+        kind: PricelistItemKind::Discount,
+        value: "0",
+        valid_from: None,
+        valid_to: None,
+    }
+}
+
+impl<'a> Rule<'a> {
+    /// A fixed price per stock unit, in the pricelist's currency.
+    pub fn fixed(mut self, price: &'a str) -> Self {
+        self.kind = PricelistItemKind::Fixed;
+        self.value = price;
+        self
+    }
+
+    /// A percentage off the price used in the company.
+    pub fn discount(mut self, percent: &'a str) -> Self {
+        self.kind = PricelistItemKind::Discount;
+        self.value = percent;
+        self
+    }
+
+    /// The minimum quantity, in the product's stock unit.
+    pub fn min(mut self, quantity: &'a str) -> Self {
+        self.min_quantity = quantity;
+        self
+    }
+
+    /// Valid from this day (`2026-06-01`), inclusive.
+    pub fn from(mut self, day: &'a str) -> Self {
+        self.valid_from = Some(day);
+        self
+    }
+
+    /// Valid until this day, inclusive.
+    pub fn to(mut self, day: &'a str) -> Self {
+        self.valid_to = Some(day);
+        self
+    }
+}
+
+/// An active pricelist named "Wholesale", owned by `owner`, in `currency`, with these rules in
+/// order: `pricelist(&s.alpha, "PHP", vec![rule(None).discount("10")])`. Change the rest with
+/// `update!` inside `audit::transaction`.
+pub async fn pricelist(owner: &Company, currency: &str, rules: Vec<Rule<'_>>) -> laravel::Result<Pricelist> {
+    let day = |text: Option<&str>| text.map(|text| text.parse::<Date>().expect("a date"));
+    audit::transaction(async || {
+        let pricelist = create!(Pricelist {
+            name: "Wholesale",
+            currency: currency,
+            owner_company_id: owner.id,
+        })
+        .await?;
+        for (position, rule) in rules.iter().enumerate() {
+            let value = rule.value.parse::<Decimal>().expect("a price or discount");
+            let fixed = rule.kind == PricelistItemKind::Fixed;
+            create!(PricelistItem {
+                pricelist_id: pricelist.id,
+                product_id: rule.product.map(|product| product.id),
+                min_quantity: rule.min_quantity.parse::<Decimal>().expect("a quantity"),
+                kind: rule.kind,
+                fixed_price: fixed.then(|| value.clone()),
+                discount: (!fixed).then(|| value.clone()),
+                valid_from: day(rule.valid_from),
+                valid_to: day(rule.valid_to),
+                position: i32::try_from(position).expect("a position"),
+            })
+            .await?;
+        }
+        Ok(pricelist)
+    })
+    .await
+}
+
+/// Gives the customer `pricelist` in `company` (`None` takes it away), through the model as the
+/// contact's settings will save it: creating the company's row on its first change.
+pub async fn set_customer_pricelist(
+    company: &Company,
+    customer: &Partner,
+    pricelist: Option<&Pricelist>,
+) -> laravel::Result<CompanyPartner> {
+    let pricelist_id = pricelist.map(|pricelist| pricelist.id);
+    audit::transaction(
+        async || match CompanyPartner::locked_for(company.id, customer.id).await?.1 {
+            Some(mut row) => {
+                update!(row {
+                    pricelist_id: pricelist_id
+                })
+                .await?;
+                Ok(row)
+            }
+            None => {
+                create!(CompanyPartner {
+                    company_id: company.id,
+                    partner_id: customer.id,
+                    pricelist_id: pricelist_id,
+                })
+                .await
+            }
+        },
+    )
+    .await
+}
+
+/// An active tax of `company`, not a default: `tax(&s.alpha, "VAT 12%", "12", false)`; `included`
+/// means the price already holds it. Change the rest with `update!` inside `audit::transaction`.
+pub async fn tax(company: &Company, name: &str, rate: &str, included: bool) -> laravel::Result<app::models::Tax> {
+    let rate: Decimal = rate.parse().expect("a rate");
+    audit::transaction(async || {
+        create!(app::models::Tax {
+            company_id: company.id,
+            name: name,
+            rate: rate.clone(),
+            included_in_price: included,
+        })
+        .await
+    })
+    .await
 }

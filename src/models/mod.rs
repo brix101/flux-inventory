@@ -9,11 +9,13 @@ mod invitation;
 mod note;
 mod notification;
 mod partner;
+mod pricelist;
 mod product;
 mod purchasing;
 mod receipt;
 mod requisition;
 mod stock;
+mod tax;
 mod unit;
 mod user;
 
@@ -30,6 +32,7 @@ pub use notification::{Notification, NotificationData, NotificationKind};
 pub use partner::{
     CompanyPartner, CompanyPartnerFactory, Duplicate, Partner, PartnerFactory, PartnerRole, ViewableRoles,
 };
+pub use pricelist::{Pricelist, PricelistFactory, PricelistItem, PricelistItemKind};
 pub use product::{
     CompanyProduct, CompanyProductFactory, ImageSize, PriceSource, Product, ProductFactory, ProductType,
 };
@@ -39,5 +42,6 @@ pub use requisition::{Requisition, RequisitionLine, RequisitionState};
 pub use stock::{
     AdjustmentReason, Location, LocationFactory, MoveKind, StockLevel, StockMove, Warehouse, WarehouseFactory,
 };
+pub use tax::Tax;
 pub use unit::{Unit, UnitCategory, UnitFactory};
 pub use user::{User, UserFactory};
