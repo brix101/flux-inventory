@@ -36,6 +36,7 @@ mod companies;
 mod company_settings;
 mod company_settings_edges;
 mod customer_pricelists;
+mod customer_pricelists_edges;
 mod document_number_settings;
 mod document_number_settings_edges;
 mod document_numbers;

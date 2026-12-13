@@ -1,6 +1,7 @@
 /** Shared contacts: customers and suppliers every company sees (Sprint 9). */
 
 import type { CompanyName } from '@/types/catalog';
+import type { PricelistOption } from '@/types/pricelists';
 
 export type PartnerRole = 'customer' | 'supplier';
 
@@ -32,6 +33,17 @@ export interface PartnerSettings {
     customerPaymentDays: number | null;
     supplierPaymentDays: number | null;
     notes: string | null;
+    /** The customer's pricelist here (`null` for the company's own prices, or not a customer). */
+    pricelist: ChosenPricelist | null;
+}
+
+/**
+ * The pricelist a company gave a customer. It was active and in the company's currency when
+ * given; it may be archived since, and then it's no longer among the options.
+ */
+export interface ChosenPricelist extends PricelistOption {
+    active: boolean;
+    currency: string;
 }
 
 /** What the user may do with contacts in this company. The server checks every one again. */

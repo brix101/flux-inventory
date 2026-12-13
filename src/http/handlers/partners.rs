@@ -1,6 +1,7 @@
 //! Contacts: the shared details every company sees (name, email, phone, address, description,
 //! roles).
-//! This company's terms and notes are `partner_settings`; archiving is `partner_archives`.
+//! This company's terms, the customer's pricelist and notes are `partner_settings`; archiving is
+//! `partner_archives`.
 
 use std::collections::HashMap;
 
@@ -17,7 +18,9 @@ use crate::access::Permission;
 use crate::audit;
 use crate::export::MAX_ROWS;
 use crate::list::{self, page_size, search_term};
-use crate::models::{Company, CompanyName, CompanyPartner, CompanyPolicy, Partner, PartnerRole, User, ViewableRoles};
+use crate::models::{
+    Company, CompanyName, CompanyPartner, CompanyPolicy, Partner, PartnerRole, Pricelist, User, ViewableRoles,
+};
 use crate::notes;
 use crate::purchasing;
 use crate::records::{RecordType, Target};
@@ -137,27 +140,87 @@ struct PartnerSettings {
     customer_payment_days: Option<i32>,
     supplier_payment_days: Option<i32>,
     notes: Option<String>,
+    /// Shown to anyone who sees the contact, without `pricelists:view` (decided 2026-12-13).
+    pricelist: Option<ChosenPricelist>,
+}
+
+/// The customer's pricelist here. It was active and in the company's currency when it was given,
+/// but may be archived (or, in principle, another currency) since; the picker says so.
+#[derive(Serialize)]
+struct ChosenPricelist {
+    id: i64,
+    name: String,
+    active: bool,
+    currency: String,
+}
+
+/// A pricelist the company may give a customer: active and in its currency.
+#[derive(Serialize)]
+struct PricelistOption {
+    id: i64,
+    name: String,
 }
 
 impl PartnerSettings {
-    /// The terms of a role the contact no longer has stay stored but are sent as `null`, so they
-    /// show again if it gets the role back.
-    fn new(row: Option<CompanyPartner>, partner: &Partner) -> Self {
-        match row {
-            Some(row) => PartnerSettings {
-                active: row.active,
-                customer_payment_days: row.customer_payment_days.filter(|_| partner.is_customer),
-                supplier_payment_days: row.supplier_payment_days.filter(|_| partner.is_supplier),
-                notes: row.notes,
-            },
+    /// The terms and pricelist of a role the contact no longer has stay stored but are sent as
+    /// `null`, so they show again if it gets the role back.
+    async fn new(row: Option<CompanyPartner>, partner: &Partner) -> laravel::Result<Self> {
+        Ok(match row {
+            Some(row) => {
+                let pricelist = match row.pricelist_id.filter(|_| partner.is_customer) {
+                    Some(id) => Pricelist::query()
+                        .filter(Pricelist::id.eq(id))
+                        .first()
+                        .await?
+                        .map(|pricelist| ChosenPricelist {
+                            id: pricelist.id,
+                            name: pricelist.name,
+                            active: pricelist.active,
+                            currency: pricelist.currency,
+                        }),
+                    None => None,
+                };
+                PartnerSettings {
+                    active: row.active,
+                    customer_payment_days: row.customer_payment_days.filter(|_| partner.is_customer),
+                    supplier_payment_days: row.supplier_payment_days.filter(|_| partner.is_supplier),
+                    notes: row.notes,
+                    pricelist,
+                }
+            }
             None => PartnerSettings {
                 active: true,
                 customer_payment_days: None,
                 supplier_payment_days: None,
                 notes: None,
+                pricelist: None,
             },
-        }
+        })
     }
+}
+
+/// The pricelists the user may give the contact here: none unless it is a customer and they hold
+/// `customers:edit`; otherwise the active ones in the company's currency, by name.
+async fn pricelist_options(user: &User, company: &Company, partner: &Partner) -> laravel::Result<Vec<PricelistOption>> {
+    if !partner.is_customer
+        || !user
+            .can(CompanyPolicy::allows, (company, &Permission::CustomersEdit))
+            .await?
+    {
+        return Ok(Vec::new());
+    }
+    Ok(Pricelist::query()
+        .filter(Pricelist::active.eq(true) & Pricelist::currency.eq(company.currency.clone()))
+        .order_by(Pricelist::name)
+        .order_by(Pricelist::id)
+        .get()
+        .await?
+        .into_iter()
+        .map(|pricelist| PricelistOption {
+            id: pricelist.id,
+            name: pricelist.name,
+        })
+        .collect())
 }
 
 /// The roles this user may give a contact in the company.
@@ -456,6 +519,7 @@ pub async fn create(
         props! {
             "partner" => None::<PartnerDetail>,
             "settings" => None::<PartnerSettings>,
+            "pricelistOptions" => Vec::<PricelistOption>::new(),
             "role" => role,
             "can" => abilities(&user, &company, None).await?,
             "company" => company,
@@ -532,7 +596,8 @@ pub async fn edit(
             "notes" => inertia::defer(notes).rescue(),
             "neighbours" => inertia::defer(neighbours).group("neighbours").rescue(),
             "partner" => Some(PartnerDetail::load(&partner, &company).await?),
-            "settings" => Some(PartnerSettings::new(settings, &partner)),
+            "settings" => Some(PartnerSettings::new(settings, &partner).await?),
+            "pricelistOptions" => pricelist_options(&user, &company, &partner).await?,
             "can" => abilities(&user, &company, Some(&partner)).await?,
             "canAttach" => can_attach,
             "company" => company,

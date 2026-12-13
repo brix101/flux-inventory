@@ -1,6 +1,6 @@
 import { useForm, usePage } from '@inertiajs/react';
 import { ArchiveIcon, ArchiveRestoreIcon, EyeIcon, EyeOffIcon, GlobeIcon, LockIcon, UserCheckIcon } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import { useConfirm, type Confirm } from '@/components/confirm-dialog';
@@ -14,6 +14,7 @@ import { RecordTabs, useRecordTabs } from '@/components/record/record-tabs';
 import { EnterSubmits, SaveActions, UnsavedBadge } from '@/components/record/save-actions';
 import { Badge } from '@/components/ui/badge';
 import { DecimalInput } from '@/components/fields/decimal-input';
+import { RecordPicker, type RecordOption } from '@/components/fields/record-picker';
 import { Card, CardContent, CardDescription, CardHeader } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Field, FieldDescription, FieldError, FieldLabel, FieldLegend, FieldSet } from '@/components/ui/field';
@@ -23,17 +24,27 @@ import { Textarea } from '@/components/ui/textarea';
 import { useRecordSave } from '@/hooks/use-record-save';
 import { useSaveShortcut } from '@/hooks/use-save-shortcut';
 import { AppLayout } from '@/layouts/app-layout';
+import {
+    notAppliedNote,
+    pricelistPickerOptions,
+    shownSettingsFields,
+    unshownError,
+    withoutHiddenPricelist,
+} from '@/lib/customer-pricelist';
 import { joinNames, sharedDetailsText } from '@/lib/product-cards';
 import { changedFields, keepEdits, submitPart, type SaveResult } from '@/lib/record-save';
 import { changedAmong, fieldsExcept, hasFieldErrors } from '@/lib/record-tabs';
 import type { Company, HistoryEntry, SharedProps } from '@/types';
-import type { PartnerAbilities, PartnerDetail, PartnerRole, PartnerSettings } from '@/types/contacts';
+import type { ChosenPricelist, PartnerAbilities, PartnerDetail, PartnerRole, PartnerSettings } from '@/types/contacts';
 import type { Note } from '@/types/notes';
+import type { PricelistOption } from '@/types/pricelists';
 
 interface Props {
     company: Company;
     partner: PartnerDetail | null;
     settings: PartnerSettings | null;
+    /** The pricelists the user may give this customer here (none without `customers:edit`). */
+    pricelistOptions: PricelistOption[];
     can: PartnerAbilities;
     /** New-contact page only: the role `?role=` preselects, when the user may create it. */
     role?: PartnerRole | null;
@@ -58,6 +69,8 @@ interface SettingsData {
     customer_payment_days: string;
     supplier_payment_days: string;
     notes: string;
+    /** `null`: the company's own prices. */
+    pricelist_id: number | null;
 }
 
 /** The shared fields on top of the page, above the tabs; the rest are in General information. */
@@ -67,8 +80,6 @@ const ROLES: { role: PartnerRole; field: 'is_customer' | 'is_supplier'; label: s
     { role: 'customer', field: 'is_customer', label: 'Customer', hint: 'You sell to them.' },
     { role: 'supplier', field: 'is_supplier', label: 'Supplier', hint: 'You buy from them.' },
 ];
-
-const showError = (errors: Record<string, string>) => toast.error(Object.values(errors)[0]);
 
 /** "Beta Supply also uses this contact.", for the confirm before a change every company sees. */
 function usedByText(usedBy: PartnerDetail['usedBy']) {
@@ -93,6 +104,7 @@ function settingsData(settings: PartnerSettings | null): SettingsData {
         customer_payment_days: settings?.customerPaymentDays?.toString() ?? '',
         supplier_payment_days: settings?.supplierPaymentDays?.toString() ?? '',
         notes: settings?.notes ?? '',
+        pricelist_id: settings?.pricelist?.id ?? null,
     };
 }
 
@@ -131,13 +143,22 @@ function ContactRecord(props: Props & { base: string; title: string }) {
     // settings save sends only the fields that differ from it, so a field the user didn't touch
     // never overwrites what's stored.
     const settingsBaseline = useRef(settingsData(settings));
+    // The fields the card shows now, for the settings save's errors: a save that started before the
+    // contact lost a role still reads the latest.
+    const shownSettings = useRef(shownSettingsFields(partner));
+    useEffect(() => {
+        shownSettings.current = shownSettingsFields(partner);
+    }, [partner]);
 
     // A role given back brings back the terms kept for it: every field the user hasn't touched takes
-    // the server's value, even while they edit another one (notes).
-    const resyncSettings = (saved: PartnerSettings | null) => {
+    // the server's value, even while they edit another one (notes). A role taken away drops the
+    // pricelist edit the card now hides.
+    const resyncSettings = (saved: PartnerSettings | null, isCustomer: boolean) => {
         const latest = settingsData(saved);
         const baseline = settingsBaseline.current;
-        settingsForm.setData((current) => keepEdits(current, baseline, latest));
+        settingsForm.setData((current) =>
+            withoutHiddenPricelist(keepEdits(current, baseline, latest), latest, isCustomer),
+        );
         settingsForm.setDefaults(latest);
         settingsBaseline.current = latest;
     };
@@ -171,7 +192,7 @@ function ContactRecord(props: Props & { base: string; title: string }) {
                     form.setData((current) => keepEdits(current, sent, saved));
                     form.setDefaults(saved);
                     setSavedContact(saved);
-                    resyncSettings(props.settings);
+                    resyncSettings(props.settings, !!props.partner?.isCustomer);
                 },
             },
             form,
@@ -193,9 +214,11 @@ function ContactRecord(props: Props & { base: string; title: string }) {
                 preserveScroll: true,
                 // The contact form is on the same page, so these errors come back under their own name.
                 errorBag: 'settings',
-                // Field errors show on the card; a refusal (403) has no field, so it shows as a toast.
+                // Field errors show on the card; a refusal (403) or an error on a field the card hides
+                // now shows as a toast.
                 onError: (errors) => {
-                    if (!Object.keys(errors).some((field) => field in settingsForm.data)) showError(errors);
+                    const message = unshownError(errors, shownSettings.current);
+                    if (message) toast.error(message);
                 },
                 // The server tidies what was typed (notes trimmed): start again from what it saved.
                 onSuccess: (page) => {
@@ -543,6 +566,8 @@ function termsHint(after: string, editable: boolean, role: string) {
 function SettingsPanel({
     company,
     partner,
+    settings,
+    pricelistOptions,
     can,
     form,
     editable,
@@ -570,7 +595,8 @@ function SettingsPanel({
                     <UnsavedBadge show={form.isDirty} />
                 </div>
                 <p className="text-sm text-muted-foreground">
-                    Payment terms and notes for {company.name}. Other companies keep their own.
+                    {partner.isCustomer ? 'Payment terms, pricelist' : 'Payment terms'} and notes for {company.name}.
+                    Other companies keep their own.
                 </p>
             </div>
             <form onSubmit={onSubmit}>
@@ -588,6 +614,20 @@ function SettingsPanel({
                                             'customers',
                                         )}
                                         editable={can.editCustomerTerms}
+                                        form={form}
+                                    />
+                                )}
+                                {partner.isCustomer && (
+                                    <PricelistField
+                                        company={company}
+                                        chosen={settings?.pricelist ?? null}
+                                        options={pricelistPickerOptions(
+                                            pricelistOptions,
+                                            settings?.pricelist ?? null,
+                                            company.currency,
+                                        )}
+                                        editable={can.editCustomerTerms}
+                                        locked={locked}
                                         form={form}
                                     />
                                 )}
@@ -656,6 +696,48 @@ function DaysField({
             />
             <FieldDescription>{hint}</FieldDescription>
             <FieldError>{form.errors[id]}</FieldError>
+        </Field>
+    );
+}
+
+function PricelistField({
+    company,
+    chosen,
+    options,
+    editable,
+    locked,
+    form,
+}: {
+    company: Company;
+    /** The stored pricelist, as last loaded or saved. */
+    chosen: ChosenPricelist | null;
+    options: RecordOption[];
+    editable: boolean;
+    /** A disabled fieldset doesn't reach the picker: it locks on its own while the page saves. */
+    locked: boolean;
+    form: SettingsFormHandle;
+}) {
+    // Said while the form still holds a stored pricelist the price lookup skips, even when disabled.
+    const note =
+        chosen && form.data.pricelist_id === chosen.id ? notAppliedNote(chosen, company.name, company.currency) : null;
+    const hint = note ?? `Sale prices for this customer in ${company.name}.`;
+    return (
+        <Field data-invalid={!!form.errors.pricelist_id}>
+            <FieldLabel htmlFor="pricelist_id">Pricelist</FieldLabel>
+            <RecordPicker
+                id="pricelist_id"
+                options={options}
+                value={form.data.pricelist_id}
+                onChange={(value) => form.setData('pricelist_id', value)}
+                placeholder={`${company.name}'s own prices`}
+                emptyText={`No active pricelists in ${company.currency}.`}
+                disabled={!editable || locked}
+                invalid={!!form.errors.pricelist_id}
+            />
+            <FieldDescription>
+                {editable ? hint : `${hint} Only users who may edit customers change it.`}
+            </FieldDescription>
+            <FieldError>{form.errors.pricelist_id}</FieldError>
         </Field>
     );
 }

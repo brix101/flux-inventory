@@ -1200,7 +1200,13 @@ async fn another_companys_notes_and_terms_never_reach_this_companys_page(app: Ap
     let page = response.assert_ok().assert_inertia();
     assert_eq!(
         page.prop("settings").cloned(),
-        Some(json!({ "active": true, "customerPaymentDays": null, "supplierPaymentDays": null, "notes": null }))
+        Some(json!({
+            "active": true,
+            "customerPaymentDays": null,
+            "supplierPaymentDays": null,
+            "notes": null,
+            "pricelist": null,
+        }))
     );
     let partner = page.prop("partner").expect("the contact");
     assert!(!partner.to_string().contains("pays late"), "{partner}");

@@ -1,15 +1,16 @@
-//! A company's own settings for a contact: payment terms and notes, saved in this company only.
+//! A company's own settings for a contact: payment terms, the customer's pricelist and notes,
+//! saved in this company only.
 
 use laravel::auth::Authenticated;
 use laravel::inertia;
 use laravel::model::{create, update};
 use laravel::prelude::*;
-use laravel::validation::{InvalidInput, Sometimes, ValidRequest, ValidatesRequest, ValidationError};
+use laravel::validation::{InvalidInput, Sometimes, ValidRequest, ValidatesRequest, ValidationError, invalid};
 use serde::de::DeserializeOwned;
 
-use crate::access::Permission;
+use crate::access::{self, Permission};
 use crate::audit;
-use crate::models::{Company, CompanyPartner, CompanyPolicy, Partner, User};
+use crate::models::{Company, CompanyPartner, CompanyPolicy, Partner, Pricelist, User};
 
 /// The notes, which either terms permission saves. Each role's terms are read on their own
 /// ([`CustomerTerms`], [`SupplierTerms`]), and only from someone who may edit them, so a field
@@ -41,6 +42,14 @@ impl ValidatesRequest for SettingsForm {
 pub struct CustomerTerms {
     #[validate(min_value(0), max_value(365), label = "customer payment terms")]
     customer_payment_days: Sometimes<Option<i32>>,
+}
+
+/// The customer's pricelist in this company (Sprint 17); empty means the company's own prices.
+/// Read from everyone, so sending it without `customers:edit` is refused rather than ignored.
+#[laravel::input]
+#[validate(authenticated, form = "settings")]
+pub struct PricelistChoice {
+    pricelist_id: Sometimes<Option<i64>>,
 }
 
 /// Days after the order; empty means due at once.
@@ -90,6 +99,7 @@ pub async fn update(
     let supplier_days = read_terms::<SupplierTerms>(input.request(), can.supplier_terms, &mut errors)
         .await?
         .map_or(Sometimes::Missing, |terms| terms.supplier_payment_days);
+    let pricelist_choice = read_pricelist(input.request(), can.customer_terms, &mut errors).await?;
     if !errors.is_empty() {
         return Err(errors.into());
     }
@@ -112,6 +122,15 @@ pub async fn update(
             Some(days) if partner.is_supplier => days.filter(|days| *days != 0),
             _ => existing.as_ref().and_then(|row| row.supplier_payment_days),
         };
+        // Only a change is checked: a stored pricelist archived since keeps working until it's changed.
+        let stored_pricelist = existing.as_ref().and_then(|row| row.pricelist_id);
+        let pricelist_id = match pricelist_choice.present() {
+            Some(&chosen) if chosen != stored_pricelist => {
+                check_pricelist(&user, &company, &partner, chosen).await?;
+                chosen
+            }
+            _ => stored_pricelist,
+        };
         let notes = match form.notes.present() {
             Some(notes) => notes.clone(),
             None => existing.as_ref().and_then(|row| row.notes.clone()),
@@ -123,11 +142,15 @@ pub async fn update(
                     customer_payment_days: customer_payment_days,
                     supplier_payment_days: supplier_payment_days,
                     notes: notes,
+                    pricelist_id: pricelist_id,
                 })
                 .await?;
             }
             // The row is created the first time the company changes a setting.
-            None if customer_payment_days.is_none() && supplier_payment_days.is_none() && notes.is_none() => {}
+            None if customer_payment_days.is_none()
+                && supplier_payment_days.is_none()
+                && notes.is_none()
+                && pricelist_id.is_none() => {}
             None => {
                 create!(CompanyPartner {
                     company_id: company.id,
@@ -135,6 +158,7 @@ pub async fn update(
                     customer_payment_days: customer_payment_days,
                     supplier_payment_days: supplier_payment_days,
                     notes: notes,
+                    pricelist_id: pricelist_id,
                 })
                 .await?;
             }
@@ -146,6 +170,73 @@ pub async fn update(
     inertia::flash("toast", format!("{} settings for {name} saved.", company.name))?;
 
     Ok(Redirect::back())
+}
+
+/// The pricelist the request sends, if any. Someone without `customers:edit` who sends one is
+/// refused (403); without one, their save goes on.
+async fn read_pricelist(
+    request: &Request,
+    allowed: bool,
+    errors: &mut InvalidInput,
+) -> laravel::Result<Sometimes<Option<i64>>> {
+    let choice = match request.validate::<PricelistChoice>().await {
+        Ok(choice) => choice.pricelist_id,
+        Err(ValidationError::Invalid(_)) if !allowed => return Err(laravel::abort(403)),
+        Err(ValidationError::Invalid(invalid)) => {
+            merge(errors, &invalid);
+            return Ok(Sometimes::Missing);
+        }
+        Err(ValidationError::Failed(error)) => return Err(error),
+    };
+    laravel::abort_unless(allowed || choice.present().is_none(), 403)?;
+    Ok(choice)
+}
+
+/// Whether the contact may be given `chosen` here, checked under the contact's lock with the
+/// pricelist read `FOR SHARE`, so an archive or a lost permission since the page loaded counts:
+/// `customers:edit` now, a customer, and an active pricelist in the company's currency. Clearing
+/// it needs only `customers:edit`, also on a contact that lost the customer role: a kept id would
+/// otherwise block the pricelist's Delete for good.
+async fn check_pricelist(
+    user: &User,
+    company: &Company,
+    partner: &Partner,
+    chosen: Option<i64>,
+) -> laravel::Result<()> {
+    if !user.is_super_admin {
+        let grants = access::fresh_grants(company.id, user.id).await?;
+        laravel::abort_unless(grants.allows(Permission::CustomersEdit), 403)?;
+    }
+    let Some(id) = chosen else {
+        return Ok(());
+    };
+    if !partner.is_customer {
+        invalid!(pricelist_id => format!("{} isn't a customer, so it has no pricelist.", partner.name));
+    }
+    let pricelist = Pricelist::query()
+        .filter(Pricelist::id.eq(id))
+        .shared_lock()
+        .first()
+        .await?;
+    match pricelist {
+        None => invalid!(pricelist_id => "This pricelist no longer exists."),
+        Some(pricelist) if !pricelist.active => {
+            invalid!(pricelist_id => format!("{} is archived.", pricelist.name))
+        }
+        Some(pricelist) if pricelist.currency != company.currency => invalid!(pricelist_id => format!(
+            "{} is in {}, and {} works in {}.",
+            pricelist.name, pricelist.currency, company.name, company.currency
+        )),
+        Some(_) => Ok(()),
+    }
+}
+
+fn merge(errors: &mut InvalidInput, invalid: &InvalidInput) {
+    for (field, messages) in invalid.errors() {
+        for message in messages {
+            errors.add(field.as_str(), message.as_str());
+        }
+    }
 }
 
 /// The terms `T` when the user may edit them, else `None` without reading them. Their errors
@@ -161,11 +252,7 @@ async fn read_terms<T: DeserializeOwned + ValidatesRequest + Send>(
     match request.validate::<T>().await {
         Ok(terms) => Ok(Some(terms)),
         Err(ValidationError::Invalid(invalid)) => {
-            for (field, messages) in invalid.errors() {
-                for message in messages {
-                    errors.add(field.as_str(), message.as_str());
-                }
-            }
+            merge(errors, &invalid);
             Ok(None)
         }
         Err(ValidationError::Failed(error)) => Err(error),
