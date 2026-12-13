@@ -72,6 +72,24 @@ group('describe', () => {
         );
         expect(recordLabels.attachment).toBe('Attachment');
     });
+
+    it('reads each requisition step and names its lines', () => {
+        const step = (event: string) => describe(entry(event, 'requisition', 'REQ2600003'));
+        expect(step('requisition.approval_requested')).toBe('asked to approve requisition REQ2600003');
+        expect(step('requisition.approved')).toBe('approved requisition REQ2600003');
+        expect(step('requisition.refused')).toBe('refused requisition REQ2600003');
+        expect(step('requisition.approval_withdrawn')).toBe('withdrew the approval request for requisition REQ2600003');
+        expect(step('requisition.reset_to_draft')).toBe('set back to draft requisition REQ2600003');
+        expect(step('requisition.cancelled')).toBe('cancelled requisition REQ2600003');
+        expect(step('requisition.ordered')).toBe('created purchase orders from requisition REQ2600003');
+        expect(describe(entry('requisition.ordered', 'requisition', 'REQ2600003'), false)).toBe(
+            'created purchase orders from',
+        );
+        expect(describe(entry('created', 'requisition_line'))).toBe('created requisition line Hex bolt M8');
+        expect(eventLabels['requisition.ordered']).toBe('Ordered');
+        expect(recordLabels.requisition).toBe('Requisition');
+        expect(recordLabels.requisition_line).toBe('Requisition line');
+    });
 });
 
 group('labels', () => {

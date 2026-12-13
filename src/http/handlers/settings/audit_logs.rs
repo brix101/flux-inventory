@@ -12,7 +12,7 @@ use crate::access::Permission;
 use crate::audit::{self, HistoryEntry};
 use crate::models::{
     AuditLog, Company, CompanyPartner, CompanyPolicy, CompanyProduct, MoveKind, Partner, PurchaseOrder,
-    PurchaseOrderLine, StockMove, SupplierPrice, User, ViewableRoles,
+    PurchaseOrderLine, Requisition, RequisitionLine, StockMove, SupplierPrice, User, ViewableRoles,
 };
 
 #[laravel::query]
@@ -69,7 +69,7 @@ pub async fn index(
     let made_in = other_companies(&company, entries.items()).await?;
     let entries = entries.map(|log| AuditRow {
         made_in: log.company_id.and_then(|id| made_in.get(&id).cloned()),
-        entry: HistoryEntry::from(visible_changes(log, visible.cost)),
+        entry: HistoryEntry::from(visible_changes(log, visible)),
     });
 
     let users = actors(&company, visible).await?;
@@ -91,15 +91,17 @@ pub async fn index(
 /// `products:edit` here, stock moves only with `stock-movements:view` (they name quantities per
 /// location), a contact's entries only when the viewer may see the contact as it is now (a
 /// customer with `customers:view`, a supplier with `suppliers:view`), as on the contact page,
-/// purchase orders (and their lines) only with `purchase-orders:view`, and supplier prices only
-/// with `suppliers:view` (decided 2026-12-10).
+/// purchase orders (and their lines) only with `purchase-orders:view`, supplier prices only
+/// with `suppliers:view` (decided 2026-12-10), and requisitions (and their lines) only with
+/// `requisitions:view` (Sprint 17).
 #[derive(Clone, Copy, Debug)]
 pub struct Visible {
     pub cost: bool,
     pub moves: bool,
     pub contacts: ViewableRoles,
     pub purchase_orders: bool,
-    pub supplier_prices: bool,
+    pub suppliers: bool,
+    pub requisitions: bool,
 }
 
 impl Visible {
@@ -109,7 +111,8 @@ impl Visible {
         moves: true,
         contacts: ViewableRoles::ALL,
         purchase_orders: true,
-        supplier_prices: true,
+        suppliers: true,
+        requisitions: true,
     };
 
     pub async fn to(user: &User, company: &Company) -> laravel::Result<Self> {
@@ -119,7 +122,8 @@ impl Visible {
             moves: can(Permission::StockMovementsView).await?,
             contacts: ViewableRoles::load(user, company).await?,
             purchase_orders: can(Permission::PurchaseOrdersView).await?,
-            supplier_prices: can(Permission::SuppliersView).await?,
+            suppliers: can(Permission::SuppliersView).await?,
+            requisitions: can(Permission::RequisitionsView).await?,
         })
     }
 
@@ -129,7 +133,8 @@ impl Visible {
     }
 
     /// The event filter's options: without moves, no `stock.*` events; without contacts, no
-    /// `partner.*` events; without purchase orders, no `po.*` events.
+    /// `partner.*` events; without purchase orders, no `po.*` events; without requisitions, no
+    /// `requisition.*` events.
     fn events(self) -> Vec<&'static str> {
         let move_events = MoveKind::ALL.map(MoveKind::event);
         audit::EVENTS
@@ -138,11 +143,13 @@ impl Visible {
             .filter(|event| self.moves || !move_events.contains(event))
             .filter(|event| self.contacts() || !event.starts_with("partner."))
             .filter(|event| self.purchase_orders || !event.starts_with("po."))
+            .filter(|event| self.requisitions || !event.starts_with("requisition."))
             .collect()
     }
 
     /// The record type filter's options: without moves, no "Stock move"; without contacts, no
-    /// contact types; without purchase orders, no PO types; without suppliers, no supplier prices.
+    /// contact types; without purchase orders, no PO types; without suppliers, no supplier prices;
+    /// without requisitions, no requisition types.
     fn record_types(self) -> Vec<&'static str> {
         audit::RECORD_TYPES
             .iter()
@@ -150,7 +157,8 @@ impl Visible {
             .filter(|kind| self.moves || *kind != StockMove::RECORD_TYPE)
             .filter(|kind| self.contacts() || !CONTACT_RECORD_TYPES.contains(kind))
             .filter(|kind| self.purchase_orders || !PO_RECORD_TYPES.contains(kind))
-            .filter(|kind| self.supplier_prices || *kind != SupplierPrice::RECORD_TYPE)
+            .filter(|kind| self.suppliers || *kind != SupplierPrice::RECORD_TYPE)
+            .filter(|kind| self.requisitions || !REQUISITION_RECORD_TYPES.contains(kind))
             .collect()
     }
 }
@@ -158,16 +166,24 @@ impl Visible {
 /// The record types of a purchase order's own entries, for the record type filter's options.
 const PO_RECORD_TYPES: [&str; 2] = [PurchaseOrder::RECORD_TYPE, PurchaseOrderLine::RECORD_TYPE];
 
+/// The record types of a requisition's own entries, for the record type filter's options.
+const REQUISITION_RECORD_TYPES: [&str; 2] = [Requisition::RECORD_TYPE, RequisitionLine::RECORD_TYPE];
+
 /// The record types of a contact's own entries, for the record type filter's options.
 const CONTACT_RECORD_TYPES: [&str; 2] = [Partner::RECORD_TYPE, CompanyPartner::RECORD_TYPE];
 
-/// The entry without its average cost change when the viewer may not see it (pass each entry of
-/// [`query`] through it). Entries whose only change was the cost are already left out by the query.
-pub(crate) fn visible_changes(mut log: AuditLog, show_cost: bool) -> AuditLog {
-    if !show_cost && log.record_type == COST_RECORD_TYPE {
+/// The entry without the changes the viewer may not see (pass each entry of [`query`] through it):
+/// the average cost without `visible.cost`, a requisition line's supplier without `suppliers:view`
+/// (`visible.suppliers`). Entries whose only change was one of those are already left out by
+/// the query.
+pub(crate) fn visible_changes(mut log: AuditLog, visible: Visible) -> AuditLog {
+    if !visible.cost && log.record_type == COST_RECORD_TYPE {
         log.changes
             .0
             .retain(|change| change.field != CompanyProduct::AVERAGE_COST);
+    }
+    if !visible.suppliers && log.record_type == RequisitionLine::RECORD_TYPE {
+        log.changes.0.retain(|change| change.field != RequisitionLine::SUPPLIER);
     }
     log
 }
@@ -179,7 +195,8 @@ const COST_RECORD_TYPE: &str = "product_settings";
 /// `visible.cost` product settings entries that changed only the average cost are left out,
 /// without `visible.moves` stock move entries, contact entries the viewer may not see
 /// ([`contact_visible`]), without `visible.purchase_orders` everything shown on a purchase order
-/// (its own entries and its lines'), and without `visible.supplier_prices` supplier price entries.
+/// (its own entries and its lines'), without `visible.suppliers` supplier price entries, and
+/// without `visible.requisitions` everything shown on a requisition.
 pub(crate) fn query(company: &Company, filters: &AuditFilters, visible: Visible) -> db::Builder<AuditLog> {
     // A date the calendar can't hold (like the day after 9999-12-31) means no limit on that side.
     let start_of =
@@ -196,7 +213,15 @@ pub(crate) fn query(company: &Company, filters: &AuditFilters, visible: Visible)
         })
         .when_some(from, |q, from| q.filter(AuditLog::created_at.ge(from)))
         .when_some(until, |q, until| q.filter(AuditLog::created_at.lt(until)))
-        .when(!visible.cost, |q| q.filter(not_only_a_cost_change()))
+        .when(!visible.cost, |q| {
+            q.filter(not_only_a_change_of(COST_RECORD_TYPE, CompanyProduct::AVERAGE_COST))
+        })
+        .when(!visible.suppliers, |q| {
+            q.filter(not_only_a_change_of(
+                RequisitionLine::RECORD_TYPE,
+                RequisitionLine::SUPPLIER,
+            ))
+        })
         .when(!visible.moves, |q| {
             q.filter(AuditLog::record_type.ne(StockMove::RECORD_TYPE))
         })
@@ -206,8 +231,11 @@ pub(crate) fn query(company: &Company, filters: &AuditFilters, visible: Visible)
         .when(!visible.purchase_orders, |q| {
             q.filter(AuditLog::subject_type.ne(PurchaseOrder::RECORD_TYPE))
         })
-        .when(!visible.supplier_prices, |q| {
+        .when(!visible.suppliers, |q| {
             q.filter(AuditLog::record_type.ne(SupplierPrice::RECORD_TYPE))
+        })
+        .when(!visible.requisitions, |q| {
+            q.filter(AuditLog::subject_type.ne(Requisition::RECORD_TYPE))
         })
         .order_by(AuditLog::id.desc())
 }
@@ -228,9 +256,9 @@ fn contact_visible(visible: Visible) -> db::Expr {
     ))
 }
 
-/// Any entry but a product settings one whose every change is the average cost.
-fn not_only_a_cost_change() -> db::Expr {
-    let (record_type, field) = (COST_RECORD_TYPE, CompanyProduct::AVERAGE_COST);
+/// Any entry but one of `record_type` whose every change is `field` (a product settings entry
+/// changing only the average cost, a requisition line entry changing only its supplier).
+fn not_only_a_change_of(record_type: &'static str, field: &'static str) -> db::Expr {
     db::Expr::from(db::raw!(
         "not (record_type = {record_type} and jsonb_array_length(changes) > 0 \
          and not exists (select 1 from jsonb_array_elements(changes) change where change->>'field' <> {field}))"
@@ -295,7 +323,16 @@ pub(crate) async fn other_companies(company: &Company, logs: &[AuditLog]) -> lar
 async fn actors(company: &Company, visible: Visible) -> laravel::Result<Vec<SelectOption>> {
     let (company_id, moves, move_type) = (company.id, visible.moves, StockMove::RECORD_TYPE);
     let (orders, order_type) = (visible.purchase_orders, PurchaseOrder::RECORD_TYPE);
-    let (supplier_prices, supplier_price_type) = (visible.supplier_prices, SupplierPrice::RECORD_TYPE);
+    let (supplier_prices, supplier_price_type) = (visible.suppliers, SupplierPrice::RECORD_TYPE);
+    let (requisitions, requisition_type) = (visible.requisitions, Requisition::RECORD_TYPE);
+    // As in `query`: an entry whose every change the viewer may not see doesn't make its author
+    // an option.
+    let (cost, cost_type, cost_field) = (visible.cost, COST_RECORD_TYPE, CompanyProduct::AVERAGE_COST);
+    let (line_suppliers, line_type, line_supplier) = (
+        visible.suppliers,
+        RequisitionLine::RECORD_TYPE,
+        RequisitionLine::SUPPLIER,
+    );
     let (customers, suppliers, contact) = (
         visible.contacts.customers,
         visible.contacts.suppliers,
@@ -307,6 +344,11 @@ async fn actors(company: &Company, visible: Visible) -> laravel::Result<Vec<Sele
          AND ({moves} OR record_type <> {move_type}) \
          AND ({orders} OR subject_type <> {order_type}) \
          AND ({supplier_prices} OR record_type <> {supplier_price_type}) \
+         AND ({requisitions} OR subject_type <> {requisition_type}) \
+         AND ({cost} OR NOT (record_type = {cost_type} AND jsonb_array_length(changes) > 0 \
+           AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(changes) change WHERE change->>'field' <> {cost_field}))) \
+         AND ({line_suppliers} OR NOT (record_type = {line_type} AND jsonb_array_length(changes) > 0 \
+           AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(changes) change WHERE change->>'field' <> {line_supplier}))) \
          AND (audit_logs.subject_type <> {contact} OR EXISTS (SELECT 1 FROM partners p \
            WHERE p.id = audit_logs.subject_id AND ((p.is_customer AND {customers}) OR (p.is_supplier AND {suppliers})))) \
          ORDER BY user_id, id DESC"

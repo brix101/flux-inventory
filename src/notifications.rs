@@ -11,7 +11,9 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::Serialize;
 
-use crate::models::{Company, Notification, NotificationData, NotificationKind, Partner, Product, PurchaseOrder, User};
+use crate::models::{
+    Company, Notification, NotificationData, NotificationKind, Partner, Product, PurchaseOrder, Requisition, User,
+};
 use crate::records::{RecordType, Target};
 
 /// How long a notification is kept, read or not.
@@ -241,6 +243,19 @@ async fn targets_of(notifications: &[Notification]) -> laravel::Result<HashMap<(
             .await?
         {
             targets.insert((RecordType::PurchaseOrder, order.id), Target::PurchaseOrder(order));
+        }
+    }
+    let requisition_ids = ids_of(RecordType::Requisition);
+    if !requisition_ids.is_empty() {
+        for requisition in Requisition::query()
+            .filter(Requisition::id.is_in(requisition_ids))
+            .get()
+            .await?
+        {
+            targets.insert(
+                (RecordType::Requisition, requisition.id),
+                Target::Requisition(requisition),
+            );
         }
     }
     Ok(targets)

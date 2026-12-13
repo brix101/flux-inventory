@@ -213,6 +213,10 @@ pub const DEFAULT_GROUPS: &[DefaultGroup] = &[
             // Warehouse staff receive against POs, and so see their prices (decided 2026-12-11).
             PurchaseOrdersView,
             PurchaseOrdersReceive,
+            // And ask for stock (decided 2026-12-13).
+            RequisitionsView,
+            RequisitionsCreate,
+            RequisitionsEdit,
         ],
     },
     DefaultGroup {
@@ -901,11 +905,32 @@ pub async fn set_group_permissions(group: &Group, permissions: &[Permission]) ->
 
 /// The receiving migration's grant: every existing company's Inventory: User group gets
 /// `purchase-orders:view` and `purchase-orders:receive` (decided 2026-12-11; new companies get them
-/// from [`DEFAULT_GROUPS`]). Each group it changes gets a System `group.changed` entry with its
-/// permissions before and after, as an admin's change would (decided 2026-12-12). Runs on the
-/// migration's transaction; running it again changes and logs nothing.
+/// from [`DEFAULT_GROUPS`]), through [`grant_to_inventory_users`].
 pub async fn grant_receiving_to_inventory_users(tx: &mut db::AnyTransaction<'_>) -> laravel::Result<()> {
-    let receiving = [Permission::PurchaseOrdersView, Permission::PurchaseOrdersReceive].map(Permission::name);
+    grant_to_inventory_users(tx, &[Permission::PurchaseOrdersView, Permission::PurchaseOrdersReceive]).await
+}
+
+/// The requisitions migration's grant: every existing company's Inventory: User group gets
+/// `requisitions:view`, `requisitions:create` and `requisitions:edit` (decided 2026-12-13; new
+/// companies get them from [`DEFAULT_GROUPS`]), through [`grant_to_inventory_users`].
+pub async fn grant_requisitions_to_inventory_users(tx: &mut db::AnyTransaction<'_>) -> laravel::Result<()> {
+    grant_to_inventory_users(
+        tx,
+        &[
+            Permission::RequisitionsView,
+            Permission::RequisitionsCreate,
+            Permission::RequisitionsEdit,
+        ],
+    )
+    .await
+}
+
+/// Gives every existing company's Inventory: User group the permissions it lacks of `granted`.
+/// Each group it changes gets a System `group.changed` entry with its permissions before and
+/// after, as an admin's change would (decided 2026-12-12). Runs on the migration's transaction;
+/// running it again changes and logs nothing.
+async fn grant_to_inventory_users(tx: &mut db::AnyTransaction<'_>, granted: &[Permission]) -> laravel::Result<()> {
+    let granted: Vec<&'static str> = granted.iter().map(|permission| permission.name()).collect();
     let groups = db::query!(
         tx,
         "select id, company_id, name, app from groups where key = 'inventory_user' order by id"
@@ -921,8 +946,9 @@ pub async fn grant_receiving_to_inventory_users(tx: &mut db::AnyTransaction<'_>)
         {
             before.push(row.try_get("permission")?);
         }
-        let missing: Vec<&str> = receiving
-            .into_iter()
+        let missing: Vec<&str> = granted
+            .iter()
+            .copied()
             .filter(|permission| !before.iter().any(|held| held == permission))
             .collect();
         if missing.is_empty() {

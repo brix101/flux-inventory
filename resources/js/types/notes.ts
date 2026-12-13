@@ -1,7 +1,7 @@
 /** Notes, Ask to check and notifications (Sprint 12). */
 
 /** A record type notes and notifications point at: the same keys as the server's `records::RecordType`. */
-export type NoteRecordType = 'product' | 'partner' | 'purchase_order';
+export type NoteRecordType = 'product' | 'partner' | 'purchase_order' | 'requisition';
 
 export type NoteKind = 'note' | 'check_request';
 

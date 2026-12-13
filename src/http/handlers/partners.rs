@@ -21,6 +21,7 @@ use crate::models::{Company, CompanyName, CompanyPartner, CompanyPolicy, Partner
 use crate::notes;
 use crate::purchasing;
 use crate::records::{RecordType, Target};
+use crate::requisitions;
 use crate::unique::explain_unique_violation;
 
 #[laravel::input]
@@ -105,6 +106,7 @@ impl PartnerDetail {
             .pluck(CompanyPartner::company_id)
             .await?;
         others.extend(purchasing::companies_ordering_from(partner.id, company.id).await?);
+        others.extend(requisitions::companies_requesting_from(partner.id, company.id).await?);
         let used_by = Company::query()
             .filter(Company::id.is_in(others) & Company::is_active.eq(true))
             .order_by(Company::name)

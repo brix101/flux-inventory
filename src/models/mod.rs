@@ -12,6 +12,7 @@ mod partner;
 mod product;
 mod purchasing;
 mod receipt;
+mod requisition;
 mod stock;
 mod unit;
 mod user;
@@ -34,6 +35,7 @@ pub use product::{
 };
 pub use purchasing::{PoState, PurchaseOrder, PurchaseOrderLine, SupplierPrice};
 pub use receipt::{Receipt, ReceiptLine};
+pub use requisition::{Requisition, RequisitionLine, RequisitionState};
 pub use stock::{
     AdjustmentReason, Location, LocationFactory, MoveKind, StockLevel, StockMove, Warehouse, WarehouseFactory,
 };

@@ -593,11 +593,14 @@ async fn archived_or_hidden_suppliers_and_products_are_refused_on_new_pos_but_ke
         .await;
     refused.assert_invalid(&["supplier_id"]);
     assert_eq!(first_error(&refused, "supplier_id"), "Acme Supply is archived.");
-    app.post("/alpha/purchase-orders")
+    // A contact that isn't a supplier gets the plain message, never its name.
+    let not_a_supplier = app
+        .post("/alpha/purchase-orders")
         .acting_as(&buyer)
         .json(form(&customer, Vec::new()))
-        .await
-        .assert_invalid(&["supplier_id"]);
+        .await;
+    not_a_supplier.assert_invalid(&["supplier_id"]);
+    assert_eq!(first_error(&not_a_supplier, "supplier_id"), "Pick a supplier.");
 
     let fresh = supplier(&s.alpha, "Bolt Depot").await?;
     app.post("/alpha/purchase-orders")

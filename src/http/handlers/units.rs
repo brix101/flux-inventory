@@ -13,7 +13,8 @@ use crate::access::Permission;
 use crate::audit;
 use crate::list::{GroupCount, group_key, headers, page_size};
 use crate::models::{
-    Company, CompanyPolicy, CompanyProduct, Product, PurchaseOrderLine, SupplierPrice, Unit, UnitCategory, User,
+    Company, CompanyPolicy, CompanyProduct, Product, PurchaseOrderLine, RequisitionLine, SupplierPrice, Unit,
+    UnitCategory, User,
 };
 use crate::unique::explain_unique_violation;
 
@@ -310,7 +311,8 @@ async fn ensure_not_in_use(unit_id: i64) -> laravel::Result<()> {
     Ok(())
 }
 
-/// A unit is in use once a product or a company's product settings point at it.
+/// A unit is in use once a product, a company's product settings, a supplier price, a PO line or
+/// a requisition line point at it.
 async fn is_in_use(unit_id: i64) -> laravel::Result<bool> {
     let on_products = Product::query()
         .filter(Product::stock_unit_id.eq(unit_id) | Product::purchase_unit_id.eq(unit_id))
@@ -334,8 +336,15 @@ async fn is_in_use(unit_id: i64) -> laravel::Result<bool> {
     if on_supplier_prices {
         return Ok(true);
     }
-    PurchaseOrderLine::query()
+    let on_po_lines = PurchaseOrderLine::query()
         .filter(PurchaseOrderLine::unit_id.eq(unit_id))
+        .exists()
+        .await?;
+    if on_po_lines {
+        return Ok(true);
+    }
+    RequisitionLine::query()
+        .filter(RequisitionLine::unit_id.eq(unit_id))
         .exists()
         .await
 }

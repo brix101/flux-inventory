@@ -1,12 +1,13 @@
 //! The records notes and notifications point at, by type and id: how to find one, its label, its
 //! page in a company and who may view it there. Products and contacts are shared; documents
-//! (purchase orders now, quotations later) belong to one company and are only found there.
+//! (purchase orders and requisitions now, quotations later) belong to one company and are only
+//! found there.
 
 use laravel::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::access::{self, Grants, Permission};
-use crate::models::{Company, Partner, Product, PurchaseOrder, User};
+use crate::models::{Company, Partner, Product, PurchaseOrder, Requisition, User};
 
 /// A record type notes and notifications name, stored by its key (`product`, `partner`): the same
 /// keys as the audit log's record types.
@@ -16,16 +17,23 @@ pub enum RecordType {
     Product,
     Partner,
     PurchaseOrder,
+    Requisition,
 }
 
 impl RecordType {
-    pub const ALL: [RecordType; 3] = [RecordType::Product, RecordType::Partner, RecordType::PurchaseOrder];
+    pub const ALL: [RecordType; 4] = [
+        RecordType::Product,
+        RecordType::Partner,
+        RecordType::PurchaseOrder,
+        RecordType::Requisition,
+    ];
 
     pub fn key(self) -> &'static str {
         match self {
             RecordType::Product => "product",
             RecordType::Partner => Partner::RECORD_TYPE,
             RecordType::PurchaseOrder => PurchaseOrder::RECORD_TYPE,
+            RecordType::Requisition => Requisition::RECORD_TYPE,
         }
     }
 
@@ -39,6 +47,7 @@ impl RecordType {
             RecordType::Product => "product",
             RecordType::Partner => "contact",
             RecordType::PurchaseOrder => "purchase order",
+            RecordType::Requisition => "requisition",
         }
     }
 }
@@ -51,6 +60,7 @@ pub enum Target {
     Product(Product),
     Partner(Partner),
     PurchaseOrder(PurchaseOrder),
+    Requisition(Requisition),
 }
 
 impl Target {
@@ -59,6 +69,7 @@ impl Target {
             RecordType::Product => Product::find(id).await?.map(Target::Product),
             RecordType::Partner => Partner::find(id).await?.map(Target::Partner),
             RecordType::PurchaseOrder => PurchaseOrder::find(id).await?.map(Target::PurchaseOrder),
+            RecordType::Requisition => Requisition::find(id).await?.map(Target::Requisition),
         })
     }
 
@@ -73,6 +84,7 @@ impl Target {
             Target::Product(_) => RecordType::Product,
             Target::Partner(_) => RecordType::Partner,
             Target::PurchaseOrder(_) => RecordType::PurchaseOrder,
+            Target::Requisition(_) => RecordType::Requisition,
         }
     }
 
@@ -81,15 +93,17 @@ impl Target {
             Target::Product(product) => product.id,
             Target::Partner(partner) => partner.id,
             Target::PurchaseOrder(order) => order.id,
+            Target::Requisition(requisition) => requisition.id,
         }
     }
 
-    /// The name a notification shows: "Hex bolt M8", "Acme Supply", "PO2600012".
+    /// The name a notification shows: "Hex bolt M8", "Acme Supply", "PO2600012", "REQ2600003".
     pub fn label(&self) -> &str {
         match self {
             Target::Product(product) => &product.name,
             Target::Partner(partner) => &partner.name,
             Target::PurchaseOrder(order) => &order.number,
+            Target::Requisition(requisition) => &requisition.number,
         }
     }
 
@@ -98,6 +112,7 @@ impl Target {
         match self {
             Target::Product(_) | Target::Partner(_) => None,
             Target::PurchaseOrder(order) => Some(order.company_id),
+            Target::Requisition(requisition) => Some(requisition.company_id),
         }
     }
 
@@ -114,13 +129,15 @@ impl Target {
 
     /// Whether `user` may view the record in `company`: a product with `products:view`, a contact
     /// by role ([`Partner::can_view`]), a purchase order only in its own company with
-    /// `purchase-orders:view`. [`viewers`] decides the same way for many users at once.
+    /// `purchase-orders:view`, a requisition only in its own company with `requisitions:view`.
+    /// [`viewers`] decides the same way for many users at once.
     pub async fn can_view(&self, user: &User, company: &Company) -> laravel::Result<bool> {
         match self {
             Target::Product(_) => access::allows(user, company, Permission::ProductsView).await,
             Target::Partner(partner) => partner.can_view(user, company).await,
-            Target::PurchaseOrder(_) if !self.belongs_in(company) => Ok(false),
+            Target::PurchaseOrder(_) | Target::Requisition(_) if !self.belongs_in(company) => Ok(false),
             Target::PurchaseOrder(_) => access::allows(user, company, Permission::PurchaseOrdersView).await,
+            Target::Requisition(_) => access::allows(user, company, Permission::RequisitionsView).await,
         }
     }
 
@@ -149,7 +166,8 @@ impl Target {
     /// 2026-12-12): someone who may view it ([`Target::can_view`]) and holds its edit permission:
     /// a product `products:edit`, a contact the edit permission of a role it has
     /// (`customers:edit`, `suppliers:edit`), a purchase order in its own company
-    /// `purchase-orders:edit`, in any state. Super admins may.
+    /// `purchase-orders:edit`, a requisition in its own company `requisitions:edit`, in any state.
+    /// Super admins may.
     pub async fn can_attach(&self, user: &User, company: &Company) -> laravel::Result<bool> {
         if !self.belongs_in(company) {
             return Ok(false);
@@ -191,6 +209,7 @@ impl Target {
             Target::Product(_) => allows(Permission::ProductsEdit),
             Target::Partner(partner) => partner.roles().into_iter().any(|role| allows(role.edit_permission())),
             Target::PurchaseOrder(_) => allows(Permission::PurchaseOrdersEdit),
+            Target::Requisition(_) => allows(Permission::RequisitionsEdit),
         }
     }
 
@@ -200,6 +219,7 @@ impl Target {
             Target::Product(_) => allows(Permission::ProductsView),
             Target::Partner(partner) => partner.roles().into_iter().any(|role| allows(role.view_permission())),
             Target::PurchaseOrder(_) => allows(Permission::PurchaseOrdersView),
+            Target::Requisition(_) => allows(Permission::RequisitionsView),
         }
     }
 }
@@ -210,6 +230,7 @@ pub fn url(company: &Company, record_type: RecordType, id: i64) -> String {
         RecordType::Product => format!("/{}/products/{id}", company.code),
         RecordType::Partner => format!("/{}/contacts/{id}", company.code),
         RecordType::PurchaseOrder => format!("/{}/purchase-orders/{id}", company.code),
+        RecordType::Requisition => format!("/{}/requisitions/{id}", company.code),
     }
 }
 

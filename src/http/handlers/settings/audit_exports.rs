@@ -53,7 +53,7 @@ pub async fn sheet(company: &Company, filters: &AuditFilters, visible: Visible) 
     let rows = logs
         .into_iter()
         .map(|log| {
-            let log = audit_logs::visible_changes(log, visible.cost);
+            let log = audit_logs::visible_changes(log, visible);
             vec![
                 Cell::DateTime(log.created_at),
                 Cell::Text(log.user_name),

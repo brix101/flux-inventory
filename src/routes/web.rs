@@ -18,6 +18,10 @@ use crate::http::handlers::{
     notification_bulk_reads, notification_counts, notification_previews, notification_reads, notifications,
 };
 use crate::http::handlers::{purchase_order_closures, receipt_exports, receipts};
+use crate::http::handlers::{
+    requisition_approvals, requisition_cancellations, requisition_drafts, requisition_exports, requisition_orders,
+    requisitions,
+};
 use crate::http::middleware::{ensure_company_member, record_audit_actor, redirect_inertia_guests};
 
 pub fn routes(route: &mut Router) {
@@ -229,6 +233,34 @@ pub fn routes(route: &mut Router) {
                             "/purchase-orders/{purchase_order}/approval",
                             purchase_order_approvals::destroy,
                         );
+                    });
+
+                // Requisitions (Sprint 17). The page, Cancel and Back to draft are built (A2); the
+                // list and its export (A4), the approval steps (A3) and Create purchase orders (A5)
+                // answer 404 until their slices land. No delete: a cancelled requisition keeps its
+                // number.
+                route.get("/requisitions", requisitions::index);
+                route
+                    .get("/requisitions/export", requisition_exports::index)
+                    .middleware(exports_limit());
+                route.get("/requisitions/create", requisitions::create);
+                route.post("/requisitions", requisitions::store);
+                route.get("/requisitions/{requisition}", requisitions::edit);
+                route.put("/requisitions/{requisition}", requisitions::update);
+                route.post("/requisitions/{requisition}/orders", requisition_orders::store);
+                // Approve at once or request, decide, withdraw, Back to draft and Cancel: one count
+                // per user.
+                route
+                    .middleware(Throttle::per_minute(30).bucket("requisition-approvals"))
+                    .group(|route| {
+                        route.post(
+                            "/requisitions/{requisition}/cancellation",
+                            requisition_cancellations::store,
+                        );
+                        route.post("/requisitions/{requisition}/draft", requisition_drafts::store);
+                        route.post("/requisitions/{requisition}/approval", requisition_approvals::store);
+                        route.put("/requisitions/{requisition}/approval", requisition_approvals::update);
+                        route.delete("/requisitions/{requisition}/approval", requisition_approvals::destroy);
                     });
 
                 route.get("/locations", locations::index);

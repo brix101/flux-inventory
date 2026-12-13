@@ -3,11 +3,12 @@ use std::collections::BTreeMap;
 use app::access::Permission;
 use app::models::{
     Attachment, AttachmentKind, AttachmentStatus, AuditLog, Company, CompanyPartner, CompanyUser, Group, GroupUser,
-    Location, Note, Notification, Partner, PoState, Product, PurchaseOrder, PurchaseOrderLine, StockMove,
-    SupplierPrice, Unit, User, Warehouse,
+    Location, Note, Notification, Partner, PoState, Product, PurchaseOrder, PurchaseOrderLine, Requisition,
+    RequisitionLine, RequisitionState, StockMove, SupplierPrice, Unit, User, Warehouse,
 };
 use app::stock::{self, NewMove};
 use app::{access, audit, numbering, purchasing};
+use laravel::db::Json;
 use laravel::model::{create, joined, update};
 use laravel::numeric::Decimal;
 use laravel::testing::prelude::*;
@@ -687,4 +688,94 @@ pub async fn attach(note: &Note, name: &str, bytes: &[u8]) -> laravel::Result<At
 /// (`let _disk = storage::fake("local")?;`), or it lands in the real `storage/`.
 pub async fn put_original(attachment: &Attachment, bytes: &[u8]) -> laravel::Result<()> {
     laravel::storage::put(&attachment.original_path(), bytes.to_vec()).await
+}
+
+/// One line of [`requisition`]: `quantity` of the product in its purchase unit, unless
+/// [`ReqLine::in_unit`] says otherwise, with no supplier or note unless given.
+pub struct ReqLine<'a> {
+    pub product: &'a Product,
+    pub quantity: &'a str,
+    pub unit_id: Option<i64>,
+    pub supplier: Option<&'a Partner>,
+    pub note: Option<&'a str>,
+}
+
+pub fn req_line<'a>(product: &'a Product, quantity: &'a str) -> ReqLine<'a> {
+    ReqLine {
+        product,
+        quantity,
+        unit_id: None,
+        supplier: None,
+        note: None,
+    }
+}
+
+impl<'a> ReqLine<'a> {
+    pub fn in_unit(mut self, unit_id: i64) -> Self {
+        self.unit_id = Some(unit_id);
+        self
+    }
+
+    pub fn from(mut self, supplier: &'a Partner) -> Self {
+        self.supplier = Some(supplier);
+        self
+    }
+
+    pub fn with_note(mut self, note: &'a str) -> Self {
+        self.note = Some(note);
+        self
+    }
+}
+
+/// A draft requisition in `company`, created by `creator` (its first editor) and numbered by
+/// `numbering::next(company, "REQ")`, as the requisition page will save one:
+/// `requisition(&s.alpha, &s.alpha_user, vec![req_line(&bolt, "5").from(&acme)])`.
+pub async fn requisition(company: &Company, creator: &User, lines: Vec<ReqLine<'_>>) -> laravel::Result<Requisition> {
+    audit::transaction(async || {
+        let number = numbering::next(company, Requisition::NUMBER_CODE).await?;
+        let requisition = create!(Requisition {
+            company_id: company.id,
+            number: number,
+            created_by: Some(creator.id),
+            editor_ids: Json(vec![creator.id]),
+        })
+        .await?;
+        for (position, line) in lines.iter().enumerate() {
+            create!(RequisitionLine {
+                company_id: company.id,
+                requisition_id: requisition.id,
+                position: i32::try_from(position).expect("a position"),
+                product_id: line.product.id,
+                unit_category_id: line.product.unit_category_id,
+                quantity: line.quantity.parse::<Decimal>().expect("a quantity"),
+                unit_id: line.unit_id.unwrap_or(line.product.purchase_unit_id),
+                supplier_id: line.supplier.map(|supplier| supplier.id),
+                note: line.note,
+            })
+            .await?;
+        }
+        Ok(requisition)
+    })
+    .await
+}
+
+/// An approved requisition in `company`, created like [`requisition`] and moved to approved
+/// straight on the row (no approval request; its editors emptied, as approving does): what
+/// Create purchase orders starts from.
+pub async fn approved_requisition(
+    company: &Company,
+    creator: &User,
+    lines: Vec<ReqLine<'_>>,
+) -> laravel::Result<Requisition> {
+    let mut requisition = requisition(company, creator, lines).await?;
+    audit::transaction(async || {
+        update!(requisition {
+            state: RequisitionState::Approved,
+            approved_at: Some(laravel::now().timestamp()),
+            editor_ids: Json(Vec::new()),
+        })
+        .await
+    })
+    .await?;
+    Ok(requisition)
 }

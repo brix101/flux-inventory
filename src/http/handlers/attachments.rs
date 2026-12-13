@@ -14,11 +14,12 @@ use crate::models::{Company, User};
 use crate::records::Target;
 
 /// The edit permissions that let someone attach files to some record ([`Target::can_attach`]).
-const ATTACHING: [Permission; 4] = [
+const ATTACHING: [Permission; 5] = [
     Permission::ProductsEdit,
     Permission::CustomersEdit,
     Permission::SuppliersEdit,
     Permission::PurchaseOrdersEdit,
+    Permission::RequisitionsEdit,
 ];
 
 /// The upload route's first check: a member who may attach files to nothing in this company is

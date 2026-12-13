@@ -11,6 +11,7 @@ const NOUNS: Record<NoteRecordType, string> = {
     product: 'product',
     partner: 'contact',
     purchase_order: 'purchase order',
+    requisition: 'requisition',
 };
 
 /** The most the bell's badge shows. */

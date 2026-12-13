@@ -7,7 +7,7 @@ use serde::Serialize;
 
 use crate::access::{self, Permission};
 use crate::audit::{Audited, Format, Record};
-use crate::models::{Attachment, Group, Location, PurchaseOrder, Receipt, User, Warehouse};
+use crate::models::{Attachment, Group, Location, PurchaseOrder, Receipt, Requisition, User, Warehouse};
 use crate::money;
 use crate::numbering;
 
@@ -46,6 +46,9 @@ pub struct Company {
     pub purchase_orders: HasMany<PurchaseOrder>,
     #[has_many]
     pub receipts: HasMany<Receipt>,
+    /// Its requisitions, so `{requisition}` routes bind only this company's.
+    #[has_many]
+    pub requisitions: HasMany<Requisition>,
     /// Its attachments, so `{attachment}` routes bind only this company's.
     #[has_many]
     pub attachments: HasMany<Attachment>,

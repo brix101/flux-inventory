@@ -574,7 +574,8 @@ async fn lock_supplier(company: &Company, supplier_id: i64, kept: Option<i64>) -
         return Ok(supplier);
     }
     if !supplier.is_supplier {
-        invalid!(supplier_id => format!("{} isn't a supplier.", supplier.name));
+        // Not named: the user may not be allowed to see a customer.
+        invalid!(supplier_id => "Pick a supplier.");
     }
     if !supplier.active {
         invalid!(supplier_id => format!("{} is archived.", supplier.name));

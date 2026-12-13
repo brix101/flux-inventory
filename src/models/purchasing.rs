@@ -196,6 +196,8 @@ pub struct PurchaseOrder {
     /// so a moved date that passes again notifies once more. Not tracked: setting it writes no
     /// history.
     pub late_notified_for: Option<Date>,
+    /// The requisition it was made from by Create purchase orders (Sprint 17), if any.
+    pub requisition_id: Option<i64>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 
@@ -327,12 +329,7 @@ impl Audited for PurchaseOrderLine {
     const SHOWN_WITH: &'static [(&'static str, &'static str)] = &[("quantity", "unit_id")];
 
     fn shown_with(_column: &'static str, value: Value<'static>, with: &Value<'static>) -> Value<'static> {
-        match (&value, with) {
-            (Value::Decimal(Some(quantity)), Value::BigInteger(Some(unit_id))) => {
-                Value::Text(Some(format!("{} {unit_id}", quantity.normalized()).into()))
-            }
-            _ => value,
-        }
+        quantity_joined_with_unit(value, with)
     }
 
     async fn audit_record(&self) -> laravel::Result<Record> {
@@ -348,37 +345,52 @@ impl Audited for PurchaseOrderLine {
     async fn display(column: &'static str, value: &Value<'static>, format: &Format) -> laravel::Result<Option<String>> {
         match (column, value) {
             ("product_id", _) => product_name(value, format).await,
-            ("quantity", _) => {
-                let Some(text) = format.readable(value) else {
-                    return Ok(None);
-                };
-                let Some((quantity, unit_id)) = text.split_once(' ') else {
-                    return Ok(Some(text));
-                };
-                let unit = match unit_id.parse::<i64>() {
-                    Ok(id) => Unit::query()
-                        .filter(Unit::id.eq(id))
-                        .first()
-                        .await?
-                        .map(|unit| unit.name),
-                    Err(_) => None,
-                };
-                Ok(Some(match unit {
-                    Some(unit) => format!("{quantity} {unit}"),
-                    None => quantity.to_owned(),
-                }))
-            }
+            ("quantity", _) => quantity_with_unit(value, format).await,
             ("unit_price", Value::Decimal(Some(price))) => Ok(Some(money::price_text(price))),
             _ => Ok(format.readable(value)),
         }
     }
 }
 
+/// A document line's quantity joined with its unit id ("5 12") for History (`Audited::shown_with`
+/// with `("quantity", "unit_id")`), named by [`quantity_with_unit`].
+pub(crate) fn quantity_joined_with_unit(value: Value<'static>, with: &Value<'static>) -> Value<'static> {
+    match (&value, with) {
+        (Value::Decimal(Some(quantity)), Value::BigInteger(Some(unit_id))) => {
+            Value::Text(Some(format!("{} {unit_id}", quantity.normalized()).into()))
+        }
+        _ => value,
+    }
+}
+
+/// A quantity joined by [`quantity_joined_with_unit`] as History shows it: "5 Box of 100" (the
+/// quantity alone when the unit is gone).
+pub(crate) async fn quantity_with_unit(value: &Value<'static>, format: &Format) -> laravel::Result<Option<String>> {
+    let Some(text) = format.readable(value) else {
+        return Ok(None);
+    };
+    let Some((quantity, unit_id)) = text.split_once(' ') else {
+        return Ok(Some(text));
+    };
+    let unit = match unit_id.parse::<i64>() {
+        Ok(id) => Unit::query()
+            .filter(Unit::id.eq(id))
+            .first()
+            .await?
+            .map(|unit| unit.name),
+        Err(_) => None,
+    };
+    Ok(Some(match unit {
+        Some(unit) => format!("{quantity} {unit}"),
+        None => quantity.to_owned(),
+    }))
+}
+
 fn id_of(value: &Value<'static>, format: &Format) -> Option<i64> {
     format.readable(value).and_then(|id| id.parse::<i64>().ok())
 }
 
-async fn partner_name(value: &Value<'static>, format: &Format) -> laravel::Result<Option<String>> {
+pub(crate) async fn partner_name(value: &Value<'static>, format: &Format) -> laravel::Result<Option<String>> {
     let Some(id) = id_of(value, format) else {
         return Ok(None);
     };
@@ -391,7 +403,7 @@ async fn partner_name(value: &Value<'static>, format: &Format) -> laravel::Resul
     ))
 }
 
-async fn product_name(value: &Value<'static>, format: &Format) -> laravel::Result<Option<String>> {
+pub(crate) async fn product_name(value: &Value<'static>, format: &Format) -> laravel::Result<Option<String>> {
     let Some(id) = id_of(value, format) else {
         return Ok(None);
     };
