@@ -92,15 +92,17 @@ export interface RequisitionAbilities {
 export interface RequisitionListRow {
     id: number;
     number: string;
+    state: RequisitionState;
+    neededBy: string | null;
+    /** The purpose (stored as `reason`). */
+    reason: string | null;
+    /** How many lines it has. */
+    lines: number;
     /** `null`: the creator's account was removed. */
     createdBy: string | null;
     createdAt: string;
-    neededBy: string | null;
-    state: RequisitionState;
-    /** How many lines it has. */
-    lines: number;
-    /** The POs made from it. */
-    purchaseOrders: RequisitionPoLink[];
+    /** The POs made from it, oldest first; absent without `purchase-orders:view`. */
+    purchaseOrders?: RequisitionPoLink[];
     /** The row's group when the list is grouped: its state key. */
     groupKey?: string;
 }
@@ -110,6 +112,10 @@ export type RequisitionListFilters = {
     search: string | null;
     state: RequisitionState | null;
     product: number | null;
+    /** Needed on or after this day (`YYYY-MM-DD`). */
+    from: string | null;
+    /** Needed on or before this day (`YYYY-MM-DD`). */
+    to: string | null;
     to_approve: '1' | null;
     /** `1`: requests this user could decide now. */
     waiting_for_me: '1' | null;

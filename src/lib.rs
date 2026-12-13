@@ -24,6 +24,7 @@ pub mod purchasing;
 pub mod receipt_list;
 pub mod receiving;
 pub mod records;
+pub mod requisition_list;
 pub mod requisitions;
 pub mod routes;
 #[path = "../database/seeders/mod.rs"]

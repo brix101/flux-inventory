@@ -9,7 +9,7 @@ import { HistoryPanel } from '@/components/history-panel';
 import { AskToCheckDialog } from '@/components/record/ask-to-check-dialog';
 import { RecordHeader } from '@/components/record/record-header';
 import { RecordMenu, type RecordMenuItem } from '@/components/record/record-menu';
-import { useBackToList } from '@/components/record/record-pager';
+import { RecordPager, useBackToList } from '@/components/record/record-pager';
 import { RECORD_CARD, RECORD_CARD_HEADER, RecordPage } from '@/components/record/record-page';
 import { EnterSubmits, SaveActions, UnsavedBadge } from '@/components/record/save-actions';
 import { StatusBar } from '@/components/record/status-bar';
@@ -290,6 +290,7 @@ function RequisitionRecord(props: Props & { base: string; title: string }) {
                             )}
                         </>
                     }
+                    pager={requisition && <RecordPager path={base} />}
                 />
             }
             aside={

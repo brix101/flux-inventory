@@ -113,6 +113,16 @@ export const apps: NavApp[] = [
             },
             // No "+": a receipt is made from a PO's Receive button.
             { title: 'Receipts', path: '/receipts', permission: 'purchase-orders:view' },
+            {
+                title: 'Requisitions',
+                path: '/requisitions',
+                permission: 'requisitions:view',
+                create: {
+                    path: '/requisitions/create',
+                    permission: 'requisitions:create',
+                    label: 'New requisition',
+                },
+            },
         ],
     },
     {

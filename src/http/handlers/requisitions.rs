@@ -1,7 +1,7 @@
-//! Requisitions (Sprint 17): the list (`requisitions:view`, slice A4) and the requisition page:
-//! create a requisition, open it, and save its needed-by date, reason and lines. Cancel is
-//! `requisition_cancellations`, Back to draft `requisition_drafts`. There is no delete: a number
-//! never disappears.
+//! Requisitions (Sprint 17): the list (`requisitions:view`; its query is `requisition_list`) and
+//! the requisition page: create a requisition, open it, and save its needed-by date, reason and
+//! lines. Cancel is `requisition_cancellations`, Back to draft `requisition_drafts`. There is no
+//! delete: a number never disappears.
 //!
 //! Every save locks the requisition row first and re-checks its state under the lock, then the
 //! suppliers it starts using `FOR SHARE` in id order (Create purchase orders locks the same row
@@ -25,6 +25,8 @@ use serde::Serialize;
 use crate::access::{self, Permission};
 use crate::approvals::Approvable;
 use crate::audit;
+use crate::export::MAX_ROWS;
+use crate::list::{self, page_size};
 use crate::models::{
     Company, CompanyPolicy, Partner, Product, ProductType, PurchaseOrder, PurchaseOrderLine, Requisition,
     RequisitionLine, RequisitionState, Unit, User,
@@ -33,9 +35,66 @@ use crate::notes;
 use crate::numbering;
 use crate::purchasing;
 use crate::records::{RecordType, Target};
+use crate::requisition_list::{self, RequisitionListQuery};
 
-pub async fn index(_user: Authenticated<User>, _company: Company) -> laravel::Result<Response> {
-    Err(laravel::abort(404))
+/// Purchase → Requisitions (`requisitions:view`): this company's requisitions, newest first, with
+/// search, filters, Group by state and numbered pages. The POs column comes only with
+/// `purchase-orders:view`.
+pub async fn index(
+    user: Authenticated<User>,
+    company: Company,
+    Query(filters): Query<RequisitionListQuery>,
+) -> laravel::Result<Page> {
+    user.authorize(CompanyPolicy::allows, (&company, &Permission::RequisitionsView))
+        .await?;
+    let sees_orders = access::allows(&user, &company, Permission::PurchaseOrdersView).await?;
+
+    let waiting = requisition_list::waiting_for_me(&user, &company, &filters).await?;
+    let list = requisition_list::query(&company, &filters, waiting);
+    let page = list
+        .ordered
+        .clone()
+        .paginate(page_size(filters.per_page))
+        .await?
+        .on_each_side(1);
+    let rows = requisition_list::Rows::load(&company, list.grouping, page.items(), sees_orders).await?;
+    let page_keys: Vec<String> = page
+        .items()
+        .iter()
+        .filter_map(|requisition| list.grouping.key_of(requisition))
+        .collect();
+    let groups = requisition_list::group_headers(&list, page_keys).await?;
+
+    let requisitions = page
+        .appends(&filters)
+        // Relative links, so they never carry the request's Host header.
+        .with_path(format!("/{}/requisitions", company.code))
+        .map(|requisition| rows.row(requisition));
+
+    let states: Vec<list::FilterOption> = RequisitionState::ALL
+        .into_iter()
+        .map(|state| list::FilterOption {
+            value: state.key().to_owned(),
+            label: state.label().to_owned(),
+        })
+        .collect();
+    let product_filter = list::product_filter(filters.product).await?;
+    let can_create = user
+        .can(CompanyPolicy::allows, (&company, &Permission::RequisitionsCreate))
+        .await?;
+
+    Ok(inertia::render(
+        "requisitions/Index",
+        props! {
+            "requisitions" => requisitions,
+            "groups" => groups,
+            "filters" => filters,
+            "states" => states,
+            "productFilter" => product_filter,
+            "canCreate" => can_create,
+            "company" => company,
+        },
+    ))
 }
 
 /// The requisition form. A draft's Save sends everything; an approved one's Save (`requisitions:fulfill`)
@@ -393,9 +452,15 @@ pub async fn store(
 }
 
 /// The requisition page (`requisitions:view`). Without `suppliers:view` the lines carry no
-/// supplier and History hides the lines' supplier changes. The arrows (`neighbours`) come with
-/// the list (slice A4), the approval bar with slice A3.
-pub async fn edit(user: Authenticated<User>, company: Company, requisition: Requisition) -> laravel::Result<Page> {
+/// supplier and History hides the lines' supplier changes. `filters` are the query of the list it
+/// was opened from (none: the default list), for the previous/next arrows. The approval bar comes
+/// with slice A3.
+pub async fn edit(
+    user: Authenticated<User>,
+    company: Company,
+    requisition: Requisition,
+    Query(filters): Query<RequisitionListQuery>,
+) -> laravel::Result<Page> {
     user.authorize(CompanyPolicy::allows, (&company, &Permission::RequisitionsView))
         .await?;
     let sees_suppliers = access::allows(&user, &company, Permission::SuppliersView).await?;
@@ -411,6 +476,17 @@ pub async fn edit(user: Authenticated<User>, company: Company, requisition: Requ
         })
     };
     let notes = async move || notes::for_record(company_id, RecordType::Requisition, requisition_id).await;
+    let list_company = company.clone();
+    let viewer: User = (*user).clone();
+    let neighbours = async move || -> laravel::Result<Option<list::Neighbours>> {
+        let waiting = requisition_list::waiting_for_me(&viewer, &list_company, &filters).await?;
+        let ids: Vec<i64> = requisition_list::query(&list_company, &filters, waiting)
+            .ordered
+            .limit(MAX_ROWS as u64 + 1)
+            .pluck(Requisition::id)
+            .await?;
+        Ok(list::neighbours(&ids, requisition_id, page_size(filters.per_page)))
+    };
     let can_attach = Target::Requisition(requisition.clone())
         .can_attach(&user, &company)
         .await?;
@@ -420,6 +496,7 @@ pub async fn edit(user: Authenticated<User>, company: Company, requisition: Requ
         props! {
             "history" => inertia::defer(history).rescue(),
             "notes" => inertia::defer(notes).rescue(),
+            "neighbours" => inertia::defer(neighbours).group("neighbours").rescue(),
             "requisition" => Some(RequisitionDetail::load(requisition, sees_suppliers, sees_orders).await?),
             "units" => unit_choices().await?,
             "can" => abilities(&user, &company).await?,

@@ -433,11 +433,8 @@ async fn stub_requisition_routes_answer_404_until_their_slices_land(app: Applica
     let alpha_draft = requisition(&s.alpha, &s.alpha_user, vec![req_line(&bolt, "1")]).await?;
     let beta_draft = requisition(&s.beta, &s.beta_user, vec![req_line(&bolt, "1")]).await?;
 
-    // The requisition page, Cancel and Back to draft landed with slice A2; the list, its export,
-    // the approval steps and Create purchase orders are still stubs.
-    for url in ["/alpha/requisitions", "/alpha/requisitions/export"] {
-        app.get(url).acting_as(&s.alpha_user).await.assert_not_found();
-    }
+    // The requisition page, Cancel and Back to draft landed with slice A2, the list and its export
+    // with A4; the approval steps and Create purchase orders are still stubs.
     for (method, path) in [
         ("POST", "/{id}/orders"),
         ("POST", "/{id}/approval"),

@@ -328,6 +328,10 @@ describe('createAction', () => {
                 },
             ],
             [
+                'Requisitions',
+                { path: '/requisitions/create', permission: 'requisitions:create', label: 'New requisition' },
+            ],
+            [
                 'Contacts',
                 {
                     path: '/contacts/create',
@@ -349,6 +353,7 @@ describe('createAction', () => {
             'users:manage',
             'roles:manage',
             'purchase-orders:create',
+            'requisitions:create',
         ]);
 
         expect(all.filter(([, path]) => path === null).map(([title]) => title)).toEqual([
@@ -429,6 +434,27 @@ describe('Purchase menu', () => {
         expect(receipts.permission).toBe('purchase-orders:view');
         expect(createAction(receipts, can(['purchase-orders:view', 'purchase-orders:receive']))).toBeNull();
     });
+
+    it('shows Requisitions with requisitions:view, and its "+" only with requisitions:create', () => {
+        const purchase = (granted: string[]) => visibleApps(apps, can(granted)).find((app) => app.key === 'purchase');
+        const requisitions = apps.flatMap((app) => app.items).find((entry) => entry.title === 'Requisitions')!;
+
+        expect(purchase(['requisitions:view'])?.items.map((item) => item.title)).toEqual(['Requisitions']);
+        expect(purchase(['requisitions:create'])).toBeUndefined();
+        expect(createAction(requisitions, can(['requisitions:view']))).toBeNull();
+        expect(createAction(requisitions, can(['requisitions:view', 'requisitions:create']))).toEqual({
+            path: '/requisitions/create',
+            permission: 'requisitions:create',
+            label: 'New requisition',
+        });
+    });
+
+    it('selects Purchase → Requisitions for a requisition page', () => {
+        const current = findCurrent(apps, '/alpha/requisitions/3');
+
+        expect(current?.app.key).toBe('purchase');
+        expect(current?.item.title).toBe('Requisitions');
+    });
 });
 
 describe('allows', () => {
@@ -478,6 +504,11 @@ describe('quick create with the seeded default groups (tester)', () => {
             'stock-movements:view',
             'stock-movements:create',
             'stock-movements:transfer',
+            'purchase-orders:view',
+            'purchase-orders:receive',
+            'requisitions:view',
+            'requisitions:create',
+            'requisitions:edit',
         ],
         inventory_manager: [
             'products:create',
@@ -562,18 +593,22 @@ describe('quick create with the seeded default groups (tester)', () => {
             .map((entry) => entry.title);
     const entry = (title: string) => apps.flatMap((app) => app.items).find((item) => item.title === title)!;
 
-    it('gives purchase rights alone the Purchase orders and Contacts "+", sales rights only the Contacts one', () => {
-        expect(plusTitles(holding('purchase_user', 'purchase_manager'))).toEqual(['Purchase orders', 'Contacts']);
+    it('gives purchase rights alone the Purchase orders, Requisitions and Contacts "+", sales rights only the Contacts one', () => {
+        expect(plusTitles(holding('purchase_user', 'purchase_manager'))).toEqual([
+            'Purchase orders',
+            'Requisitions',
+            'Contacts',
+        ]);
         expect(plusTitles(holding('sales_own', 'sales_all', 'sales_manager'))).toEqual(['Contacts']);
-        expect(plusTitles(holding('purchase_user'))).toEqual(['Purchase orders', 'Contacts']);
+        expect(plusTitles(holding('purchase_user'))).toEqual(['Purchase orders', 'Requisitions', 'Contacts']);
         expect(plusTitles(holding('sales_own'))).toEqual(['Contacts']);
     });
 
-    it('gives carl in Alpha (Sales all documents, Inventory User) the Contacts "+" but none on Users or Groups', () => {
+    it('gives carl in Alpha (Sales all documents, Inventory User) the Requisitions and Contacts "+" but none on Users or Groups', () => {
         const carl = holding('sales_own', 'sales_all', 'inventory_user');
 
-        expect(plusTitles(carl)).toEqual(['Contacts']);
-        expect(visibleApps(apps, carl).map((app) => app.key)).toEqual(['inventory', 'contacts']);
+        expect(plusTitles(carl)).toEqual(['Requisitions', 'Contacts']);
+        expect(visibleApps(apps, carl).map((app) => app.key)).toEqual(['inventory', 'purchase', 'contacts']);
         expect(createAction(entry('Users'), carl)).toBeNull();
         expect(createAction(entry('Groups'), carl)).toBeNull();
         expect(
@@ -589,6 +624,7 @@ describe('quick create with the seeded default groups (tester)', () => {
             'Categories',
             'Units of measure',
             'Purchase orders',
+            'Requisitions',
             'Contacts',
         ]);
     });
@@ -603,6 +639,7 @@ describe('quick create with the seeded default groups (tester)', () => {
             'Categories',
             'Units of measure',
             'Purchase orders',
+            'Requisitions',
             'Contacts',
             'Users',
             'Groups',
