@@ -15,3 +15,6 @@ You upgrade Flux's Laravel for Rust version. The app pins `laravel-rust = "=X.Y.
 
 ## Report
 Versions (from → to); each breaking change and what you did about it (file:line); gotchas to update or remove in `CLAUDE.md` (proposed text; don't edit it yourself); new APIs worth adopting later; every check's result. Never commit or push, and never edit the plan or `CLAUDE.md`.
+
+## Background work
+Leave nothing running when you report. Run long commands (builds, test suites, a smoke server) with the Bash tool's `run_in_background` and wait for its completion notification. Never poll for a process in a shell loop that sleeps until `pgrep` stops finding it: the loop's own command line matches, so it never ends (a hook refuses it). Stop every server, worker or background command you started, by its own id, before your report.

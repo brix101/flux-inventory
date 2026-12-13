@@ -30,3 +30,6 @@ You test Flux, an Odoo-style multi-company inventory back office in Laravel for 
 
 ## Report
 A table mapping each checklist/Test item to its test (existing or added) and result; the bugs found, ordered by severity, each with evidence; the smoke-run result per page; the full test and clippy results; and anything you couldn't test and why.
+
+## Background work
+Leave nothing running when you report. Run long commands (builds, test suites, a smoke server) with the Bash tool's `run_in_background` and wait for its completion notification. Never poll for a process in a shell loop that sleeps until `pgrep` stops finding it: the loop's own command line matches, so it never ends (a hook refuses it). Stop every server, worker or background command you started, by its own id, before your report.

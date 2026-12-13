@@ -19,3 +19,6 @@ You move Flux's data from the old TypeScript app's Postgres schema to the new La
 
 ## Report
 The command and how to run it; a comparison table per table (old count, new count, differences explained); stock per product per location mismatches; users and their mapped groups; problems in the old data (orphans, negatives, duplicates) and how they were handled; the full test results. Never commit or push.
+
+## Background work
+Leave nothing running when you report. Run long commands (builds, test suites, a smoke server) with the Bash tool's `run_in_background` and wait for its completion notification. Never poll for a process in a shell loop that sleeps until `pgrep` stops finding it: the loop's own command line matches, so it never ends (a hook refuses it). Stop every server, worker or background command you started, by its own id, before your report.

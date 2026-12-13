@@ -53,3 +53,6 @@ Before the checks, read your own diff against the rules above and `CLAUDE.md`, a
 
 ## Never
 Commit, push, edit `docs/laravel-rust-migration-plan.md` or `CLAUDE.md`, run `laravel migrate:fresh` on the dev database, change files outside your brief, or weaken a test to make it pass.
+
+## Background work
+Leave nothing running when you report. Run long commands (builds, test suites, a smoke server) with the Bash tool's `run_in_background` and wait for its completion notification. Never poll for a process in a shell loop that sleeps until `pgrep` stops finding it: the loop's own command line matches, so it never ends (a hook refuses it). Stop every server, worker or background command you started, by its own id, before your report.
