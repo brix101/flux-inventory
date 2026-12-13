@@ -37,9 +37,10 @@ interface Props {
 
 /**
  * Where the document stands with its approval, above its card, and the steps the viewer may take:
- * Approve or Request approval on a draft, Approve and Refuse on a waiting one, Withdraw for the
- * requester (or an editor). A refused draft shows the reason until approval is requested again.
- * Shows nothing when there is nothing to say or do.
+ * Approve or Request approval on a draft, Approve and Refuse on a waiting one (each when allowed;
+ * a requisition's Refuse needs `requisitions:reject`), Withdraw for the requester (or an editor).
+ * A refused draft shows the reason until approval is requested again. Shows nothing when there is
+ * nothing to say or do.
  *
  * Each step sends what the page showed (the document's `version`, or the open request's
  * `approval_id`), so one taken on a stale page is refused ("... changed since you opened it.
@@ -66,7 +67,7 @@ export function ApprovalBar({
     const refused = approval?.state === 'refused';
     const headline = approvalHeadline(approval, bar.requestedByMe);
     const offersDraftStep = !open && (bar.canApprove || bar.canRequest);
-    const offersStep = offersDraftStep || (open && (bar.canDecide || bar.canWithdraw));
+    const offersStep = offersDraftStep || (open && (bar.canDecide || bar.canRefuse || bar.canWithdraw));
     const notReady = !open && !offersDraftStep ? bar.notReady : null;
 
     if (!headline && !offersDraftStep && !notReady) {
@@ -127,7 +128,7 @@ export function ApprovalBar({
                         <p className="font-medium">
                             {headline}
                             {refused && approval.decisionNote ? `: ${approval.decisionNote}` : ''}
-                            {open && (
+                            {open && approval.amount && (
                                 <span className="font-normal text-muted-foreground tabular-nums">
                                     {' '}
                                     · {formatMoney(approval.amount, company.currency)}
@@ -166,18 +167,18 @@ export function ApprovalBar({
                         Withdraw
                     </Button>
                 )}
+                {open && bar.canRefuse && (
+                    <Button variant="outline" disabled={locked} onClick={() => setRefusing(true)}>
+                        Refuse
+                    </Button>
+                )}
                 {open && bar.canDecide && (
-                    <>
-                        <Button variant="outline" disabled={locked} onClick={() => setRefusing(true)}>
-                            Refuse
-                        </Button>
-                        <Button
-                            disabled={locked}
-                            onClick={() => approval && visit('put', { decision: 'approve', approval_id: approval.id })}
-                        >
-                            Approve
-                        </Button>
-                    </>
+                    <Button
+                        disabled={locked}
+                        onClick={() => approval && visit('put', { decision: 'approve', approval_id: approval.id })}
+                    >
+                        Approve
+                    </Button>
                 )}
                 {!open && bar.canApprove && (
                     <Button disabled={locked} onClick={() => visit('post', { version: bar.version })}>

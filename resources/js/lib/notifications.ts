@@ -23,9 +23,10 @@ export function badgeCount(count: number): string {
 }
 
 /**
- * What the line is about: "Hex bolt M8", or "PO2600012 (₱75,000.00)" for a document with a number
- * and an amount (in the line's company currency). When the reader may no longer view the
- * record the server sends no label and no data, and the line only says "a product in Alpha Trading".
+ * What the line is about: "Hex bolt M8", "REQ2600003" for a document with a number (requisitions
+ * carry no amount), or "PO2600012 (₱75,000.00)" with an amount (in the line's company currency).
+ * When the reader may no longer view the record the server sends no label and no data, and the
+ * line only says "a product in Alpha Trading".
  */
 function subject(line: NotificationLine): string {
     if (line.label === null) {

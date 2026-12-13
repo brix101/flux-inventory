@@ -69,7 +69,8 @@ pub struct Rules {
     pub approve_own: Permission,
     /// Asks for approval, and withdraws anyone's request (the requester may always withdraw).
     pub request: Permission,
-    /// Needed on top of being able to approve, to refuse (requisitions); none for POs.
+    /// Refuses instead of `approve` (requisitions), with the same view and "own" rules; `None`:
+    /// whoever may approve the open request may refuse it (POs).
     pub refuse: Option<Permission>,
     pub limit: Limit,
     /// Request notifications carry the amount ("Ana asked you to approve PO2600012 (₱75,000.00)").
@@ -432,6 +433,25 @@ fn may_decide<D: Approvable>(
     holds(held, D::RULES.view) && reasons_for(held, user_id, document, amount, requester_id).is_empty()
 }
 
+/// Whether someone holding `held` may refuse the open request: as [`may_decide`] for a kind
+/// without its own refuse permission (POs); otherwise view, that permission, and not their own
+/// without approve-own (no limit: a refusal spends nothing).
+fn may_refuse<D: Approvable>(
+    held: Option<&Grants>,
+    user_id: i64,
+    document: &D,
+    amount: &Decimal,
+    requester_id: Option<i64>,
+) -> bool {
+    let rules = D::RULES;
+    let Some(refuse) = rules.refuse else {
+        return may_decide(held, user_id, document, amount, requester_id);
+    };
+    holds(held, rules.view)
+        && holds(held, refuse)
+        && (!is_own(document, user_id, requester_id) || holds(held, rules.approve_own))
+}
+
 /// The company's members who could decide the document for `amount`, by name: they may view it
 /// and approve it (a covering limit), and are neither the requester nor, without approve-own, its
 /// creator or one of its editors. Never a super admin (decided 2026-12-11): they may still decide, but
@@ -481,6 +501,23 @@ pub fn nobody_can_approve(company: &Company, amount: &Decimal) -> String {
         company.name,
         with_currency(&company.currency, amount)
     )
+}
+
+/// "Nobody in Beta can approve requisitions.": [`nobody_can_approve`] for a kind without an
+/// amount ([`Rules::shows_amount`] false).
+pub fn nobody_can_approve_kind(company: &Company, rules: &Rules) -> String {
+    format!("Nobody in {} can approve {}.", company.name, rules.plural)
+}
+
+/// "Ana Reyes", "Ana Reyes and Ben Cruz", "Ana Reyes and 2 others": who a request notified, in
+/// the step's toast.
+pub fn people(names: &[String]) -> String {
+    match names {
+        [] => "nobody".to_owned(),
+        [one] => one.clone(),
+        [one, two] => format!("{one} and {two}"),
+        [first, rest @ ..] => format!("{first} and {} others", rest.len()),
+    }
 }
 
 /// An amount with its currency's sign where it has a common one ("₱75,000.00"), else its code
@@ -618,14 +655,16 @@ pub async fn submit<D: Approvable>(
             .iter()
             .map(|reason| reason_text(&rules, reason, about))
             .collect();
-        audit::change(
-            record.clone(),
-            rules.events.requested,
-            "Amount",
-            None,
-            Some(money::amount_text(&amount)),
-        )
-        .await?;
+        if rules.shows_amount {
+            audit::change(
+                record.clone(),
+                rules.events.requested,
+                "Amount",
+                None,
+                Some(money::amount_text(&amount)),
+            )
+            .await?;
+        }
         audit::change(
             record.clone(),
             rules.events.requested,
@@ -655,7 +694,13 @@ pub async fn submit<D: Approvable>(
         }
         Ok(Submitted::Requested {
             notified: recipients.iter().map(|recipient| recipient.name.clone()).collect(),
-            nobody: eligible.is_empty().then(|| nobody_can_approve(company, &amount)),
+            nobody: eligible.is_empty().then(|| {
+                if rules.shows_amount {
+                    nobody_can_approve(company, &amount)
+                } else {
+                    nobody_can_approve_kind(company, &rules)
+                }
+            }),
         })
     })
     .await
@@ -670,8 +715,9 @@ pub async fn approve<D: Approvable>(user: &User, company: &Company, id: i64, see
 }
 
 /// Refuses the document's open request with a reason (required, `decision_note`): it goes back to
-/// draft, the reason shown on it until it's requested again. Who may: as [`approve`], plus the
-/// kind's refuse permission when it has one; `seen` as for [`approve`].
+/// draft, the reason shown on it until it's requested again. Who may: as [`approve`], or, for a
+/// kind with its own refuse permission, that permission instead of approve ([`may_refuse`]);
+/// `seen` as for [`approve`].
 pub async fn refuse<D: Approvable>(
     user: &User,
     company: &Company,
@@ -692,11 +738,6 @@ async fn decide<D: Approvable>(
 ) -> laravel::Result<D> {
     let rules = D::RULES;
     laravel::abort_unless(access::allows(user, company, rules.view).await?, 403)?;
-    if refusal.is_some()
-        && let Some(permission) = rules.refuse
-    {
-        laravel::abort_unless(access::allows(user, company, permission).await?, 403)?;
-    }
 
     audit::transaction(async || {
         let mut document = D::locked(company, id).await?;
@@ -709,16 +750,13 @@ async fn decide<D: Approvable>(
         };
         ensure_seen(&rules, seen, approval.id)?;
         let amount = document.amount().await?;
-        laravel::abort_unless(
-            may_decide(
-                held(user, company, Read::Fresh).await?.as_deref(),
-                user.id,
-                &document,
-                &amount,
-                approval.requested_by,
-            ),
-            403,
-        )?;
+        // Every permission (view, approve or refuse, approve-own) is read fresh under the lock.
+        let held = held(user, company, Read::Fresh).await?;
+        let may = match &refusal {
+            Some(_) => may_refuse(held.as_deref(), user.id, &document, &amount, approval.requested_by),
+            None => may_decide(held.as_deref(), user.id, &document, &amount, approval.requested_by),
+        };
+        laravel::abort_unless(may, 403)?;
 
         let now = laravel::now().timestamp();
         let state = match &refusal {
@@ -791,7 +829,8 @@ pub async fn withdraw<D: Approvable>(user: &User, company: &Company, id: i64, se
         let requested_by_user = open
             .as_ref()
             .is_some_and(|approval| approval.requested_by == Some(user.id));
-        let may = requested_by_user || access::allows(user, company, rules.request).await?;
+        // Read fresh under the lock, as `decide` does: edit taken away since the request began counts.
+        let may = requested_by_user || holds(held(user, company, Read::Fresh).await?.as_deref(), rules.request);
         laravel::abort_unless(may, 403)?;
         let Some(approval) = open else {
             invalid!(approval => format!("This {} isn't waiting for approval.", rules.noun));
@@ -961,7 +1000,9 @@ pub struct ApprovalView {
     pub id: i64,
     pub state: ApprovalState,
     pub reasons: Vec<ApprovalReason>,
-    pub amount: String,
+    /// Only for kinds that show one ([`Rules::shows_amount`]); requisitions have none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub amount: Option<String>,
     pub requested_by: Option<String>,
     pub requested_at: laravel::time::Timestamp,
     pub request_note: Option<String>,
@@ -989,8 +1030,10 @@ pub struct Bar {
     pub can_approve: bool,
     /// On a draft without `can_approve`: Request approval.
     pub can_request: bool,
-    /// On a waiting document: Approve and Refuse.
+    /// On a waiting document: Approve.
     pub can_decide: bool,
+    /// On a waiting document: Refuse (the same as `can_decide` for POs).
+    pub can_refuse: bool,
     pub can_withdraw: bool,
     /// Why the viewer can't approve a draft at once (empty otherwise).
     pub reasons: Vec<ApprovalReason>,
@@ -1019,6 +1062,7 @@ pub async fn bar<D: Approvable>(user: &User, company: &Company, document: &D) ->
         can_approve: false,
         can_request: false,
         can_decide: false,
+        can_refuse: false,
         can_withdraw: false,
         reasons: Vec::new(),
         not_ready: None,
@@ -1039,6 +1083,7 @@ pub async fn bar<D: Approvable>(user: &User, company: &Company, document: &D) ->
             if let Some(open) = open {
                 let held = held(user, company, Read::Cached).await?;
                 bar.can_decide = may_decide(held.as_deref(), user.id, document, &amount, open.requested_by);
+                bar.can_refuse = may_refuse(held.as_deref(), user.id, document, &amount, open.requested_by);
                 bar.can_withdraw = requested_by_me || may_request;
             }
         }
@@ -1095,7 +1140,7 @@ async fn view_of<D: Approvable>(approval: Approval, viewer: &User, company: &Com
         id: approval.id,
         state: approval.state,
         reasons,
-        amount: approval.amount.with_scale(2).to_string(),
+        amount: D::RULES.shows_amount.then(|| approval.amount.with_scale(2).to_string()),
         requested_by: requester.clone(),
         requested_at: approval.requested_at,
         request_note: approval.request_note.clone(),

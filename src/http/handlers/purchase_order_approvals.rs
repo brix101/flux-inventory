@@ -14,7 +14,7 @@ use laravel::prelude::*;
 use laravel::validation::ValidatesRequest;
 
 use crate::access::Permission;
-use crate::approvals::{self, Submitted};
+use crate::approvals::{self, Submitted, people};
 use crate::models::{Company, CompanyPolicy, PurchaseOrder, User};
 
 /// Approve at once, or Request approval with an optional note and approver. `version` is the
@@ -173,14 +173,4 @@ pub async fn destroy(
     )?;
 
     Ok(Redirect::back())
-}
-
-/// "Ana Reyes", "Ana Reyes and Ben Cruz", "Ana Reyes and 2 others".
-fn people(names: &[String]) -> String {
-    match names {
-        [] => "nobody".to_owned(),
-        [one] => one.clone(),
-        [one, two] => format!("{one} and {two}"),
-        [first, rest @ ..] => format!("{first} and {} others", rest.len()),
-    }
 }

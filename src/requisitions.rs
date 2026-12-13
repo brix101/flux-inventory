@@ -3,8 +3,9 @@
 //!
 //! Who may approve: `requisitions:approve`, and not their own (they created it, asked for its
 //! approval, or changed its lines since its last approval) unless they hold
-//! `requisitions:approve-own`. Refusing also needs `requisitions:reject`. Approvals never give an
-//! "over limit" reason for a requisition ([`Limit::None`]).
+//! `requisitions:approve-own`. Refusing needs `requisitions:reject` instead of approve, with the
+//! same "own" rule. Approvals never give an "over limit" reason for a requisition ([`Limit::None`]),
+//! and never show an amount (`shows_amount: false`).
 //!
 //! Create purchase orders (slice A5) will be
 //! `pub async fn order(user: &User, company: &Company, id: i64) -> laravel::Result<Vec<PurchaseOrder>>`,

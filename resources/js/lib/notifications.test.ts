@@ -139,6 +139,52 @@ describe('approval notifications', () => {
     });
 });
 
+describe('requisition approval notifications', () => {
+    const requisition = { recordType: 'requisition' as const, label: 'REQ2600003' };
+
+    it('asks you to approve a requisition by its number, without an amount', () => {
+        const asked = line({ ...requisition, kind: 'approval_requested', data: { number: 'REQ2600003' } });
+        expect(notificationText(asked)).toEqual({
+            sentence: 'Ana asked you to approve REQ2600003',
+            detail: null,
+        });
+        expect(notificationText(asked).sentence).not.toContain('₱');
+    });
+
+    it('says who approved or refused it, with the reason', () => {
+        const decided = line({
+            ...requisition,
+            kind: 'approval_decided',
+            actorName: 'Ben',
+            decision: 'approved',
+            data: { number: 'REQ2600003' },
+        });
+        expect(notificationText(decided).sentence).toBe('Ben approved REQ2600003');
+        expect(
+            notificationText({
+                ...decided,
+                decision: 'refused',
+                data: { number: 'REQ2600003', reason: 'Order next month' },
+            }).sentence,
+        ).toBe('Ben refused REQ2600003: Order next month');
+    });
+
+    it('names neither the number nor the reason when the reader can no longer view requisitions', () => {
+        const hidden = { ...requisition, label: null, data: {} };
+        expect(notificationText(line({ ...hidden, kind: 'approval_requested' })).sentence).toBe(
+            'Ana asked you to approve a requisition in Alpha Trading',
+        );
+        expect(
+            notificationText(line({ ...hidden, kind: 'approval_decided', actorName: 'Ben', decision: 'approved' }))
+                .sentence,
+        ).toBe('Ben approved a requisition in Alpha Trading');
+        expect(
+            notificationText(line({ ...hidden, kind: 'approval_decided', actorName: 'Ben', decision: 'refused' }))
+                .sentence,
+        ).toBe('Ben refused a requisition in Alpha Trading');
+    });
+});
+
 describe('badgeCount', () => {
     it('shows the count up to 99, then 99+', () => {
         expect(badgeCount(1)).toBe('1');

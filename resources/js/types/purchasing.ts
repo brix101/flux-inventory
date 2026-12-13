@@ -72,8 +72,8 @@ export interface Approval {
     id: number;
     state: ApprovalState;
     reasons: ApprovalReason[];
-    /** The amount checked, 2 decimals, in the company's currency. */
-    amount: string;
+    /** The amount checked, 2 decimals, in the company's currency; absent for requisitions (no amount). */
+    amount?: string;
     requestedBy: string | null;
     requestedAt: string;
     requestNote: string | null;
@@ -139,8 +139,8 @@ export interface SupplierPriceData {
     owner_company_id: number | null;
 }
 
-/** A document type approvals serve (`approvals::Rules::record_type`); requisitions and quotations later. */
-export type ApprovableType = 'purchase_order';
+/** A document type approvals serve (`approvals::Rules::record_type`); quotations later. */
+export type ApprovableType = 'purchase_order' | 'requisition';
 
 /**
  * The approval bar's data for the viewer (`approvals::Bar`): the current approval and what the
@@ -154,8 +154,10 @@ export interface ApprovalBarData {
     canApprove: boolean;
     /** On a draft the viewer can't approve: Request approval. */
     canRequest: boolean;
-    /** On a waiting document: Approve and Refuse. */
+    /** On a waiting document: Approve. */
     canDecide: boolean;
+    /** On a waiting document: Refuse (requisitions: `requisitions:reject`; POs: as `canDecide`). */
+    canRefuse: boolean;
     canWithdraw: boolean;
     /** Why the viewer can't approve the draft at once, in their words. */
     reasons: ApprovalReason[];

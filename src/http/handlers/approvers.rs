@@ -3,7 +3,7 @@ use laravel::prelude::*;
 use serde::Serialize;
 
 use crate::approvals::{self, Approvable};
-use crate::models::{Company, CompanyPolicy, PurchaseOrder, User};
+use crate::models::{Company, CompanyPolicy, PurchaseOrder, Requisition, User};
 use crate::records::RecordType;
 
 #[laravel::query]
@@ -20,9 +20,9 @@ pub struct Approver {
 }
 
 /// The members of this company who could decide the document if the signed-in user asked now
-/// (`?type=purchase_order&id=12`), by name: who Request approval may pick. 404 for an unknown
-/// type or another company's document, 403 without the kind's view and request permissions.
-/// Never cached: access and limits change.
+/// (`?type=purchase_order&id=12`, `?type=requisition&id=3`), by name: who Request approval may
+/// pick. 404 for an unknown type or another company's document, 403 without the kind's view and
+/// request permissions. Never cached: access and limits change.
 pub async fn index(
     user: Authenticated<User>,
     company: Company,
@@ -33,6 +33,7 @@ pub async fn index(
     };
     let approvers = match RecordType::from_key(&record_type) {
         Some(RecordType::PurchaseOrder) => approvers_of::<PurchaseOrder>(&user, &company, id).await?,
+        Some(RecordType::Requisition) => approvers_of::<Requisition>(&user, &company, id).await?,
         _ => return Err(laravel::abort(404)),
     };
     Ok(Json(approvers).with_header("cache-control", "private, no-store"))

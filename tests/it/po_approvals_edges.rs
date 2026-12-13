@@ -970,7 +970,7 @@ async fn a_cancelled_po_takes_no_approval_step(app: Application) -> laravel::Res
     // The bar on a cancelled PO offers nothing and shows no stale refusal.
     let response = app.get(page_url(&order)).acting_as(&w.ana).await;
     let page = response.assert_ok().assert_inertia();
-    for key in ["canApprove", "canRequest", "canDecide", "canWithdraw"] {
+    for key in ["canApprove", "canRequest", "canDecide", "canRefuse", "canWithdraw"] {
         assert_eq!(
             page.prop(&format!("approval.{key}")),
             Some(&Value::Bool(false)),

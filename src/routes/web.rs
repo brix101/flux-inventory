@@ -236,10 +236,8 @@ pub fn routes(route: &mut Router) {
                         );
                     });
 
-                // Requisitions (Sprint 17). The page, Cancel and Back to draft are built (A2); the
-                // list and its export (A4), the approval steps (A3) and Create purchase orders (A5)
-                // answer 404 until their slices land. No delete: a cancelled requisition keeps its
-                // number.
+                // Requisitions (Sprint 17). Only Create purchase orders (A5) answers 404 until its
+                // slice lands. No delete: a cancelled requisition keeps its number.
                 route.get("/requisitions", requisitions::index);
                 route
                     .get("/requisitions/export", requisition_exports::index)

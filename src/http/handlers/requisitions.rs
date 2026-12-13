@@ -23,7 +23,7 @@ use laravel::validation::{InvalidInput, Sometimes, ValidatesRequest, invalid};
 use serde::Serialize;
 
 use crate::access::{self, Permission};
-use crate::approvals::Approvable;
+use crate::approvals::{self, Approvable};
 use crate::audit;
 use crate::export::MAX_ROWS;
 use crate::list::{self, page_size};
@@ -400,6 +400,7 @@ pub async fn create(user: Authenticated<User>, company: Company) -> laravel::Res
         "requisitions/Form",
         props! {
             "requisition" => None::<RequisitionDetail>,
+            "approval" => None::<approvals::Bar>,
             "units" => unit_choices().await?,
             "can" => abilities(&user, &company).await?,
             "company" => company,
@@ -453,8 +454,8 @@ pub async fn store(
 
 /// The requisition page (`requisitions:view`). Without `suppliers:view` the lines carry no
 /// supplier and History hides the lines' supplier changes. `filters` are the query of the list it
-/// was opened from (none: the default list), for the previous/next arrows. The approval bar comes
-/// with slice A3.
+/// was opened from (none: the default list), for the previous/next arrows. `approval` is the
+/// approval bar for the viewer (`approvals::bar`).
 pub async fn edit(
     user: Authenticated<User>,
     company: Company,
@@ -490,6 +491,7 @@ pub async fn edit(
     let can_attach = Target::Requisition(requisition.clone())
         .can_attach(&user, &company)
         .await?;
+    let approval = approvals::bar(&user, &company, &requisition).await?;
 
     Ok(inertia::render(
         "requisitions/Form",
@@ -497,6 +499,7 @@ pub async fn edit(
             "history" => inertia::defer(history).rescue(),
             "notes" => inertia::defer(notes).rescue(),
             "neighbours" => inertia::defer(neighbours).group("neighbours").rescue(),
+            "approval" => Some(approval),
             "requisition" => Some(RequisitionDetail::load(requisition, sees_suppliers, sees_orders).await?),
             "units" => unit_choices().await?,
             "can" => abilities(&user, &company).await?,

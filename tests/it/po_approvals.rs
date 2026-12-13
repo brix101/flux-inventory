@@ -211,10 +211,12 @@ async fn request_approval_over_the_limit_waits_and_notifies_the_approvers(app: A
     // The bar: ana may decide, dana (the requester) may withdraw and reads her own reasons.
     let for_ana = bar(&app, &w.ana, &order).await;
     assert_eq!(for_ana["canDecide"], true);
+    assert_eq!(for_ana["canRefuse"], true);
     assert_eq!(for_ana["approval"]["state"], "open");
     assert_eq!(for_ana["approval"]["requestedBy"], "Dana Lim");
     let for_dana = bar(&app, &w.dana, &order).await;
     assert_eq!(for_dana["canDecide"], false);
+    assert_eq!(for_dana["canRefuse"], false);
     assert_eq!(for_dana["canWithdraw"], true);
     assert_eq!(for_dana["requestedByMe"], true);
     let reasons: Vec<&str> = for_dana["approval"]["reasons"]
@@ -526,6 +528,7 @@ async fn a_viewer_can_take_no_step(app: Application) -> laravel::Result<()> {
 
     let seen = bar(&app, &w.vic, &waiting).await;
     assert_eq!(seen["canDecide"], false);
+    assert_eq!(seen["canRefuse"], false);
     assert_eq!(seen["canWithdraw"], false);
 
     Ok(())

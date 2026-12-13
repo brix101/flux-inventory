@@ -105,6 +105,7 @@ mod record_navigation;
 mod record_navigation_edges;
 mod record_pages;
 mod requisition_approvals;
+mod requisition_approvals_edges;
 mod requisition_lists;
 mod requisition_lists_edges;
 mod requisition_orders;

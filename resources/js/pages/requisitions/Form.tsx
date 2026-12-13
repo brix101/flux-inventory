@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 import { useConfirm } from '@/components/confirm-dialog';
 import { DateField } from '@/components/fields/date-field';
 import { HistoryPanel } from '@/components/history-panel';
+import { ApprovalBar } from '@/components/record/approval-bar';
 import { AskToCheckDialog } from '@/components/record/ask-to-check-dialog';
 import { RecordHeader } from '@/components/record/record-header';
 import { RecordMenu, type RecordMenuItem } from '@/components/record/record-menu';
@@ -48,7 +49,7 @@ import {
 import { cn } from '@/lib/utils';
 import type { Company, HistoryEntry } from '@/types';
 import type { Note } from '@/types/notes';
-import type { PoUnit } from '@/types/purchasing';
+import type { ApprovalBarData, PoUnit } from '@/types/purchasing';
 import type { RequisitionAbilities, RequisitionPageRequisition, RequisitionState } from '@/types/requisitions';
 
 interface Props {
@@ -56,6 +57,8 @@ interface Props {
     requisition: RequisitionPageRequisition | null;
     units: PoUnit[];
     can: RequisitionAbilities;
+    /** The approval bar for the viewer (`approvals::bar`); `null` on a new requisition. */
+    approval: ApprovalBarData | null;
     history?: HistoryEntry[];
     /** This company's notes on the requisition (deferred with the history). */
     notes?: Note[];
@@ -95,7 +98,7 @@ export default function RequisitionForm(props: Props) {
     return (
         <AppLayout title={title} breadcrumbs={[{ label: title }]} listHref={listHref}>
             {/* A new form state per requisition and per state: after creating, the page opens on the
-                saved one, and a state change (Cancel, Back to draft) starts again from the server's data. */}
+                saved one, and a state change (Cancel, Back to draft, approval steps) starts again from the server's data. */}
             <RequisitionRecord
                 key={requisition ? `${requisition.id}-${requisition.state}` : 'new'}
                 {...props}
@@ -107,13 +110,14 @@ export default function RequisitionForm(props: Props) {
 }
 
 function RequisitionRecord(props: Props & { base: string; title: string }) {
-    const { company, requisition, units, can, base, title } = props;
+    const { company, requisition, units, can, approval, base, title } = props;
     const confirm = useConfirm();
     const seesSuppliers = useCan()('suppliers:view');
     const [asking, setAsking] = useState(false);
     const [cancelling, setCancelling] = useState(false);
     const [cancelRunning, setCancelRunning] = useState(false);
     const [draftRunning, setDraftRunning] = useState(false);
+    const [approvalRunning, setApprovalRunning] = useState(false);
     const form = useForm<RequisitionData>(formData(requisition));
     const errors = form.errors as Partial<Record<string, string>>;
 
@@ -171,7 +175,8 @@ function RequisitionRecord(props: Props & { base: string; title: string }) {
         form.setData(next.data);
     }, [version, requisition, form]);
 
-    const stepRunning = cancelRunning || draftRunning;
+    // A step besides Save (an approval step, Back to draft, Cancel): Save, the fields and the menu wait.
+    const stepRunning = cancelRunning || draftRunning || approvalRunning;
     const record = useRecordSave([{ form, editable, always: !requisition, save: saveRequisition }], {
         waiting: stepRunning,
     });
@@ -305,7 +310,20 @@ function RequisitionRecord(props: Props & { base: string; title: string }) {
                 )
             }
         >
-            {/* The approval bar (slice A3) goes here, above the errors, as on the PO page. */}
+            {/* A cancelled requisition has moved on: no approval bar (an ordered one keeps "Approved by"). */}
+            {requisition && approval && state !== 'cancelled' && (
+                <ApprovalBar
+                    type="requisition"
+                    id={requisition.id}
+                    url={`${base}/${requisition.id}/approval`}
+                    label={requisition.number}
+                    noun="requisition"
+                    bar={approval}
+                    dirty={record.dirty}
+                    running={record.running || cancelRunning || draftRunning}
+                    onRunningChange={setApprovalRunning}
+                />
+            )}
             {topErrors.length > 0 && (
                 <Alert variant="destructive">
                     <AlertDescription>
