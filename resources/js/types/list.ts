@@ -30,7 +30,17 @@ export interface FilterOption {
 /** One filter a list offers under "+ Filter". */
 export type FilterDefinition =
     | { type: 'select'; key: string; label: string; options: FilterOption[] }
-    | { type: 'date-range'; key: string; label: string; fromKey: string; toKey: string };
+    | { type: 'date-range'; key: string; label: string; fromKey: string; toKey: string }
+    | {
+          /** A record picked by searching the server (`searchUrl`), such as a product of the shared catalog. */
+          type: 'record';
+          key: string;
+          label: string;
+          /** The search endpoint; leave out to show the chip without offering the picker (no permission to search). */
+          searchUrl?: string;
+          /** The record in the URL with its label, from the server (`list::product_filter`), so the chip names it. */
+          selected: FilterOption | null;
+      };
 
 export interface Column<T> {
     /** Also names the column in the user's stored column choice: keep it stable. */

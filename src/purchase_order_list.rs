@@ -9,8 +9,8 @@ use laravel::time::Timestamp;
 use laravel::time::civil::Date;
 use serde::Serialize;
 
-use crate::list::{GroupCount, GroupHeader, group_key, headers, search_term};
-use crate::models::{Company, Partner, PoState, Product, PurchaseOrder, PurchaseOrderLine, User};
+use crate::list::{FilterOption, GroupCount, GroupHeader, group_key, headers, product_filter, search_term};
+use crate::models::{Company, Partner, PoState, PurchaseOrder, PurchaseOrderLine, User};
 use crate::{approvals, numbering, purchasing};
 
 /// The list's search, filters, Group by, sort and page size, in the URL.
@@ -319,13 +319,6 @@ pub async fn group_headers(
     }
 }
 
-/// A filter's chosen value with its label, so its chip names it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct FilterOption {
-    pub value: String,
-    pub label: String,
-}
-
 /// The suppliers of this company's POs: the Supplier filter's options and the only names its
 /// chip and the export's history entry may show.
 fn po_suppliers(company: &Company) -> db::Builder<Partner> {
@@ -353,21 +346,11 @@ pub async fn supplier_options(company: &Company) -> laravel::Result<Vec<FilterOp
     Ok(options)
 }
 
-/// The product of `?product=` (from the product page's Purchased button), so its chip shows its
-/// name.
-pub async fn product_option(product: Option<i64>) -> laravel::Result<Option<FilterOption>> {
-    let Some(id) = product else { return Ok(None) };
-    let product = Product::query().filter(Product::id.eq(id)).first().await?;
-    Ok(Some(FilterOption {
-        value: id.to_string(),
-        label: product.map_or_else(|| format!("#{id}"), |product| product.name),
-    }))
-}
-
 /// The list's filters in words, for the export's history entry: `Search "PO26"; State Approved;
-/// Supplier Acme Supply; Product Hex bolt M8; To approve; Late; grouped by Supplier; sorted by Total
-/// (high–low)`, or `No filters`. A supplier is named only when it supplies one of this company's
-/// POs (any other id, a customer's say, stays `#id`).
+/// Supplier Acme Supply; Product [BOLT-M8] Hex bolt M8; To approve; Late; grouped by Supplier;
+/// sorted by Total (high–low)`, or `No filters`. A supplier is named only when it supplies one of
+/// this company's POs (any other id, a customer's say, stays `#id`); a product is named like its
+/// chip ([`product_filter`]).
 pub async fn describe(company: &Company, q: &PurchaseOrderListQuery) -> laravel::Result<String> {
     let mut parts = Vec::new();
     if let Some(term) = search_term(q.search.as_deref()) {
@@ -383,7 +366,7 @@ pub async fn describe(company: &Company, q: &PurchaseOrderListQuery) -> laravel:
             supplier.map_or_else(|| format!("#{id}"), |partner| partner.name)
         ));
     }
-    if let Some(product) = product_option(q.product).await? {
+    if let Some(product) = product_filter(q.product).await? {
         parts.push(format!("Product {}", product.label));
     }
     if q.to_approve.is_some() {

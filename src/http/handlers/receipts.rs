@@ -45,6 +45,7 @@ pub async fn index(
     let page_keys: Vec<String> = page.items().iter().filter_map(|receipt| rows.key_of(receipt)).collect();
     let groups = receipt_list::group_headers(&list, page_keys, &rows).await?;
     let locations = rows.location_options();
+    let product_filter = list::product_filter(filters.product).await?;
 
     let receipts = page
         .appends(&filters)
@@ -60,7 +61,7 @@ pub async fn index(
             "filters" => filters,
             "suppliers" => receipt_list::supplier_options(&company).await?,
             "locations" => locations,
-            "products" => receipt_list::product_options(&company).await?,
+            "productFilter" => product_filter,
             "company" => company,
         },
     ))

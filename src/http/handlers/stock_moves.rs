@@ -12,7 +12,7 @@ use serde::Serialize;
 use crate::access::Permission;
 use crate::export;
 use crate::http::handlers::stock_levels::shows_cost;
-use crate::list::{page_size, search_term};
+use crate::list::{self, FilterOption, page_size, search_term};
 use crate::models::{
     AdjustmentReason, Company, CompanyPolicy, Location, MoveKind, Product, Receipt, StockMove, Unit, User,
 };
@@ -62,12 +62,6 @@ pub(crate) struct MoveRow {
     pub(crate) unit_cost: Option<Decimal>,
 }
 
-#[derive(Serialize)]
-struct SelectOption {
-    value: String,
-    label: String,
-}
-
 /// Moves: the stock ledger, newest first (`stock-movements:view`).
 pub async fn index(
     user: Authenticated<User>,
@@ -92,7 +86,7 @@ pub async fn index(
         .with_path(format!("/{}/stock/moves", company.code))
         .map(|stock_move| rows.row(stock_move));
 
-    let product_filter = product_filter(filters.product).await?;
+    let product_filter = list::product_filter(filters.product).await?;
     let locations = location_options(&company).await?;
 
     Ok(inertia::render(
@@ -105,11 +99,11 @@ pub async fn index(
             "locations" => locations,
             "kinds" => MoveKind::ALL
                 .into_iter()
-                .map(|kind| SelectOption { value: kind.key().to_owned(), label: kind.label().to_owned() })
+                .map(|kind| FilterOption { value: kind.key().to_owned(), label: kind.label().to_owned() })
                 .collect::<Vec<_>>(),
             "reasons" => AdjustmentReason::ALL
                 .into_iter()
-                .map(|reason| SelectOption { value: reason.key().to_owned(), label: reason.label().to_owned() })
+                .map(|reason| FilterOption { value: reason.key().to_owned(), label: reason.label().to_owned() })
                 .collect::<Vec<_>>(),
             "company" => company,
         },
@@ -255,23 +249,12 @@ impl Rows {
     }
 }
 
-/// The product of `?product=` (from the product page's Forecast button), so its filter chip shows
-/// its name.
-async fn product_filter(product: Option<i64>) -> laravel::Result<Option<SelectOption>> {
-    let Some(id) = product else { return Ok(None) };
-    let product = Product::query().filter(Product::id.eq(id)).first().await?;
-    Ok(Some(SelectOption {
-        value: id.to_string(),
-        label: product.map_or_else(|| format!("#{id}"), |product| product.name),
-    }))
-}
-
 /// Every location of the company, archived ones too (old moves name them), by name.
-async fn location_options(company: &Company) -> laravel::Result<Vec<SelectOption>> {
-    let mut options: Vec<SelectOption> = Location::full_names(company.id)
+async fn location_options(company: &Company) -> laravel::Result<Vec<FilterOption>> {
+    let mut options: Vec<FilterOption> = Location::full_names(company.id)
         .await?
         .into_iter()
-        .map(|(id, name)| SelectOption {
+        .map(|(id, name)| FilterOption {
             value: id.to_string(),
             label: name,
         })
@@ -280,14 +263,14 @@ async fn location_options(company: &Company) -> laravel::Result<Vec<SelectOption
     Ok(options)
 }
 
-/// The list's filters in words, for the export's history entry: `Search "bolt"; Kind Receipt;
-/// From 2026-12-01`, or `No filters`.
+/// The list's filters in words, for the export's history entry: `Search "bolt"; Product [BOLT-M8]
+/// Hex bolt M8; Kind Receipt; From 2026-12-01`, or `No filters`.
 pub(crate) async fn describe(company: &Company, filters: &MoveFilters) -> laravel::Result<String> {
     let mut parts = Vec::new();
     if let Some(term) = search_term(filters.search.as_deref()) {
         parts.push(format!("Search \"{term}\""));
     }
-    if let Some(product) = product_filter(filters.product).await? {
+    if let Some(product) = list::product_filter(filters.product).await? {
         parts.push(format!("Product {}", product.label));
     }
     if let Some(id) = filters.location {

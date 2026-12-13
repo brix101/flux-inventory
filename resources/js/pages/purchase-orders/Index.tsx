@@ -11,6 +11,7 @@ import { PageNumbers } from '@/components/list/pagination';
 import { Button } from '@/components/ui/button';
 import { useCan } from '@/hooks/use-can';
 import { formatDate } from '@/lib/history';
+import { productRecordFilter } from '@/lib/list-filters';
 import { nextSort, recordUrl, visitList } from '@/lib/list-query';
 import { formatMoney } from '@/lib/money';
 import { cn } from '@/lib/utils';
@@ -28,7 +29,7 @@ interface Props {
     states: FilterOption[];
     /** The suppliers of this company's POs. */
     suppliers: FilterOption[];
-    /** The product of `?product=` (the product page's Purchased button), for its chip. */
+    /** The product of `?product=` as "[SKU] Name" (`#id` for a missing one), for its chip. */
     productFilter: FilterOption | null;
     canCreate: boolean;
 }
@@ -134,9 +135,7 @@ export default function PurchaseOrdersIndex({
     const filterDefinitions: FilterDefinition[] = [
         { type: 'select', key: 'state', label: 'State', options: states },
         { type: 'select', key: 'supplier', label: 'Supplier', options: suppliers },
-        ...(productFilter
-            ? [{ type: 'select' as const, key: 'product', label: 'Product', options: [productFilter] }]
-            : []),
+        ...productRecordFilter(company.code, productFilter, can('products:view')),
         { type: 'select', key: 'to_approve', label: 'To approve', options: [{ value: '1', label: 'Yes' }] },
         { type: 'select', key: 'late', label: 'Late', options: [{ value: '1', label: 'Yes' }] },
         // Only for approvers; kept while it's on (a shared link), so its chip can be cleared.

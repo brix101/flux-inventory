@@ -1,5 +1,5 @@
-//! Shared pieces of the list pages: the page size, the search length, the Group by headers and a
-//! record page's place in its list.
+//! Shared pieces of the list pages: the page size, the search length, the Group by headers, the
+//! Product filter's chip and a record page's place in its list.
 
 use std::collections::HashMap;
 use std::fmt::Display;
@@ -8,6 +8,8 @@ use laravel::db;
 use serde::Serialize;
 
 use crate::export::MAX_ROWS;
+use crate::models::Product;
+use crate::purchasing::product_label;
 
 /// Rows per page when the URL doesn't choose 25 or 100.
 pub const DEFAULT_PAGE_SIZE: u64 = 50;
@@ -107,6 +109,29 @@ pub fn headers(
             GroupHeader::new(key, label, count)
         })
         .collect()
+}
+
+/// A filter's chosen value with its label, so its chip names it (`FilterOption` in `types/list.ts`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct FilterOption {
+    pub value: String,
+    pub label: String,
+}
+
+/// The chip of a list's Product filter (`?product=`): any product of the shared catalog as
+/// "[SKU] Name", archived and hidden-here ones too, or `#id` for an id that doesn't exist. Moves,
+/// Purchase orders and Receipts send it as `productFilter`, and their exports' filter text uses its
+/// label.
+pub async fn product_filter(product: Option<i64>) -> laravel::Result<Option<FilterOption>> {
+    let Some(id) = product else { return Ok(None) };
+    let product = Product::query().filter(Product::id.eq(id)).first().await?;
+    Ok(Some(FilterOption {
+        value: id.to_string(),
+        label: product.map_or_else(
+            || format!("#{id}"),
+            |product| product_label(&product.sku, &product.name),
+        ),
+    }))
 }
 
 /// A record's place in the list it was opened from, for the record page's previous/next arrows.

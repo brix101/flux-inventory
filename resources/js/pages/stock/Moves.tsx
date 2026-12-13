@@ -10,7 +10,9 @@ import { ListToolbar } from '@/components/list/list-toolbar';
 import { PageNumbers } from '@/components/list/pagination';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { useCan } from '@/hooks/use-can';
 import { formatDateTime } from '@/lib/history';
+import { productRecordFilter } from '@/lib/list-filters';
 import { visitList } from '@/lib/list-query';
 import { formatMoney } from '@/lib/money';
 import { formatQuantity } from '@/lib/quantity';
@@ -33,7 +35,7 @@ interface Props {
     company: Company;
     moves: NumberedPage<MoveRow>;
     filters: Filters;
-    /** The product of `?product=`, for its filter chip. */
+    /** The product of `?product=` as "[SKU] Name" (`#id` for a missing one), for its chip. */
     productFilter: FilterOption | null;
     /** Whether the rows carry their unit cost (`products:edit`). */
     canSeeCost: boolean;
@@ -53,6 +55,7 @@ export default function StockMoves({
     kinds,
     reasons,
 }: Props) {
+    const can = useCan();
     const path = `/${company.code}/stock/moves`;
     const change = useCallback(
         (changes: ListQuery) => visitList(path, { ...filters, page: moves.current_page }, changes),
@@ -127,9 +130,7 @@ export default function StockMoves({
     }
 
     const filterDefinitions: FilterDefinition[] = [
-        ...(productFilter
-            ? [{ type: 'select' as const, key: 'product', label: 'Product', options: [productFilter] }]
-            : []),
+        ...productRecordFilter(company.code, productFilter, can('products:view')),
         { type: 'select', key: 'location', label: 'Location', options: locations },
         { type: 'select', key: 'kind', label: 'Kind', options: kinds },
         { type: 'select', key: 'reason', label: 'Reason', options: reasons },

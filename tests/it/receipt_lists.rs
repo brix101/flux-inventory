@@ -115,7 +115,14 @@ async fn page(app: &Application, user: &User, url: &str) -> Value {
     let response = app.get(url).acting_as(user).await;
     let page = response.assert_ok().assert_inertia();
     let mut props = json!({});
-    for key in ["receipts", "groups", "filters", "suppliers", "locations", "products"] {
+    for key in [
+        "receipts",
+        "groups",
+        "filters",
+        "suppliers",
+        "locations",
+        "productFilter",
+    ] {
         props[key] = page.prop(key).cloned().unwrap_or(Value::Null);
     }
     props
@@ -207,11 +214,9 @@ async fn the_list_shows_this_companys_receipts_newest_first(app: Application) ->
         ])
     );
     assert_eq!(
-        props["products"],
-        json!([
-            { "value": t.bolt.id.to_string(), "label": "[BOLT-M8] Hex bolt M8" },
-            { "value": t.nut.id.to_string(), "label": "[NUT-M8] Hex nut M8" },
-        ])
+        props["productFilter"],
+        Value::Null,
+        "no product filter, and no product list"
     );
     let locations: Vec<&str> = props["locations"]
         .as_array()
@@ -387,17 +392,16 @@ async fn each_filter_narrows_the_list(app: Application) -> laravel::Result<()> {
 }
 
 #[laravel::test]
-async fn the_product_filter_offers_only_this_companys_received_products_sorted(
+async fn the_product_filter_names_any_product_and_lists_only_this_companys_receipts(
     app: Application,
 ) -> laravel::Result<()> {
     let t = setup().await?;
     let mia = &t.s.alpha_user;
-    // Created last and in lowercase: a case-sensitive or id order would put it after the others.
     let anchor = product(&t.s.alpha, "Wall anchor", "anchor-6").await?;
     let never_received = product(&t.s.alpha, "Washer M8", "WASH-M8").await?;
     let po = approved_po(&t.s.alpha, &t.acme, mia, vec![po_line(&anchor, "1", "1")]).await?;
     let anchor_receipt = receive_po(&t.s.alpha, &po, &["1"]).await?;
-    // Beta receives a product of its own; Alpha never sees it.
+    // Beta receives a product of its own; Alpha never sees its receipt.
     audit::act_as(&t.s.beta_user);
     let beta_only = product(&t.s.beta, "Beta gasket", "GASKET-B").await?;
     let beta_po = approved_po(
@@ -410,26 +414,28 @@ async fn the_product_filter_offers_only_this_companys_received_products_sorted(
     receive_po(&t.s.beta, &beta_po, &["1"]).await?;
     audit::act_as(mia);
 
-    let props = page(&app, mia, "/alpha/receipts").await;
-    assert_eq!(
-        props["products"],
-        json!([
-            { "value": anchor.id.to_string(), "label": "[anchor-6] Wall anchor" },
-            { "value": t.bolt.id.to_string(), "label": "[BOLT-M8] Hex bolt M8" },
-            { "value": t.nut.id.to_string(), "label": "[NUT-M8] Hex nut M8" },
-        ])
-    );
-    let text = props.to_string();
-    assert!(!text.contains("Washer M8"), "a product never received is no option");
-    assert!(
-        !text.contains("Beta gasket"),
-        "Beta's received product is no option in Alpha"
-    );
+    // No list of products is sent: the toolbar searches the shared catalog instead.
+    let response = app.get("/alpha/receipts").acting_as(mia).await;
+    response.assert_ok().assert_inertia().missing("products");
 
     let url = format!("/alpha/receipts?product={}", anchor.id);
     assert_eq!(listed(&app, mia, &url).await, names(&[&anchor_receipt]));
+    assert_eq!(
+        page(&app, mia, &url).await["productFilter"],
+        json!({ "value": anchor.id.to_string(), "label": "[anchor-6] Wall anchor" })
+    );
+    // A product never received here is still named; it lists nothing.
     let url = format!("/alpha/receipts?product={}", never_received.id);
     assert!(listed(&app, mia, &url).await.is_empty());
+    assert_eq!(
+        page(&app, mia, &url).await["productFilter"]["label"],
+        "[WASH-M8] Washer M8"
+    );
+    // Beta's product: named (the catalog is shared), but Beta's receipt never shows.
+    let url = format!("/alpha/receipts?product={}", beta_only.id);
+    let props = page(&app, mia, &url).await;
+    assert_eq!(props["receipts"]["data"], json!([]));
+    assert_eq!(props["productFilter"]["label"], "[GASKET-B] Beta gasket");
     Ok(())
 }
 

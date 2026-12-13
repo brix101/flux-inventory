@@ -9,10 +9,8 @@ use laravel::time::civil::Date;
 use serde::Serialize;
 
 use crate::export;
-use crate::list::{GroupCount, GroupHeader, group_key, headers, search_term};
-use crate::models::{Company, Location, Partner, Product, PurchaseOrder, Receipt, ReceiptLine, User};
-use crate::purchase_order_list::FilterOption;
-use crate::purchasing::product_label;
+use crate::list::{FilterOption, GroupCount, GroupHeader, group_key, headers, product_filter, search_term};
+use crate::models::{Company, Location, Partner, PurchaseOrder, Receipt, ReceiptLine, User};
 
 /// The list's search, filters, Group by, sort and page size, in the URL.
 #[laravel::query]
@@ -392,56 +390,6 @@ fn receipt_suppliers(company: &Company) -> db::Builder<Partner> {
     )
 }
 
-/// A product on this company's receipt lines: only what its "[SKU] Name" label needs.
-#[derive(db::FromRow)]
-struct ReceivedProduct {
-    id: i64,
-    sku: String,
-    name: String,
-}
-
-impl ReceivedProduct {
-    fn option(self) -> FilterOption {
-        FilterOption {
-            value: self.id.to_string(),
-            label: product_label(&self.sku, &self.name),
-        }
-    }
-}
-
-/// The products on this company's receipt lines, each once: the Product filter's options and the
-/// only products the export's history entry names.
-async fn received_products(company: &Company, only: Option<i64>) -> laravel::Result<Vec<ReceivedProduct>> {
-    Product::query()
-        .filter(
-            Product::id.is_in(
-                ReceiptLine::query()
-                    .filter(ReceiptLine::company_id.eq(company.id))
-                    .select_column(ReceiptLine::product_id),
-            ),
-        )
-        .when_some(only, |query, id| query.filter(Product::id.eq(id)))
-        .select_column(Product::id)
-        .select((
-            Product::id.expr().alias("id"),
-            Product::sku.expr().alias("sku"),
-            Product::name.expr().alias("name"),
-        ))
-        .get()
-        .await
-}
-
-/// The Product filter's options: this company's received products as "[SKU] Name", by label.
-pub async fn product_options(company: &Company) -> laravel::Result<Vec<FilterOption>> {
-    Ok(sorted(
-        received_products(company, None)
-            .await?
-            .into_iter()
-            .map(ReceivedProduct::option)
-            .collect(),
-    ))
-}
-
 /// The Supplier filter's options, by name.
 pub async fn supplier_options(company: &Company) -> laravel::Result<Vec<FilterOption>> {
     Ok(sorted(
@@ -459,8 +407,9 @@ pub async fn supplier_options(company: &Company) -> laravel::Result<Vec<FilterOp
 
 /// The list's filters in words, for the export's history entry: `Search "RCPT26"; Supplier Acme
 /// Supply; Location WH/Stock; Product [BOLT-M8] Hex bolt M8; From 2026-12-01; To 2026-12-31;
-/// grouped by Supplier; sorted by Number (A–Z)`, or `No filters`. A supplier or product is named
-/// only when it is on one of this company's receipts (any other id stays `#id`).
+/// grouped by Supplier; sorted by Number (A–Z)`, or `No filters`. A supplier is named only when it
+/// is on one of this company's receipts (any other id stays `#id`); a product is named like its
+/// chip ([`product_filter`]).
 pub async fn describe(company: &Company, q: &ReceiptListQuery) -> laravel::Result<String> {
     let mut parts = Vec::new();
     if let Some(term) = search_term(q.search.as_deref()) {
@@ -477,12 +426,8 @@ pub async fn describe(company: &Company, q: &ReceiptListQuery) -> laravel::Resul
         let name = Location::full_names(company.id).await?.remove(&id);
         parts.push(format!("Location {}", name.unwrap_or_else(|| format!("#{id}"))));
     }
-    if let Some(id) = q.product {
-        let product = received_products(company, Some(id)).await?.pop();
-        parts.push(format!(
-            "Product {}",
-            product.map_or_else(|| format!("#{id}"), |product| product.option().label)
-        ));
+    if let Some(product) = product_filter(q.product).await? {
+        parts.push(format!("Product {}", product.label));
     }
     if let Some(from) = q.from {
         parts.push(format!("From {from}"));

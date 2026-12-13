@@ -62,6 +62,8 @@ mod po_receiving;
 mod po_receiving_edges;
 mod product_duplicates;
 mod product_duplicates_edges;
+mod product_filter;
+mod product_filter_edges;
 mod product_images;
 mod product_images_edges;
 mod product_list_columns;

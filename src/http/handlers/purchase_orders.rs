@@ -863,14 +863,14 @@ pub async fn index(
         .with_path(format!("/{}/purchase-orders", company.code))
         .map(|order| rows.row(order));
 
-    let states: Vec<purchase_order_list::FilterOption> = PoState::ALL
+    let states: Vec<list::FilterOption> = PoState::ALL
         .into_iter()
-        .map(|state| purchase_order_list::FilterOption {
+        .map(|state| list::FilterOption {
             value: state.key().to_owned(),
             label: state.label().to_owned(),
         })
         .collect();
-    let product_filter = purchase_order_list::product_option(filters.product).await?;
+    let product_filter = list::product_filter(filters.product).await?;
     let can_create = user
         .can(CompanyPolicy::allows, (&company, &Permission::PurchaseOrdersCreate))
         .await?;

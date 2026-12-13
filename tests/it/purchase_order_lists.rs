@@ -295,7 +295,7 @@ async fn filters_narrow_by_state_supplier_product_and_to_approve(app: Applicatio
     );
     assert_eq!(
         props["productFilter"],
-        json!({ "value": t.bolt.id.to_string(), "label": "Hex bolt M8" })
+        json!({ "value": t.bolt.id.to_string(), "label": "[BOLT-M8] Hex bolt M8" })
     );
     assert_eq!(props["filters"]["product"], t.bolt.id);
     // An unknown state is dropped, not an error: everything shows.
@@ -524,7 +524,7 @@ async fn describe_names_every_filter(_app: Application) -> laravel::Result<()> {
             }))
         )
         .await?,
-        "State Partially received; Product Hex nut M8; To approve; sorted by Expected date (earliest first)"
+        "State Partially received; Product [NUT-M8] Hex nut M8; To approve; sorted by Expected date (earliest first)"
     );
     assert_eq!(
         purchase_order_list::describe(

@@ -9,7 +9,9 @@ import { ListPage } from '@/components/list/list-page';
 import { ListToolbar } from '@/components/list/list-toolbar';
 import { PageNumbers } from '@/components/list/pagination';
 import { Button } from '@/components/ui/button';
+import { useCan } from '@/hooks/use-can';
 import { formatDateTime } from '@/lib/history';
+import { productRecordFilter } from '@/lib/list-filters';
 import { nextSort, recordUrl, visitList } from '@/lib/list-query';
 import type { Company } from '@/types';
 import type { Column, FilterDefinition, FilterOption, GroupHeader, ListQuery, NumberedPage } from '@/types/list';
@@ -25,8 +27,8 @@ interface Props {
     suppliers: FilterOption[];
     /** Every location of the company, archived ones too. */
     locations: FilterOption[];
-    /** The products this company has received, as "[SKU] Name". */
-    products: FilterOption[];
+    /** The product of `?product=` as "[SKU] Name" (`#id` for a missing one), for its chip. */
+    productFilter: FilterOption | null;
 }
 
 const GROUP_BY: FilterOption[] = [
@@ -36,15 +38,17 @@ const GROUP_BY: FilterOption[] = [
 
 const CLEARED: ListQuery = { search: null, supplier: null, location: null, product: null, from: null, to: null };
 
-/** The options plus `#id` for a value not among them (a link to a product this company never received), so its chip never shows a bare number. */
-function withUnknown(options: FilterOption[], value: number | null): FilterOption[] {
-    if (value === null) return options;
-    const id = String(value);
-    return options.some((option) => option.value === id) ? options : [...options, { value: id, label: `#${id}` }];
-}
-
 /** Purchase → Receipts: goods received against this company's POs, newest first. Read-only: receipts are made from a PO. */
-export default function ReceiptsIndex({ company, receipts, groups, filters, suppliers, locations, products }: Props) {
+export default function ReceiptsIndex({
+    company,
+    receipts,
+    groups,
+    filters,
+    suppliers,
+    locations,
+    productFilter,
+}: Props) {
+    const can = useCan();
     const path = `/${company.code}/receipts`;
     const sort = filters.sort ?? '-received';
     const change = useCallback(
@@ -92,7 +96,7 @@ export default function ReceiptsIndex({ company, receipts, groups, filters, supp
     const filterDefinitions: FilterDefinition[] = [
         { type: 'select', key: 'supplier', label: 'Supplier', options: suppliers },
         { type: 'select', key: 'location', label: 'Location', options: locations },
-        { type: 'select', key: 'product', label: 'Product', options: withUnknown(products, filters.product) },
+        ...productRecordFilter(company.code, productFilter, can('products:view')),
         { type: 'date-range', key: 'received', label: 'Received at', fromKey: 'from', toKey: 'to' },
     ];
     const filtering = Boolean(

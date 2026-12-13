@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use laravel::auth::Authenticated;
 use laravel::db;
@@ -20,11 +20,17 @@ pub struct ProductSearch {
     stocked: Option<String>,
     /// One product, for a stock dialog that needs a picked product's units.
     id: Option<i64>,
+    /// `1` for a list's Product filter: archived and hidden-here products too, marked as such.
+    archived: Option<String>,
 }
 
 impl ProductSearch {
     fn stocked(&self) -> bool {
         self.stocked.as_deref() == Some("1")
+    }
+
+    fn with_archived(&self) -> bool {
+        self.archived.as_deref() == Some("1")
     }
 
     fn term(&self) -> Option<&str> {
@@ -57,8 +63,9 @@ pub struct StockUnits {
 
 /// Products active here and not archived, matching the name, SKU or barcode; an exact SKU (any
 /// letter case) or barcode first, then by name. With `stocked=1`, only Stocked products, each with
-/// its units; with `id`, only that product. Never cached: what a user may see changes with their
-/// access.
+/// its units; with `id`, only that product; with `archived=1` (a list's Product filter, which finds
+/// the products of old documents), archived and hidden-here products too, "Archived" or "Hidden
+/// here" after their SKU. Never cached: what a user may see changes with their access.
 pub async fn index(
     user: Authenticated<User>,
     company: Company,
@@ -67,8 +74,11 @@ pub async fn index(
     user.authorize(CompanyPolicy::allows, (&company, &Permission::ProductsView))
         .await?;
 
+    let with_archived = search.with_archived();
     let products = Product::query()
-        .filter(Product::active.eq(true) & !Product::hidden_in(company.id))
+        .when(!with_archived, |q| {
+            q.filter(Product::active.eq(true) & !Product::hidden_in(company.id))
+        })
         .when(search.stocked(), |q| {
             q.filter(Product::product_type.eq(ProductType::Stocked))
         })
@@ -90,17 +100,49 @@ pub async fn index(
     } else {
         None
     };
+    let hidden_ids = if with_archived {
+        hidden_here(&company, &products).await?
+    } else {
+        HashSet::new()
+    };
     let options: Vec<ProductOption> = products
         .into_iter()
-        .map(|product| ProductOption {
-            units: units.as_ref().map(|units| units.of(&product)),
-            value: product.id,
-            label: product.name,
-            description: product.sku,
+        .map(|product| {
+            let state = if !product.active {
+                Some("Archived")
+            } else {
+                hidden_ids.contains(&product.id).then_some("Hidden here")
+            };
+            ProductOption {
+                units: units.as_ref().map(|units| units.of(&product)),
+                value: product.id,
+                label: product.name,
+                description: match state {
+                    Some(state) if product.sku.trim().is_empty() => state.to_owned(),
+                    Some(state) => format!("{} · {state}", product.sku),
+                    None => product.sku,
+                },
+            }
         })
         .collect();
 
     Ok(Json(options).with_header("cache-control", "private, no-store"))
+}
+
+/// The products found that this company hides (Hide here).
+async fn hidden_here(company: &Company, products: &[Product]) -> laravel::Result<HashSet<i64>> {
+    let ids: Vec<i64> = products.iter().map(|product| product.id).collect();
+    Ok(CompanyProduct::query()
+        .filter(
+            CompanyProduct::company_id.eq(company.id)
+                & CompanyProduct::product_id.is_in(ids)
+                & CompanyProduct::active.eq(false),
+        )
+        .get()
+        .await?
+        .into_iter()
+        .map(|row| row.product_id)
+        .collect())
 }
 
 /// The unit names and this company's purchase units, for the products found.

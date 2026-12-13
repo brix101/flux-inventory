@@ -114,7 +114,14 @@ async fn props(app: &Application, user: &User, url: &str) -> Value {
     let response = app.get(url).acting_as(user).await;
     let page = response.assert_ok().assert_inertia();
     let mut props = json!({});
-    for key in ["receipts", "groups", "filters", "suppliers", "locations", "products"] {
+    for key in [
+        "receipts",
+        "groups",
+        "filters",
+        "suppliers",
+        "locations",
+        "productFilter",
+    ] {
         props[key] = page.prop(key).cloned().unwrap_or(Value::Null);
     }
     props
@@ -205,19 +212,26 @@ async fn betas_supplier_location_and_product_as_alpha_filters_find_and_name_noth
         let props = props(&app, mia, &url).await;
         assert_eq!(props["receipts"]["total"], 0, "{url}");
         assert_eq!(props["groups"], json!([]), "{url}");
+        // Products are a shared catalog: a Beta-only product's name may be on the chip, but no
+        // Beta receipt row is listed and neither its supplier nor its location is named.
         let text = props.to_string();
-        for beta_name in ["Beta Only Supply", "Beta widget", "BW-1", "Shelf Z"] {
+        for beta_name in ["Beta Only Supply", "Shelf Z"] {
             assert!(!text.contains(beta_name), "{url} leaks {beta_name}: {text}");
         }
     }
+    let widget_chip = props(&app, mia, &format!("/alpha/receipts?product={}", t.widget.id)).await;
+    assert_eq!(
+        widget_chip["productFilter"],
+        json!({ "value": t.widget.id.to_string(), "label": "[BW-1] Beta widget" })
+    );
 
     // A product both companies received filters to Alpha's receipts only.
     let url = format!("/alpha/receipts?product={}", t.bolt.id);
     assert_eq!(listed(&app, mia, &url).await, ids(&[&t.a3, &t.a2, &t.a1]));
     let filtered = props(&app, mia, &url).await;
     assert_eq!(
-        filtered["products"],
-        json!([{ "value": t.bolt.id.to_string(), "label": "[BOLT-M8] Hex bolt M8" }])
+        filtered["productFilter"],
+        json!({ "value": t.bolt.id.to_string(), "label": "[BOLT-M8] Hex bolt M8" })
     );
 
     // The options are Alpha's alone.
@@ -230,11 +244,6 @@ async fn betas_supplier_location_and_product_as_alpha_filters_find_and_name_noth
         ])
     );
     assert!(!props["locations"].to_string().contains("Shelf Z"));
-    assert_eq!(
-        props["products"],
-        json!([{ "value": t.bolt.id.to_string(), "label": "[BOLT-M8] Hex bolt M8" }]),
-        "Beta's widget is no option in Alpha"
-    );
 
     // The export: nothing, and its words keep Beta's names out.
     for filters in [
@@ -251,8 +260,8 @@ async fn betas_supplier_location_and_product_as_alpha_filters_find_and_name_noth
         )
         .await?,
         format!(
-            "Supplier #{}; Location #{}; Product #{}",
-            t.beta_only.id, t.beta_shelf.id, t.widget.id
+            "Supplier #{}; Location #{}; Product [BW-1] Beta widget",
+            t.beta_only.id, t.beta_shelf.id
         )
     );
     Ok(())

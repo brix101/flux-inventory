@@ -705,7 +705,8 @@ async fn the_export_entry_counts_every_filtered_row_and_names_the_filters(app: A
                 "Filters".to_owned(),
                 None,
                 Some(
-                    "Supplier Bolt Works; Product Hex bolt M8; grouped by Supplier; sorted by Number (A–Z)".to_owned()
+                    "Supplier Bolt Works; Product [BOLT-M8] Hex bolt M8; grouped by Supplier; sorted by Number (A–Z)"
+                        .to_owned()
                 )
             ),
             ("Rows".to_owned(), None, Some("30".to_owned())),
@@ -752,7 +753,7 @@ async fn describe_names_each_sort_and_grouping(_app: Application) -> laravel::Re
             }))
         )
         .await?,
-        "Search \"PO26\"; State Approved; Supplier Acme Supply; Product Hex bolt M8; To approve; grouped by State; \
+        "Search \"PO26\"; State Approved; Supplier Acme Supply; Product [BOLT-M8] Hex bolt M8; To approve; grouped by State; \
          sorted by Total (high–low)"
     );
 

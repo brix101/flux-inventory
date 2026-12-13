@@ -1,6 +1,7 @@
 import { ListFilterIcon, SearchIcon, XIcon } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
+import { RecordPicker, type RecordOption } from '@/components/fields/record-picker';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Field, FieldLabel } from '@/components/ui/field';
@@ -8,6 +9,14 @@ import { Input } from '@/components/ui/input';
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group';
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import {
+    chipValue,
+    clearFilter,
+    filterKeys,
+    isFilterActive,
+    isFilterOffered,
+    queryText as text,
+} from '@/lib/list-filters';
 import { isDifferentSearch } from '@/lib/list-query';
 import type { FilterDefinition, FilterOption, ListQuery } from '@/types/list';
 
@@ -26,15 +35,15 @@ const SEARCH_DELAY_MS = 300;
 
 /** Debounced search, filter chips with ×, "+ Filter" for the filters not in use yet, and an optional "Group by" select. */
 export function ListToolbar({ query, onChange, filters, searchPlaceholder, groupBy }: Props) {
-    const active = filters.filter((filter) => isActive(filter, query));
-    const available = filters.filter((filter) => !isActive(filter, query));
+    const active = filters.filter((filter) => isFilterActive(filter, query));
+    const available = filters.filter((filter) => !isFilterActive(filter, query) && isFilterOffered(filter));
     const hasSearch = searchPlaceholder !== undefined;
     const anything = active.length > 0 || (hasSearch && text(query.search) !== '');
 
     const clearAll = () =>
         onChange(
             Object.fromEntries(
-                [...(hasSearch ? ['search'] : []), ...filters.flatMap(keysOf)].map((key) => [key, null]),
+                [...(hasSearch ? ['search'] : []), ...filters.flatMap(filterKeys)].map((key) => [key, null]),
             ),
         );
 
@@ -53,7 +62,7 @@ export function ListToolbar({ query, onChange, filters, searchPlaceholder, group
                         variant="ghost"
                         size="icon-xs"
                         aria-label={`Remove filter ${filter.label}`}
-                        onClick={() => onChange(Object.fromEntries(keysOf(filter).map((key) => [key, null])))}
+                        onClick={() => onChange(clearFilter(filter))}
                     >
                         <XIcon />
                     </Button>
@@ -148,6 +157,7 @@ function AddFilter({ filters, onChange }: { filters: FilterDefinition[]; onChang
     const [value, setValue] = useState('');
     const [from, setFrom] = useState('');
     const [to, setTo] = useState('');
+    const [record, setRecord] = useState<RecordOption | null>(null);
     const filter = filters.find((item) => item.key === key) ?? filters[0];
 
     const reset = (next: string) => {
@@ -155,17 +165,25 @@ function AddFilter({ filters, onChange }: { filters: FilterDefinition[]; onChang
         setValue('');
         setFrom('');
         setTo('');
+        setRecord(null);
     };
 
     const apply = (event: React.FormEvent) => {
         event.preventDefault();
         if (!filter) return;
-        onChange(filter.type === 'select' ? { [filter.key]: value } : { [filter.fromKey]: from, [filter.toKey]: to });
+        if (filter.type === 'select') onChange({ [filter.key]: value });
+        else if (filter.type === 'record') onChange({ [filter.key]: record === null ? null : String(record.value) });
+        else onChange({ [filter.fromKey]: from, [filter.toKey]: to });
         setOpen(false);
         reset(filters[0]?.key ?? '');
     };
 
-    const ready = filter?.type === 'select' ? value !== '' : from !== '' || to !== '';
+    const ready =
+        filter?.type === 'select'
+            ? value !== ''
+            : filter?.type === 'record'
+              ? record !== null
+              : from !== '' || to !== '';
 
     return (
         <Popover open={open} onOpenChange={setOpen}>
@@ -206,6 +224,18 @@ function AddFilter({ filters, onChange }: { filters: FilterDefinition[]; onChang
                             </NativeSelect>
                         </Field>
                     )}
+                    {filter?.type === 'record' && filter.searchUrl && (
+                        <Field>
+                            <FieldLabel htmlFor="list-filter-record">{filter.label}</FieldLabel>
+                            <RecordPicker
+                                id="list-filter-record"
+                                searchUrl={filter.searchUrl}
+                                value={record?.value ?? null}
+                                selectedOption={record}
+                                onChange={(_, option) => setRecord(option)}
+                            />
+                        </Field>
+                    )}
                     {filter?.type === 'date-range' && (
                         <div className="grid grid-cols-2 gap-2">
                             <Field>
@@ -237,27 +267,4 @@ function AddFilter({ filters, onChange }: { filters: FilterDefinition[]; onChang
             </PopoverContent>
         </Popover>
     );
-}
-
-function text(value: ListQuery[string]): string {
-    return value === null || value === undefined ? '' : String(value);
-}
-
-function keysOf(filter: FilterDefinition): string[] {
-    return filter.type === 'select' ? [filter.key] : [filter.fromKey, filter.toKey];
-}
-
-function isActive(filter: FilterDefinition, query: ListQuery): boolean {
-    return keysOf(filter).some((key) => text(query[key]) !== '');
-}
-
-function chipValue(filter: FilterDefinition, query: ListQuery): string {
-    if (filter.type === 'select') {
-        const value = text(query[filter.key]);
-        return filter.options.find((option) => option.value === value)?.label ?? value;
-    }
-    const from = text(query[filter.fromKey]);
-    const to = text(query[filter.toKey]);
-    if (from && to) return `${from} – ${to}`;
-    return from ? `from ${from}` : `until ${to}`;
 }
