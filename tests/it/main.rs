@@ -74,6 +74,7 @@ mod pricelists;
 mod pricelists_core;
 mod pricelists_core_edges;
 mod pricing;
+mod pricing_edges;
 mod product_duplicates;
 mod product_duplicates_edges;
 mod product_filter;

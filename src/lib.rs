@@ -19,6 +19,7 @@ pub mod money;
 pub mod notes;
 pub mod notifications;
 pub mod numbering;
+pub mod pricing;
 pub mod purchase_order_list;
 pub mod purchasing;
 pub mod receipt_list;
