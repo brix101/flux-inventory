@@ -145,6 +145,55 @@ impl Target {
         laravel::abort_unless(self.can_view(user, company).await?, 403)
     }
 
+    /// Whether `user` may attach files to the record in `company`, and remove them (decided
+    /// 2026-12-12): someone who may view it ([`Target::can_view`]) and holds its edit permission:
+    /// a product `products:edit`, a contact the edit permission of a role it has
+    /// (`customers:edit`, `suppliers:edit`), a purchase order in its own company
+    /// `purchase-orders:edit`, in any state. Super admins may.
+    pub async fn can_attach(&self, user: &User, company: &Company) -> laravel::Result<bool> {
+        if !self.belongs_in(company) {
+            return Ok(false);
+        }
+        if user.is_super_admin {
+            return Ok(true);
+        }
+        if !self.can_view(user, company).await? {
+            return Ok(false);
+        }
+        let grants = access::grants(company.id, user.id).await?;
+        Ok(self.attachable_with(|permission| grants.allows(permission)))
+    }
+
+    /// [`Target::can_attach`] from the permissions in the database now ([`access::fresh_grants`]):
+    /// for a re-check under a lock (Remove), where access may have changed since the request
+    /// first read it.
+    pub async fn can_attach_fresh(&self, user: &User, company: &Company) -> laravel::Result<bool> {
+        if !self.can_view_fresh(user, company).await? {
+            return Ok(false);
+        }
+        if user.is_super_admin {
+            return Ok(true);
+        }
+        let grants = access::fresh_grants(company.id, user.id).await?;
+        Ok(self.attachable_with(|permission| grants.allows(permission)))
+    }
+
+    /// Refuses a user who may not attach files to the record in `company`: 404 for another
+    /// company's document, 403 otherwise.
+    pub async fn ensure_can_attach(&self, user: &User, company: &Company) -> laravel::Result<()> {
+        laravel::abort_unless(self.belongs_in(company), 404)?;
+        laravel::abort_unless(self.can_attach(user, company).await?, 403)
+    }
+
+    /// The edit permission [`Target::can_attach`] asks of someone who may view the record.
+    fn attachable_with(&self, allows: impl Fn(Permission) -> bool) -> bool {
+        match self {
+            Target::Product(_) => allows(Permission::ProductsEdit),
+            Target::Partner(partner) => partner.roles().into_iter().any(|role| allows(role.edit_permission())),
+            Target::PurchaseOrder(_) => allows(Permission::PurchaseOrdersEdit),
+        }
+    }
+
     /// [`Target::can_view`] for someone holding these permissions.
     fn viewable_with(&self, allows: impl Fn(Permission) -> bool) -> bool {
         match self {

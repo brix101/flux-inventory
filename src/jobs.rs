@@ -8,7 +8,7 @@ use laravel::stream::TryStreamExt;
 
 use crate::audit::{self, Audited};
 use crate::images;
-use crate::models::{ImageSize, Product};
+use crate::models::{Attachment, AttachmentKind, AttachmentStatus, ImageSize, Product};
 
 const IMAGE_FAILED: &str = "product.image_failed";
 
@@ -207,4 +207,102 @@ async fn delete_images_folder_if_empty(product_id: i64) -> laravel::Result<()> {
         Ok(())
     })
     .await
+}
+
+/// Writes an image attachment's 256 px preview and 1600 px view as WebP, then marks it ready. The
+/// original is kept ("Download original"). A PDF, a ready attachment, and a removed or deleted one
+/// are left as they are, so running it again does nothing. An image removed before its job runs
+/// stays "processing" (accepted: it shows as removed, and only a super admin can still open its
+/// original). One deleted for good while its versions were being written loses its whole folder
+/// again after commit, so nothing it wrote stays behind.
+///
+/// Status updates touch an untracked model, so they write no history.
+#[derive(Queueable)]
+pub struct OptimizeAttachmentImage {
+    pub attachment_id: i64,
+}
+
+#[job(
+    name = "attachments.optimize_image",
+    tries = 3,
+    backoff = [10.seconds(), 1.minutes()],
+    timeout = 2.minutes(),
+)]
+impl OptimizeAttachmentImage {
+    async fn handle(self) -> laravel::Result<()> {
+        optimize_attachment(self.attachment_id).await
+    }
+
+    /// Out of tries: "Preview unavailable", while the original still downloads.
+    async fn failed(self, _error: &laravel::Error) -> laravel::Result<()> {
+        self.mark_failed().await
+    }
+}
+
+impl OptimizeAttachmentImage {
+    /// What `failed` runs, and what an upload runs when the job couldn't be dispatched: an image
+    /// still processing shows "Preview unavailable"; one that became ready in the meantime stays
+    /// ready.
+    pub async fn mark_failed(&self) -> laravel::Result<()> {
+        audit::transaction(async || {
+            if let Some(mut attachment) = Attachment::locked(self.attachment_id).await?
+                && attachment.status == AttachmentStatus::Processing
+            {
+                update!(attachment {
+                    status: AttachmentStatus::Failed
+                })
+                .await?;
+            }
+            Ok(())
+        })
+        .await
+    }
+}
+
+/// The work of [`OptimizeAttachmentImage`], also run directly by the dev seeder. Fails when the
+/// original is missing or can't be read, so the job retries and then marks it failed.
+pub async fn optimize_attachment(attachment_id: i64) -> laravel::Result<()> {
+    let Some(attachment) = Attachment::find(attachment_id).await? else {
+        return Ok(());
+    };
+    if !needs_versions(&attachment) {
+        return Ok(());
+    }
+
+    let sizes = [Attachment::PREVIEW_SIZE, Attachment::VIEW_SIZE];
+    images::optimize(&attachment.original_path(), &attachment.folder_path(), &sizes).await?;
+
+    audit::transaction(async || {
+        let Some(mut attachment) = Attachment::locked(attachment_id).await? else {
+            return Ok(());
+        };
+        if attachment.is_deleted() {
+            // Delete for good ran while the versions were written: they must not stay behind.
+            let folder = attachment.folder_path();
+            db::after_commit(async move || {
+                if let Err(error) = storage::delete_directory(&folder).await {
+                    tracing::warn!(%error, %folder, "Couldn't delete a deleted attachment's folder");
+                }
+                Ok(())
+            })
+            .await?;
+            return Ok(());
+        }
+        if attachment.status != AttachmentStatus::Ready {
+            update!(attachment {
+                status: AttachmentStatus::Ready
+            })
+            .await?;
+        }
+        Ok(())
+    })
+    .await
+}
+
+/// An image whose versions are still to be written, and that is still shown.
+fn needs_versions(attachment: &Attachment) -> bool {
+    attachment.kind == AttachmentKind::Image
+        && attachment.status != AttachmentStatus::Ready
+        && !attachment.is_removed()
+        && !attachment.is_deleted()
 }

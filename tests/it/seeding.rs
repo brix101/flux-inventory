@@ -661,8 +661,20 @@ async fn the_dev_seeder_adds_notes_and_anas_notification(app: Application) -> la
         .assert_ok()
         .assert_inertia();
     let page = page.load_deferred_props().await;
-    let shown = page.prop("notes").and_then(Value::as_array).map_or(0, Vec::len);
-    assert_eq!(shown, 2);
+    // Dana's and Carl's notes, and Dana's shelf photo (Sprint 16), newest first.
+    let shown = page
+        .prop("notes")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    assert_eq!(shown.len(), 3);
+    assert_eq!(shown[0]["attachments"][0]["name"], "shelf-count.jpg");
+    assert_eq!(shown[0]["attachments"][0]["kind"], "image");
+    assert!(
+        shown[1..]
+            .iter()
+            .all(|note| note["attachments"] == Value::Array(vec![]))
+    );
 
     Ok(())
 }

@@ -20,7 +20,7 @@ use crate::money::round_half_up;
 use crate::purchasing;
 use crate::records::{RecordType, Target};
 use crate::stock::{self, NewMove};
-use crate::{audit, images, notes, notifications, numbering};
+use crate::{attachments, audit, images, notes, notifications, numbering};
 
 #[seeder(default, without_events)]
 pub async fn database() -> laravel::Result<()> {
@@ -110,6 +110,7 @@ pub async fn database() -> laravel::Result<()> {
     // developer's machine or the test suite.
     if matches!(laravel::config().app.env, Environment::Local | Environment::Testing) {
         product_images().await?;
+        attachments(&alpha, &dana).await?;
     }
 
     Ok(())
@@ -976,6 +977,95 @@ async fn product_images() -> laravel::Result<()> {
         .await?;
     }
     Ok(())
+}
+
+/// A photo and a small PDF on notes of Alpha's products by dana (who edits products there), through
+/// the attachments engine, the photo optimized right away as an upload's job would. Every
+/// company's attachment folder goes first, so reseeding leaves no orphans.
+async fn attachments(alpha: &Company, dana: &User) -> laravel::Result<()> {
+    let companies: Vec<String> = storage::directories("companies")?.try_collect().await?;
+    for company in companies {
+        storage::delete_directory(&format!("{company}/attachments")).await?;
+    }
+    let named = async |name: &str| -> laravel::Result<Target> {
+        Ok(Target::Product(
+            Product::query().filter(Product::name.eq(name)).first_or_fail().await?,
+        ))
+    };
+    let bolt = named("Hex bolt M8").await?;
+    let nut = named("Hex nut M8").await?;
+
+    let photo = task::spawn_blocking(shelf_photo).await?;
+    attachments::store_generated(
+        dana,
+        alpha,
+        &bolt,
+        "Photo of the shelf after the count.",
+        vec![("shelf-count.jpg".to_owned(), photo)],
+    )
+    .await?;
+    attachments::store_generated(
+        dana,
+        alpha,
+        &nut,
+        "",
+        vec![("hex-nut-m8-spec-sheet.pdf".to_owned(), spec_sheet())],
+    )
+    .await?;
+    Ok(())
+}
+
+/// An 800×600 JPEG: a shelf-like pattern of boxes over a gradient.
+fn shelf_photo() -> Vec<u8> {
+    const WIDTH: u32 = 800;
+    const HEIGHT: u32 = 600;
+    let image = RgbImage::from_fn(WIDTH, HEIGHT, |x, y| {
+        if y % 150 < 8 {
+            return Rgb([90, 70, 50]);
+        }
+        if (x / 100 + y / 150) % 2 == 0 && x % 100 > 10 && y % 150 > 30 {
+            return Rgb([196, 160, 110]);
+        }
+        let t = (y * 255 / HEIGHT) as u8;
+        Rgb([220 - t / 4, 225 - t / 4, 230 - t / 5])
+    });
+    let mut bytes = Cursor::new(Vec::new());
+    DynamicImage::ImageRgb8(image)
+        .write_to(&mut bytes, ImageFormat::Jpeg)
+        .expect("a generated JPEG");
+    bytes.into_inner()
+}
+
+/// A one-page PDF with one line of text, with a correct cross-reference table so viewers open it
+/// without repairing it.
+fn spec_sheet() -> Vec<u8> {
+    let text = "BT /F1 18 Tf 72 720 Td (Hex nut M8 - spec sheet) Tj ET";
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R \
+         /Resources << /Font << /F1 5 0 R >> >> >>"
+            .to_owned(),
+        format!("<< /Length {} >>\nstream\n{text}\nendstream", text.len()),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_owned(),
+    ];
+    let mut pdf = b"%PDF-1.4\n".to_vec();
+    let mut offsets = Vec::with_capacity(objects.len());
+    for (index, object) in objects.iter().enumerate() {
+        offsets.push(pdf.len());
+        pdf.extend_from_slice(format!("{} 0 obj\n{object}\nendobj\n", index + 1).as_bytes());
+    }
+    let xref = pdf.len();
+    let mut table = format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1);
+    for offset in offsets {
+        table.push_str(&format!("{offset:010} 00000 n \n"));
+    }
+    table.push_str(&format!(
+        "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+        objects.len() + 1
+    ));
+    pdf.extend_from_slice(table.as_bytes());
+    pdf
 }
 
 /// A 512 px PNG (the largest size, so only the small one is resized): a two-colour gradient with a disc, its colours picked from `seed`.

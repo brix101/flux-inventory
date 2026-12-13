@@ -28,7 +28,7 @@ function change(id: number, createdAt: string): HistoryEntry {
 }
 
 function note(id: number, createdAt: string): Note {
-    return { id, kind: 'note', body: 'Look', mentions: [], userName: 'Dana Lim', createdAt };
+    return { id, kind: 'note', body: 'Look', mentions: [], userName: 'Dana Lim', createdAt, attachments: [] };
 }
 
 /** Invisible characters by code point, so a formatter can't turn them into raw text. */

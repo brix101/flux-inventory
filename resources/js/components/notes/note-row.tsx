@@ -1,6 +1,7 @@
 import { MessageSquareIcon, UserCheckIcon } from 'lucide-react';
 import { memo } from 'react';
 
+import { AttachmentList } from '@/components/notes/attachment-list';
 import { NoteText } from '@/components/notes/note-text';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { formatDateTime, initials, timeAgo } from '@/lib/history';
@@ -8,7 +9,7 @@ import type { Note } from '@/types/notes';
 
 /**
  * A note in a record's timeline: who wrote it, when, and its text. A check request reads "Ana
- * asked Ben to check" with its message, if any.
+ * asked Ben to check" with its message, if any. Files posted with it show under the text.
  */
 export const NoteRow = memo(function NoteRow({ note, timeZone }: { note: Note; timeZone: string }) {
     const asked = note.kind === 'check_request' ? note.mentions[0] : undefined;
@@ -34,6 +35,9 @@ export const NoteRow = memo(function NoteRow({ note, timeZone }: { note: Note; t
                     <div className="rounded-lg bg-muted px-3 py-2">
                         <NoteText body={note.body} mentions={note.mentions} />
                     </div>
+                )}
+                {(note.attachments ?? []).length > 0 && (
+                    <AttachmentList attachments={note.attachments} timeZone={timeZone} />
                 )}
             </div>
         </div>

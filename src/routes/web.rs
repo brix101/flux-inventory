@@ -1,9 +1,10 @@
 use laravel::auth::{Authenticate, RedirectIfAuthenticated};
-use laravel::http::middleware::{PreventRequestForgery, Throttle, ValidateSignature};
+use laravel::http::middleware::{LimitUploads, PreventRequestForgery, Throttle, ValidateSignature};
 use laravel::prelude::*;
 
 use crate::http::handlers::approvers;
 use crate::http::handlers::supplier_prices;
+use crate::http::handlers::{attachment_files, attachment_removals, attachment_versions, attachments};
 use crate::http::handlers::{
     categories, check_requests, dashboard, home, invitation_logins, invitations, location_archives, locations, notes,
     partner_archives, partner_company_archives, partner_exports, partner_searches, partner_settings, partners,
@@ -119,6 +120,22 @@ pub fn routes(route: &mut Router) {
                 route
                     .get("/approvers", approvers::index)
                     .middleware(Throttle::per_minute(60).bucket("approvers"));
+
+                // Attachments name their record by type and id like notes; `{attachment}` binds
+                // through `Company::attachments`. Up to 10 files of 10 MB with a note.
+                // Someone who may attach to nothing here is refused before the body is read.
+                route.post("/attachments", attachments::store).middleware((
+                    attachments::ensure_can_attach_here,
+                    LimitUploads::megabytes(105),
+                    Throttle::per_minute(10).bucket("attachments"),
+                ));
+                route.get("/attachments/{attachment}/{version}", attachment_versions::show);
+                route
+                    .post("/attachments/{attachment}/removal", attachment_removals::store)
+                    .middleware(Throttle::per_minute(30).bucket("attachment-removals"));
+                route
+                    .delete("/attachments/{attachment}/file", attachment_files::destroy)
+                    .middleware(Throttle::per_minute(30).bucket("attachment-files"));
 
                 route.get("/notifications", notifications::index);
                 route

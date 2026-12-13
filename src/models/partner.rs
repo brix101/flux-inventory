@@ -64,6 +64,14 @@ impl PartnerRole {
         }
     }
 
+    /// The permission to edit a contact with this role here: what attaching files to it needs.
+    pub fn edit_permission(self) -> Permission {
+        match self {
+            PartnerRole::Customer => Permission::CustomersEdit,
+            PartnerRole::Supplier => Permission::SuppliersEdit,
+        }
+    }
+
     /// The permission to give a contact this role, and to take it away.
     pub fn create_permission(self) -> Permission {
         match self {

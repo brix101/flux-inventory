@@ -1,4 +1,4 @@
-//! The image optimizer every upload goes through (product images now, attachments in Sprint 15):
+//! The image optimizer every upload goes through (product images, and attachments from Sprint 16):
 //! it turns a stored image into lossy WebP versions that fit inside the sizes it's given. Each use
 //! runs it from its own queued job, off the request threads.
 
@@ -8,6 +8,10 @@ use std::path::PathBuf;
 use image::imageops::FilterType;
 use image::metadata::Orientation;
 use image::{DynamicImage, ImageDecoder, ImageReader, Limits};
+use img_parts::jpeg::{Jpeg, JpegSegment, markers};
+use img_parts::png::Png;
+use img_parts::webp::{self as riff_webp, WebP};
+use img_parts::{Bytes, ImageEXIF};
 use laravel::{storage, task};
 
 /// The longest side an upload may have, in pixels.
@@ -19,6 +23,10 @@ pub const MAX_PIXELS: u64 = 40_000_000;
 /// The most memory one decode may take. A flat-colour PNG of a few megabytes can claim more pixels
 /// than this holds; it fails instead of taking the worker's memory.
 const MAX_DECODE_BYTES: u64 = 256 << 20;
+
+/// The largest stored upload [`optimize`] reads: attachments may be 10 MiB, and `storage::get`
+/// alone stops at 8 MiB.
+pub const MAX_SOURCE_BYTES: u64 = 11 << 20;
 
 /// libwebp's quality, 0 to 100: small files that still look like the photo.
 const WEBP_QUALITY: f32 = 80.0;
@@ -32,11 +40,158 @@ pub async fn dimensions(path: PathBuf) -> laravel::Result<(u32, u32)> {
     .await?
 }
 
+/// Why an upload can't go through the optimizer, read from its header only, so a huge image is
+/// refused before anything decodes it: unreadable, more than [`MAX_SIDE`] on a side, or more than
+/// [`MAX_PIXELS`]. Product images and attachments give the same messages.
+pub async fn check_size(path: PathBuf) -> Result<(), String> {
+    let Ok((width, height)) = dimensions(path).await else {
+        return Err("This image can't be read. Try a JPEG, PNG or WebP file.".to_owned());
+    };
+    if width > MAX_SIDE || height > MAX_SIDE {
+        return Err(format!(
+            "An image may be at most {} pixels on each side.",
+            thousands(u64::from(MAX_SIDE))
+        ));
+    }
+    if u64::from(width) * u64::from(height) > MAX_PIXELS {
+        return Err(format!(
+            "An image may be at most {} megapixels.",
+            MAX_PIXELS / 1_000_000
+        ));
+    }
+    Ok(())
+}
+
+/// `10000` as "10,000".
+fn thousands(number: u64) -> String {
+    let digits = number.to_string();
+    let mut grouped = String::with_capacity(digits.len() + digits.len() / 3);
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            grouped.push(',');
+        }
+        grouped.push(digit);
+    }
+    grouped
+}
+
+/// The image without its metadata (EXIF with GPS and camera serials, XMP, comments, text), its
+/// pixels untouched: what an attachment keeps as its original. `content_type` is one of
+/// `image/jpeg`, `image/png` or `image/webp`; anything else comes back as it is (a PDF).
+///
+/// - JPEG: keeps only the segments needed to show it the same (JFIF, the ICC colour profile,
+///   Adobe's colour transform), plus a new EXIF holding only the orientation, so a camera photo
+///   still opens upright. Anything after the main image's end marker (MPF's extra images, which
+///   carry their own EXIF, or text glued on) is cut.
+/// - PNG: drops `eXIf`, `tEXt`, `iTXt` and `zTXt` chunks, and anything after `IEND`.
+/// - WebP: drops `EXIF` and `XMP ` chunks, and their flags in `VP8X`.
+///
+/// Fails when the container can't be parsed.
+pub async fn without_metadata(content_type: &str, bytes: Vec<u8>) -> laravel::Result<Vec<u8>> {
+    let strip: fn(Bytes) -> img_parts::Result<Bytes> = match content_type {
+        "image/jpeg" => jpeg_without_metadata,
+        "image/png" => png_without_metadata,
+        "image/webp" => webp_without_metadata,
+        _ => return Ok(bytes),
+    };
+    task::spawn_blocking(move || {
+        strip(Bytes::from(bytes))
+            .map(Vec::from)
+            .map_err(|error| laravel::Error::msg(format!("The image's metadata can't be read: {error}")))
+    })
+    .await?
+}
+
+fn jpeg_without_metadata(bytes: Bytes) -> img_parts::Result<Bytes> {
+    let main_image = bytes.slice(..main_jpeg_len(&bytes).unwrap_or(bytes.len()));
+    let mut jpeg = Jpeg::from_bytes(main_image)?;
+    let orientation = jpeg
+        .exif()
+        .and_then(|exif| Orientation::from_exif_chunk(&exif))
+        .filter(|orientation| *orientation != Orientation::NoTransforms);
+    jpeg.segments_mut().retain(shows_the_picture);
+    if let Some(orientation) = orientation {
+        jpeg.set_exif(Some(orientation_exif(orientation)));
+    }
+    Ok(jpeg.encoder().bytes())
+}
+
+/// Whether a JPEG segment is needed to show the picture as it was: every segment but the
+/// application ones (APP0–APP15) and comments, except JFIF, the ICC profile and Adobe's colour
+/// transform (without which CMYK photos change colour).
+fn shows_the_picture(segment: &JpegSegment) -> bool {
+    let contents = segment.contents();
+    match segment.marker() {
+        markers::APP0 => contents.starts_with(b"JFIF\0"),
+        markers::APP2 => contents.starts_with(b"ICC_PROFILE\0"),
+        markers::APP14 => contents.starts_with(b"Adobe"),
+        markers::APP1..=markers::APP15 | markers::COM => false,
+        _ => true,
+    }
+}
+
+/// The length of a JPEG up to and with the main image's end marker (EOI), or `None` when it has
+/// none (a cut-off file). Walks the markers: segments are skipped by their length, scan data byte
+/// by byte, where a 0xFF is always followed by 0x00 (stuffing), a restart marker or a real marker.
+fn main_jpeg_len(bytes: &[u8]) -> Option<usize> {
+    let mut at = 2;
+    while at + 1 < bytes.len() {
+        if bytes[at] != 0xff {
+            at += 1;
+            continue;
+        }
+        match bytes[at + 1] {
+            markers::EOI => return Some(at + 2),
+            // Fill bytes, stuffing, a restart or TEM carry no length.
+            0xff => at += 1,
+            0x00 | 0x01 | markers::RST0..=markers::RST7 => at += 2,
+            _ => {
+                let length = bytes.get(at + 2..at + 4)?;
+                at += 2 + usize::from(u16::from_be_bytes([length[0], length[1]]));
+            }
+        }
+    }
+    None
+}
+
+/// A minimal EXIF block (little-endian TIFF) holding one tag: the orientation.
+fn orientation_exif(orientation: Orientation) -> Bytes {
+    let mut tiff = Vec::with_capacity(26);
+    tiff.extend_from_slice(b"II*\0");
+    tiff.extend_from_slice(&8u32.to_le_bytes());
+    tiff.extend_from_slice(&1u16.to_le_bytes());
+    // Tag 0x0112 (Orientation), type SHORT, one value, held in the entry.
+    tiff.extend_from_slice(&0x0112u16.to_le_bytes());
+    tiff.extend_from_slice(&3u16.to_le_bytes());
+    tiff.extend_from_slice(&1u32.to_le_bytes());
+    tiff.extend_from_slice(&u16::from(orientation.to_exif()).to_le_bytes());
+    tiff.extend_from_slice(&[0, 0]);
+    // No next IFD.
+    tiff.extend_from_slice(&0u32.to_le_bytes());
+    Bytes::from(tiff)
+}
+
+fn png_without_metadata(bytes: Bytes) -> img_parts::Result<Bytes> {
+    let mut png = Png::from_bytes(bytes)?;
+    for kind in [*b"eXIf", *b"tEXt", *b"iTXt", *b"zTXt"] {
+        png.remove_chunks_by_type(kind);
+    }
+    Ok(png.encoder().bytes())
+}
+
+fn webp_without_metadata(bytes: Bytes) -> img_parts::Result<Bytes> {
+    let mut webp = WebP::from_bytes(bytes)?;
+    webp.remove_chunks_by_id(riff_webp::CHUNK_XMP);
+    // Also clears the EXIF and XMP flags in `VP8X`.
+    webp.set_exif(None);
+    Ok(webp.encoder().bytes())
+}
+
 /// Reads the image at `source` on the default disk and writes `{size}.webp` into `dest_dir` for
 /// each size: the whole picture fitted inside a size×size box, never enlarged, turned the way the
 /// photo's orientation says. Re-encoding from pixels drops metadata such as GPS.
 pub async fn optimize(source: &str, dest_dir: &str, sizes: &[u32]) -> laravel::Result<()> {
-    let bytes = storage::get(source).await?;
+    let bytes = storage::get_with_limit(source, MAX_SOURCE_BYTES).await?;
     let sizes = sizes.to_vec();
     let encoded = task::spawn_blocking(move || -> laravel::Result<Vec<(u32, Vec<u8>)>> {
         let (image, orientation) = decode(&bytes)?;

@@ -1,4 +1,8 @@
 pub mod approvers;
+pub mod attachment_files;
+pub mod attachment_removals;
+pub mod attachment_versions;
+pub mod attachments;
 pub mod categories;
 pub mod check_requests;
 pub mod dashboard;

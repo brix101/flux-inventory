@@ -20,7 +20,7 @@ use crate::list::{self, page_size, search_term};
 use crate::models::{Company, CompanyName, CompanyPartner, CompanyPolicy, Partner, PartnerRole, User, ViewableRoles};
 use crate::notes;
 use crate::purchasing;
-use crate::records::RecordType;
+use crate::records::{RecordType, Target};
 use crate::unique::explain_unique_violation;
 
 #[laravel::input]
@@ -512,6 +512,8 @@ pub async fn edit(
     let notes = async move || notes::for_record(company_id, RecordType::Partner, partner_id).await;
     // The arrows skip contacts the user may not see, as the list does.
     let viewable = ViewableRoles::load(&user, &company).await?;
+    // The note box's paperclip.
+    let can_attach = Target::Partner(partner.clone()).can_attach(&user, &company).await?;
     let list_company = company.clone();
     let neighbours = async move || -> laravel::Result<Option<list::Neighbours>> {
         let ids: Vec<i64> = query(&list_company, &filters, viewable)
@@ -530,6 +532,7 @@ pub async fn edit(
             "partner" => Some(PartnerDetail::load(&partner, &company).await?),
             "settings" => Some(PartnerSettings::new(settings, &partner)),
             "can" => abilities(&user, &company, Some(&partner)).await?,
+            "canAttach" => can_attach,
             "company" => company,
         },
     ))

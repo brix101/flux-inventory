@@ -8,6 +8,8 @@ export const eventLabels: Record<string, string> = {
     created: 'Created',
     updated: 'Changed',
     deleted: 'Deleted',
+    'attachment.deleted': 'Attachment deleted for good',
+    'attachment.removed': 'Attachment removed',
     'data.exported': 'List exported',
     'group.changed': 'Group changed',
     'invitation.accepted': 'Invitation accepted',
@@ -44,6 +46,7 @@ export const eventLabels: Record<string, string> = {
 
 /** Labels for the audit log's record filter; the keys match `audit::RECORD_TYPES`. */
 export const recordLabels: Record<string, string> = {
+    attachment: 'Attachment',
     category: 'Category',
     company: 'Company',
     group: 'Group',
@@ -120,6 +123,10 @@ export function describe(entry: HistoryEntry, showRecord = true): string {
             return `adjusted stock${showRecord ? ` of ${entry.recordLabel}` : ''}`;
         case 'stock.transferred':
             return `transferred stock${showRecord ? ` of ${entry.recordLabel}` : ''}`;
+        case 'attachment.removed':
+            return `removed the attachment ${entry.recordLabel}`;
+        case 'attachment.deleted':
+            return `deleted the attachment ${entry.recordLabel} for good`;
         case 'data.exported':
             return `exported a list${showRecord ? ` from ${entry.recordLabel}` : ''}`;
         default:

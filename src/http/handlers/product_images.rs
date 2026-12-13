@@ -90,14 +90,8 @@ pub async fn store(
 ) -> laravel::Result<Redirect> {
     user.authorize(CompanyPolicy::allows, (&company, &Permission::CatalogEdit))
         .await?;
-    let Ok((width, height)) = images::dimensions(form.image.path().to_path_buf()).await else {
-        invalid!(image => "This image can't be read. Try a JPEG, PNG or WebP file.");
-    };
-    if width > images::MAX_SIDE || height > images::MAX_SIDE {
-        invalid!(image => "The image may be at most 10,000 pixels on each side.");
-    }
-    if u64::from(width) * u64::from(height) > images::MAX_PIXELS {
-        invalid!(image => "The image may be at most 40 megapixels.");
+    if let Err(message) = images::check_size(form.image.path().to_path_buf()).await {
+        invalid!(image => message);
     }
 
     let version = str::uuid().to_string();

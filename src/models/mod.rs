@@ -1,4 +1,5 @@
 mod approval;
+mod attachment;
 mod audit_log;
 mod category;
 mod company;
@@ -16,6 +17,7 @@ mod unit;
 mod user;
 
 pub use approval::{Approval, ApprovalReason, ApprovalState};
+pub use attachment::{Attachment, AttachmentFactory, AttachmentKind, AttachmentStatus, AttachmentVersion};
 pub use audit_log::AuditLog;
 pub use category::{Category, CategoryFactory};
 pub use company::{Company, CompanyFactory, CompanyName, CompanyPolicy, CompanyUser};

@@ -10,6 +10,7 @@ use laravel::time::Timestamp;
 use laravel::validation::invalid;
 use serde::Serialize;
 
+use crate::attachments::{self, AttachmentEntry};
 use crate::audit;
 use crate::models::{Company, Mention, Note, NoteKind, NotificationData, NotificationKind, User};
 use crate::notifications;
@@ -35,10 +36,41 @@ pub async fn post(
     body: &str,
     mention_ids: &[i64],
 ) -> laravel::Result<Note> {
+    let draft = prepare(author, company, target, body, mention_ids, Text::Required).await?;
+    audit::transaction(async || publish(author, company, target, &draft).await).await
+}
+
+/// Whether a note needs text: a note with files (Sprint 16) may have none.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Text {
+    Required,
+    Optional,
+}
+
+/// A note checked by [`prepare`], ready for [`publish`].
+pub struct Draft {
+    /// Trimmed; empty only for a note with [`Text::Optional`] text.
+    pub body: String,
+    pub mentions: Vec<Mention>,
+    /// What a mention's notification quotes: [`excerpt`] of the body. A note without text sets
+    /// its own (its file names).
+    pub excerpt: String,
+}
+
+/// The checks of [`post`], without saving: 403 for an author who may not view the record, then
+/// the text (`body`) and who it mentions (`mentions`) as validation errors.
+pub async fn prepare(
+    author: &User,
+    company: &Company,
+    target: &Target,
+    body: &str,
+    mention_ids: &[i64],
+    text: Text,
+) -> laravel::Result<Draft> {
     target.ensure_can_view(author, company).await?;
 
-    let body = body.trim();
-    if is_blank(body) {
+    let body = if is_blank(body) { "" } else { body.trim() };
+    if body.is_empty() && text == Text::Required {
         invalid!(body => "Write a note.");
     }
     if let Some(refusal) = refused_character(body) {
@@ -72,27 +104,33 @@ pub async fn post(
         });
     }
 
-    let excerpt = excerpt(body);
-    audit::transaction(async || {
-        let note = write(author, company, target, NoteKind::Note, body, &mentions).await?;
-        for mention in mentions.iter().filter(|mention| mention.id != author.id) {
-            let data = NotificationData {
-                excerpt: Some(excerpt.clone()),
-                ..NotificationData::default()
-            };
-            notifications::send(
-                Some(author),
-                mention.id,
-                company,
-                NotificationKind::Mentioned,
-                target,
-                data,
-            )
-            .await?;
-        }
-        Ok(note)
+    Ok(Draft {
+        excerpt: excerpt(body),
+        body: body.to_owned(),
+        mentions,
     })
-    .await
+}
+
+/// Writes a [`prepare`]d note and notifies each person it mentions, except the author. Call it
+/// inside the save's `audit::transaction`.
+pub async fn publish(author: &User, company: &Company, target: &Target, draft: &Draft) -> laravel::Result<Note> {
+    let note = write(author, company, target, NoteKind::Note, &draft.body, &draft.mentions).await?;
+    for mention in draft.mentions.iter().filter(|mention| mention.id != author.id) {
+        let data = NotificationData {
+            excerpt: Some(draft.excerpt.clone()),
+            ..NotificationData::default()
+        };
+        notifications::send(
+            Some(author),
+            mention.id,
+            company,
+            NotificationKind::Mentioned,
+            target,
+            data,
+        )
+        .await?;
+    }
+    Ok(note)
 }
 
 /// Ask to check: a `check_request` note naming `person_id` ("Ana asked Ben to check: …") and
@@ -243,6 +281,8 @@ pub struct NoteEntry {
     pub mentions: Vec<Mention>,
     pub user_name: String,
     pub created_at: Timestamp,
+    /// This company's files posted with it, in upload order; empty when it has none.
+    pub attachments: Vec<AttachmentEntry>,
 }
 
 impl From<Note> for NoteEntry {
@@ -254,12 +294,13 @@ impl From<Note> for NoteEntry {
             mentions: note.mentions.0,
             user_name: note.user_name,
             created_at: note.created_at,
+            attachments: Vec::new(),
         }
     }
 }
 
-/// The company's notes on a target, newest first, at most [`LIST_LIMIT`]: never another
-/// company's, even on a shared product or contact.
+/// The company's notes on a target, newest first, at most [`LIST_LIMIT`], each with its
+/// attachments: never another company's, even on a shared product or contact.
 pub async fn for_record(company_id: i64, record_type: RecordType, record_id: i64) -> laravel::Result<Vec<NoteEntry>> {
     let notes = Note::query()
         .filter(Note::company_id.eq(company_id) & Note::record_type.eq(record_type) & Note::record_id.eq(record_id))
@@ -267,5 +308,16 @@ pub async fn for_record(company_id: i64, record_type: RecordType, record_id: i64
         .limit(LIST_LIMIT)
         .get()
         .await?;
-    Ok(notes.into_iter().map(NoteEntry::from).collect())
+    let ids: Vec<i64> = notes.iter().map(|note| note.id).collect();
+    let mut attachments = attachments::for_notes(company_id, &ids).await?;
+    Ok(notes
+        .into_iter()
+        .map(|note| {
+            let id = note.id;
+            NoteEntry {
+                attachments: attachments.remove(&id).unwrap_or_default(),
+                ..NoteEntry::from(note)
+            }
+        })
+        .collect())
 }

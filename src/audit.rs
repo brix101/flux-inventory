@@ -664,6 +664,8 @@ pub const EVENTS: &[&str] = &[
     "created",
     "updated",
     "deleted",
+    "attachment.deleted",
+    "attachment.removed",
     "data.exported",
     "group.changed",
     "invitation.accepted",
@@ -700,6 +702,7 @@ pub const EVENTS: &[&str] = &[
 
 /// The record types the audit log can be filtered by. `lib/history.ts` has their labels.
 pub const RECORD_TYPES: &[&str] = &[
+    "attachment",
     "category",
     "company",
     "group",
@@ -725,6 +728,8 @@ pub fn event_label(event: &str) -> &str {
         "created" => "Created",
         "updated" => "Changed",
         "deleted" => "Deleted",
+        "attachment.deleted" => "Attachment deleted for good",
+        "attachment.removed" => "Attachment removed",
         "data.exported" => "List exported",
         "group.changed" => "Group changed",
         "invitation.accepted" => "Invitation accepted",
@@ -765,6 +770,7 @@ pub fn event_label(event: &str) -> &str {
 /// when it has none.
 pub fn record_type_label(record_type: &str) -> &str {
     match record_type {
+        "attachment" => "Attachment",
         "category" => "Category",
         "company" => "Company",
         "group" => "Group",

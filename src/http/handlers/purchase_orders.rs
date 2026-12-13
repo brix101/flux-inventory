@@ -34,7 +34,7 @@ use crate::notes;
 use crate::numbering;
 use crate::purchase_order_list::{self, PurchaseOrderListQuery};
 use crate::purchasing;
-use crate::records::RecordType;
+use crate::records::{RecordType, Target};
 
 /// Line totals and PO totals are `NUMERIC(14,2)`: they stay below 10^12.
 const AMOUNT_LIMIT: i64 = 1_000_000_000_000;
@@ -432,6 +432,10 @@ pub async fn edit(
 
     let approval = approvals::bar(&user, &company, &purchase_order).await?;
     let can = abilities(&user, &company, Some(&purchase_order)).await?;
+    // The note box's paperclip.
+    let can_attach = Target::PurchaseOrder(purchase_order.clone())
+        .can_attach(&user, &company)
+        .await?;
 
     Ok(inertia::render(
         "purchase-orders/Form",
@@ -443,6 +447,7 @@ pub async fn edit(
             "order" => Some(OrderDetail::load(&company, purchase_order).await?),
             "units" => unit_choices().await?,
             "can" => can,
+            "canAttach" => can_attach,
             "company" => company,
         },
     ))

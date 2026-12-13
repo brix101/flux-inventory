@@ -22,7 +22,7 @@ use crate::money::round_half_up;
 use crate::notes;
 use crate::numbering;
 use crate::purchasing;
-use crate::records::RecordType;
+use crate::records::{RecordType, Target};
 use crate::stock;
 use crate::unique::explain_unique_violation;
 
@@ -867,6 +867,8 @@ pub async fn edit(
     });
     // Only those who see the cost need to know whether they can type it.
     let average_cost_locked = show_cost && has_moves_here(company.id, product.id).await?;
+    // The note box's paperclip.
+    let can_attach = Target::Product(product.clone()).can_attach(&user, &company).await?;
     let stock = StockSummary::load(&user, &company, &product, show_moves).await?;
     let (prices_company, prices_product) = (company.clone(), product.clone());
     let supplier_prices = async move || supplier_prices::rows(&prices_company, &prices_product).await;
@@ -892,6 +894,7 @@ pub async fn edit(
             }
             "product" => Some(ProductDetail::load(&product, &company).await?),
             "settings" => Some(CompanySettings::new(settings.as_ref(), show_cost, average_cost_locked)),
+            "canAttach" => can_attach,
             if let Some(stock) = stock {
                 "stock" => stock,
             }

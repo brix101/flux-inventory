@@ -2,8 +2,9 @@ use std::collections::BTreeMap;
 
 use app::access::Permission;
 use app::models::{
-    AuditLog, Company, CompanyPartner, CompanyUser, Group, GroupUser, Location, Notification, Partner, PoState,
-    Product, PurchaseOrder, PurchaseOrderLine, StockMove, SupplierPrice, Unit, User, Warehouse,
+    Attachment, AttachmentKind, AttachmentStatus, AuditLog, Company, CompanyPartner, CompanyUser, Group, GroupUser,
+    Location, Note, Notification, Partner, PoState, Product, PurchaseOrder, PurchaseOrderLine, StockMove,
+    SupplierPrice, Unit, User, Warehouse,
 };
 use app::stock::{self, NewMove};
 use app::{access, audit, numbering, purchasing};
@@ -626,4 +627,64 @@ pub async fn receive_po(
         lines,
     };
     app::receiving::receive_from_page(company, order.id, input, &seen).await
+}
+
+/// A real JPEG of this size: a smooth gradient, so it stays small (a few KB for 800×600).
+pub fn jpeg(width: u32, height: u32) -> Vec<u8> {
+    let image = image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(width, height, |x, y| {
+        image::Rgb([(x * 255 / width) as u8, (y * 255 / height) as u8, 90])
+    }));
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image.write_to(&mut bytes, image::ImageFormat::Jpeg).expect("a JPEG");
+    bytes.into_inner()
+}
+
+/// A minimal one-page PDF that content sniffing reads as `application/pdf`.
+pub fn pdf() -> Vec<u8> {
+    b"%PDF-1.4\n\
+      1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n\
+      2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n\
+      3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >> endobj\n\
+      trailer << /Root 1 0 R >>\n\
+      %%EOF\n"
+        .to_vec()
+}
+
+/// An attachment row on the note's record, in the note's company, uploaded by its author: its kind,
+/// content type and extension come from the bytes' signature (JPEG, PNG, WebP or PDF), its size
+/// from their length; ready. No files are written: [`put_original`] adds them.
+pub async fn attach(note: &Note, name: &str, bytes: &[u8]) -> laravel::Result<Attachment> {
+    let (kind, content_type, extension) = if bytes.starts_with(b"%PDF") {
+        (AttachmentKind::Pdf, "application/pdf", "pdf")
+    } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+        (AttachmentKind::Image, "image/jpeg", "jpg")
+    } else if bytes.starts_with(b"\x89PNG") {
+        (AttachmentKind::Image, "image/png", "png")
+    } else if bytes.len() > 12 && &bytes[8..12] == b"WEBP" {
+        (AttachmentKind::Image, "image/webp", "webp")
+    } else {
+        panic!("attach takes a JPEG, PNG, WebP or PDF");
+    };
+    create!(Attachment {
+        company_id: note.company_id,
+        record_type: note.record_type,
+        record_id: note.record_id,
+        note_id: note.id,
+        original_name: name,
+        kind: kind,
+        content_type: content_type,
+        extension: extension,
+        size: bytes.len() as i64,
+        folder: laravel::str::uuid(),
+        status: AttachmentStatus::Ready,
+        uploaded_by: note.user_id,
+        uploaded_at: laravel::now().timestamp(),
+    })
+    .await
+}
+
+/// Writes the attachment's original on the default disk. Fake the disk first
+/// (`let _disk = storage::fake("local")?;`), or it lands in the real `storage/`.
+pub async fn put_original(attachment: &Attachment, bytes: &[u8]) -> laravel::Result<()> {
+    laravel::storage::put(&attachment.original_path(), bytes.to_vec()).await
 }

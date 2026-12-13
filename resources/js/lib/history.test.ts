@@ -62,6 +62,16 @@ group('describe', () => {
             'showed in this company',
         );
     });
+
+    it('names the attachment on its record and in the Audit log', () => {
+        const removed = entry('attachment.removed', 'attachment', 'check-photo.jpg');
+        expect(describe(removed, false)).toBe('removed the attachment check-photo.jpg');
+        expect(describe(removed)).toBe('removed the attachment check-photo.jpg');
+        expect(describe(entry('attachment.deleted', 'attachment', 'invoice.pdf'), false)).toBe(
+            'deleted the attachment invoice.pdf for good',
+        );
+        expect(recordLabels.attachment).toBe('Attachment');
+    });
 });
 
 group('labels', () => {
