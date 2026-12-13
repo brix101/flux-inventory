@@ -23,10 +23,11 @@ export const TABLE_MIN_HEIGHT = 288;
 
 /**
  * The table's own scroll height: the rest of the viewport below where the table starts in the
- * page, so its sideways scrollbar and the pagination stay on screen.
+ * page, so its sideways scrollbar and the pagination stay on screen. `bottomMargin` is the space
+ * under the page's content box (the inset sidebar layout's 8px margin from `md` up).
  */
-export function tableMaxHeight(viewportHeight: number, top: number) {
-    return Math.max(TABLE_MIN_HEIGHT, Math.floor(viewportHeight - top - TABLE_BOTTOM_ROOM));
+export function tableMaxHeight(viewportHeight: number, top: number, bottomMargin = 0) {
+    return Math.max(TABLE_MIN_HEIGHT, Math.floor(viewportHeight - top - TABLE_BOTTOM_ROOM - bottomMargin));
 }
 
 export interface Viewport {

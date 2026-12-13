@@ -46,6 +46,8 @@ export function useTableScroll(): [(element: HTMLDivElement | null) => void, Tab
         if (!scroller) return;
         let viewport: Viewport | null = null;
         let frame = 0;
+        // The inset layout's rounded content box keeps a margin below it (none on phones).
+        const inset = scroller.closest<HTMLElement>('[data-slot="sidebar-inset"]');
 
         const measure = () => {
             frame = 0;
@@ -59,7 +61,11 @@ export function useTableScroll(): [(element: HTMLDivElement | null) => void, Tab
                 ...scrollEdges(scroller),
                 stuck: link !== null && isStuck(scroller.scrollLeft, linkLeft, pinLeft),
                 pinLeft,
-                maxHeight: tableMaxHeight(viewport.height, box.top + window.scrollY),
+                maxHeight: tableMaxHeight(
+                    viewport.height,
+                    box.top + window.scrollY,
+                    inset ? parseFloat(window.getComputedStyle(inset).marginBottom) || 0 : 0,
+                ),
                 headerHeight: scroller.querySelector('thead')?.offsetHeight ?? 0,
                 scrollbarRight: scroller.offsetWidth - scroller.clientWidth,
                 scrollbarBottom: scroller.offsetHeight - scroller.clientHeight,

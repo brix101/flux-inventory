@@ -57,7 +57,7 @@ export function AppSidebar() {
     const DashboardIcon = dashboard.icon;
 
     return (
-        <Sidebar collapsible="icon">
+        <Sidebar collapsible="icon" variant="inset">
             <SidebarHeader>
                 <CompanySwitcher />
             </SidebarHeader>

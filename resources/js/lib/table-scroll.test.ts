@@ -62,6 +62,14 @@ describe('tableMaxHeight', () => {
     it('never goes below the minimum on a short screen', () => {
         expect(tableMaxHeight(667, 420)).toBe(TABLE_MIN_HEIGHT);
     });
+
+    it("also leaves the inset layout's bottom margin free", () => {
+        expect(tableMaxHeight(900, 250, 8)).toBe(900 - 250 - TABLE_BOTTOM_ROOM - 8);
+    });
+
+    it('keeps the minimum with a bottom margin too', () => {
+        expect(tableMaxHeight(667, 420, 8)).toBe(TABLE_MIN_HEIGHT);
+    });
 });
 
 describe('stableViewport', () => {
